@@ -116,18 +116,22 @@ final class Lexicon {
         return exact.contains(lower) || spellsRight(lower)
     }
 
-    /// The system spell checker's word, in any active language: the lists have names, typos and dropped accents
-    /// ("perche") that it doesn't.
-    private func spellsRight(_ lower: String) -> Bool {
-        if let known = spelled[lower] { return known }
-        let ok = langs.contains { lang in
-            checker.rangeOfMisspelledWord(in: lower, range: NSRange(location: 0, length: (lower as NSString).length),
-                                          startingAt: 0, wrap: false, language: lang.checker).location == NSNotFound
+    /// The system spell checker's word, in any active language of `mask` (a bit per `langs`): the lists have names,
+    /// typos and dropped accents ("perche") that it doesn't. Each check takes milliseconds (simulator), so verdicts are kept.
+    private func spellsRight(_ lower: String, in mask: UInt8 = .max) -> Bool {
+        let key = "\(mask) \(lower)"
+        if let known = spelled[key] { return known }
+        let ok = langs.indices.contains { i in
+            mask & (1 << i) != 0 && checker.rangeOfMisspelledWord(in: lower, range: NSRange(location: 0, length: (lower as NSString).length),
+                                                                  startingAt: 0, wrap: false, language: langs[i].checker).location == NSNotFound
         }
         if spelled.count > 2_000 { spelled = [:] }
-        spelled[lower] = ok
+        spelled[key] = ok
         return ok
     }
+
+    /// A swipe reading the spell checker knows, in the languages whose list has it; the user's own words always.
+    private func knows(_ e: Entry) -> Bool { e.langs == .max || spellsRight(e.word.lowercased(), in: e.langs) }
 
     /// Up to `limit` common words starting with `prefix`.
     func completions(_ prefix: String, limit: Int = 3) -> [String] {
@@ -251,12 +255,12 @@ final class Lexicon {
         var scored = swipe.map { c in (c.entry, Double(c.shape) * Self.shapeWeight + cost(of: c.entry, after: prev, odds: odds)) }
         scored.sort { $0.1 < $1.1 }
         // The spell checker only for the few in the running: it's the slow part.
-        for i in scored.indices.prefix(4) where scored[i].0.langs != .max && !spellsRight(scored[i].0.word.lowercased()) {
+        for i in scored.indices.prefix(3) where !knows(scored[i].0) {
             scored[i].1 += 1
         }
         scored.sort { $0.1 < $1.1 }
         guard let best = scored.first else { return [] }
-        let others = scored.dropFirst().lazy.filter { $0.0.rank < 10_000 && ($0.0.langs == .max || self.spellsRight($0.0.word.lowercased())) }
+        let others = scored.dropFirst().lazy.filter { $0.0.rank < 10_000 && self.knows($0.0) }
         return ([best] + others.prefix(3)).map { Reading(word: $0.0.word, cost: $0.1) }
     }
 
