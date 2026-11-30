@@ -102,7 +102,7 @@ extension KeyboardView {
         var pts: [CGPoint] = []
         var seed: UInt64 = 7
         func jitter() -> CGFloat { seed = seed &* 6364136223846793005 &+ 1; return CGFloat(Int(seed >> 33) % 9) - 4 }
-        for ch in word { if let c = centers[ch] { pts.append(CGPoint(x: c.x + jitter(), y: c.y + jitter())) } }
+        for ch in word { if let c = centers[Layout.base(ch)] { pts.append(CGPoint(x: c.x + jitter(), y: c.y + jitter())) } }
         let path = Lexicon.densify(pts, step: 6)
         showTrail(path)
         return path

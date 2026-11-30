@@ -251,13 +251,13 @@ final class Lexicon {
         var scored = swipe.map { c in (c.entry, Double(c.shape) * Self.shapeWeight + cost(of: c.entry, after: prev, odds: odds)) }
         scored.sort { $0.1 < $1.1 }
         // The spell checker only for the few in the running: it's the slow part.
-        for i in scored.indices.prefix(6) where scored[i].0.langs != .max && !spellsRight(scored[i].0.word.lowercased()) {
+        for i in scored.indices.prefix(4) where scored[i].0.langs != .max && !spellsRight(scored[i].0.word.lowercased()) {
             scored[i].1 += 1
         }
         scored.sort { $0.1 < $1.1 }
         guard let best = scored.first else { return [] }
         let others = scored.dropFirst().lazy.filter { $0.0.rank < 10_000 && ($0.0.langs == .max || self.spellsRight($0.0.word.lowercased())) }
-        return ([best] + others.prefix(5)).map { Reading(word: $0.0.word, cost: $0.1) }
+        return ([best] + others.prefix(3)).map { Reading(word: $0.0.word, cost: $0.1) }
     }
 
     /// QuickPath's second look. `previous` is the last swipe's readings, `before` the text ahead of that word, and
