@@ -57,9 +57,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
         super.viewDidLoad()
         requestSupplementaryLexicon { [weak self] lex in
             // Names, not text replacements ("omw" → "On my way!"): an entry that types itself.
-            self?.userWords = lex.entries.filter { $0.userInput == $0.documentText }
+            let words = lex.entries.filter { $0.userInput == $0.documentText }
                 .flatMap { $0.documentText.split(separator: " ") }.map(String.init)
                 .filter { $0.count >= 2 && $0.allSatisfy(\.isLetter) }
+            DispatchQueue.main.async { self?.userWords = words }   // the callback's thread isn't documented
         }
         view.backgroundColor = .clear
         if BoardModel.sheet {
