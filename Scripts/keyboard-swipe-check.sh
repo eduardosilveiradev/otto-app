@@ -50,7 +50,8 @@ extension CGRect { var center: CGPoint { CGPoint(x: midX, y: midY) } }
 // A finger's path through a word's keys: each key aimed at with an offset (σ of a key, at most twice σ), every
 // turn rounded off from 0.6 of a key before it to 0.6 after, and sampled every 4pt, the way touchesMoved delivers it.
 // Deterministic per seed.
-func trace(_ word: String, seed s: UInt64, sigma: CGFloat) -> [CGPoint] {
+var hastyRun = false
+func trace(_ word: String, seed s: UInt64, sigma: CGFloat, hasty: Bool = hastyRun) -> [CGPoint] {
     var seed = s &* 2862933555777941757 &+ 3037000493
     func gauss() -> CGFloat {
         func u() -> CGFloat { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return (CGFloat(seed >> 11) + 1) / CGFloat(1 << 53) }
@@ -58,6 +59,16 @@ func trace(_ word: String, seed s: UInt64, sigma: CGFloat) -> [CGPoint] {
     }
     func off() -> CGFloat { max(-2 * sigma, min(2 * sigma, gauss() * sigma)) * unit }
     let aim = Lexicon.keys(word).map { centers[$0]! }.map { CGPoint(x: $0.x + off(), y: $0.y + off()) }
+    // Hasty: the corners cut by a quarter of each stroke, twice (Chaikin), so long zigzags miss their middle keys.
+    if hasty {
+        var pts = aim
+        for _ in 0..<2 where pts.count > 2 {
+            var cut = [pts[0]]
+            for i in 0..<(pts.count - 1) { cut += [pts[i].lerp(pts[i + 1], 0.25), pts[i].lerp(pts[i + 1], 0.75)] }
+            pts = cut + [pts.last!]
+        }
+        return Lexicon.densify(pts, step: 4)
+    }
     var pts = [aim[0]]
     for i in 1..<aim.count {
         guard i + 1 < aim.count else { pts.append(aim[i]); break }
@@ -133,8 +144,11 @@ func run(_ lex: Lexicon, _ phrases: [String], sigma: CGFloat) -> (first: Double,
     }
     return (100 * Double(firstHits) / Double(total), 100 * Double(finalHits) / Double(total), pt, fixed, broke, misses)
 }
-for (sigma, name) in [(CGFloat(0.2), "careful"), (0.35, "sloppy")] {
+var accuracy: [String: (final: Double, pt: Int)] = [:]
+for (sigma, name, hasty) in [(CGFloat(0.2), "careful", false), (0.35, "sloppy", false), (0.25, "hasty", true)] {
+    hastyRun = hasty
     let r = run(both, it + en, sigma: sigma), p = run(itpt, it, sigma: sigma)
+    accuracy[name] = (r.final, p.pt)
     print(String(format: "%@ swipes (σ %.2f key), EN+IT board: %.1f%% as they land, %.1f%% after revisions (%d fixed, %d broken); IT+PT board, Italian: %.1f%%, %d Portuguese-only words",
                  name, sigma, r.first, r.final, r.fixed, r.broke, p.final, p.pt))
     if ProcessInfo.processInfo.environment["MISSES"] != nil {
@@ -143,6 +157,22 @@ for (sigma, name) in [(CGFloat(0.2), "careful"), (0.35, "sloppy")] {
 }
 SWIFT
   [ -z "${ADAPTER:-}" ] && cat <<'SWIFT'
+hastyRun = false
+// Floors a few points under what this decoder gets (98.1, 97.2, 88.1%; main: 91.4, 85.5, 53.8%).
+for (name, floor) in [("careful", 96.0), ("sloppy", 95.0), ("hasty", 84.0)] {
+    precondition(accuracy[name]!.final >= floor, "\(name) swipes: \(accuracy[name]!.final)% under \(floor)%")
+}
+precondition(accuracy["careful"]!.pt + accuracy["sloppy"]!.pt <= 5, "Portuguese-only words in Italian on an IT+PT board")
+if ProcessInfo.processInfo.environment["MISSES"] != nil {   // a miss is either dropped by decode's filters or outscored
+    for (sigma, hasty) in [(CGFloat(0.35), false), (0.25, true)] {
+        var dropped: [String] = [], total = 0
+        for p in it + en { for w in p.split(separator: " ").map(String.init) where Lexicon.keys(w).count >= 2 { for s in seeds {
+            total += 1
+            if !both.decode(path: trace(w, seed: s, sigma: sigma, hasty: hasty), centers: centers, unit: unit).contains(where: { $0.entry.word == w }) { dropped.append(w) }
+        } } }
+        print("σ \(sigma)\(hasty ? " hasty" : ""): \(dropped.count)/\(total) never candidates:", Dictionary(grouping: dropped, by: { $0 }).mapValues(\.count).sorted { $0.value > $1.value }.prefix(15).map { "\($0.key)×\($0.value)" }.joined(separator: " "))
+    }
+}
 func expect(_ got: String?, _ want: String?, _ why: String) { precondition(got == want, "\(why): got \(got ?? "nil"), want \(want ?? "nil")") }
 func decode(_ lex: Lexicon, _ w: String, sigma: CGFloat = 0.05, extra: [String] = []) -> Lexicon.Swipe {
     lex.decode(path: trace(w, seed: 1, sigma: sigma), centers: centers, unit: unit, extra: extra)
@@ -171,7 +201,7 @@ expect(both.revise(previous: thank, before: "", swipe: decode(both, "you")).map(
 let ciao = both.rank(decode(both, "ciao"), before: "")
 expect(both.revise(previous: ciao, before: "", swipe: decode(both, "come")).map(\.previous), nil, "ciao come stays")
 // The language being written: on an IT+PT board, Italian text keeps Portuguese words out.
-precondition(itpt.languageOdds("ciao, come stai? tutto bene")[1] < 0.5, "Italian text: Portuguese is the long shot")
+precondition(itpt.languageOdds("ciao, come stai? tutto bene ")[1] < 0.5, "Italian text: Portuguese is the long shot")
 precondition(both.languageOdds("ciao").allSatisfy { $0 == 1 }, "too little text: no lean either way")
 // The bar's alternatives: junk from the lists stays off it, common words and the user's own don't need the checker.
 precondition(!both.knows("yöu") && both.knows("see") && both.knows("Zorvak"), "the bar's word check")

@@ -5,7 +5,7 @@ import UIKit
 /// OpenSubtitles 2018 counts (hermitdave/FrequencyWords, CC BY-SA 4.0), so rank stands in
 /// for probability. Two languages at once is the bilingual board: every lookup searches
 /// both, and a word belongs to whichever ranks it higher. Swipes also read which word follows
-/// which, from Tatoeba's sentences (tatoeba.org, CC BY 2.0 FR; see Scripts/keyboard-pairs.ts).
+/// which, counted in sentences by Tatoeba's contributors (tatoeba.org, CC BY 2.0 FR; see Scripts/keyboard-pairs.ts).
 final class Lexicon {
     struct Entry {
         let word: String
@@ -248,7 +248,7 @@ final class Lexicon {
         let userShape = Self.resample(path, n: 32)
         for cand in starts.flatMap({ s in ends.flatMap { byEnds[String([s, $0])] ?? [] } }) + user {
             let pts = cand.keys.compactMap { centers[$0] }
-            guard pts.count == cand.keys.count, Self.passes(path, pts, within: near) else { continue }
+            guard pts.count == cand.keys.count, Self.passes(path, pts, within: near, inner: unit * Self.innerReach) else { continue }
             let ideal = Self.resample(pts, n: 32)
             var d: CGFloat = 0
             for i in 0..<32 { d += userShape[i].distance(to: ideal[i]) }
@@ -297,6 +297,7 @@ final class Lexicon {
     }
 
     static let shapeWeight = 4.0
+    static let innerReach: CGFloat = 1.8   // in key widths; 1.15 dropped a third of the words in hasty swipes
     static let reviseMargin = 0.5     // the other reading must be ~3× likelier together before a word changes
     static let pairWeight = 0.5       // how much the word before counts against how common a word is overall
 
@@ -325,8 +326,12 @@ final class Lexicon {
 
     /// Each active language's odds of being the one `text` is written in, relative to the likeliest (which is 1);
     /// all 1 when there's too little text to tell. Floored at 0.1: a word from the other language can still win.
+    /// Read up to the last word: `revise` asks once per reading of that word, and one word barely moves the odds.
     func languageOdds(_ text: String) -> [Double] {
-        let recent = String(text.suffix(160))
+        var t = Substring(text)
+        while t.last?.isWhitespace == true { t = t.dropLast() }
+        while let c = t.last, !c.isWhitespace { t = t.dropLast() }
+        let recent = String(t.suffix(160))
         if let o = odds, o.text == recent { return o.p }
         var p = langs.map { _ in 1.0 }
         if langs.count > 1, recent.filter(\.isLetter).count >= 6 {
@@ -341,11 +346,13 @@ final class Lexicon {
         return p
     }
 
-    /// Every key visited in order, each within `r` of some later point of the path.
-    private static func passes(_ path: [CGPoint], _ keys: [CGPoint], within r: CGFloat) -> Bool {
+    /// Every key visited in order, each within `r` of some later point of the path; the middle keys within `inner`,
+    /// since a quick swipe rounds its turns well short of them ("bene" barely reaches the top row).
+    private static func passes(_ path: [CGPoint], _ keys: [CGPoint], within r: CGFloat, inner: CGFloat) -> Bool {
         var j = 0
-        for k in keys {
-            while j < path.count, path[j].distance(to: k) > r { j += 1 }
+        for (i, k) in keys.enumerated() {
+            let reach = i == 0 || i == keys.count - 1 ? r : inner
+            while j < path.count, path[j].distance(to: k) > reach { j += 1 }
             if j == path.count { return false }
         }
         return true

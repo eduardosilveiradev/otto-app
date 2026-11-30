@@ -1,6 +1,6 @@
 /**
  * Builds OttoKeyboard/pairs-<lang>.txt, the swipe decoder's next-word table: which word follows which, from
- * Tatoeba's sentences (tatoeba.org, CC BY 2.0 FR). Only pairs of words the keyboard's own list has are kept.
+ * sentences by Tatoeba's contributors (tatoeba.org, CC BY 2.0 FR). Only pairs of words the keyboard's own list has are kept.
  * Each line is `first second p`, p = P(second | first) in ten-thousandths.
  *
  *   curl -O https://downloads.tatoeba.org/exports/per_language/ita/ita_sentences.tsv.bz2
