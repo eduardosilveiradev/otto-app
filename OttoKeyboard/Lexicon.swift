@@ -258,13 +258,16 @@ final class Lexicon {
         let prev = word(before: before), odds = languageOdds(before)
         var scored = swipe.map { c in (c.entry, Double(c.shape) * Self.shapeWeight + cost(of: c.entry, after: prev, odds: odds)) }
         scored.sort { $0.1 < $1.1 }
-        // The spell checker only for the few in the running: it's the slow part.
-        for i in scored.indices.prefix(3) where !knows(scored[i].0) {
+        // The spell checker (a few ms a word) only where it can change the outcome: a rare reading among the top
+        // three, or two of them on one path ("perche", "perché"). Common words in the lists are words.
+        let top = scored.prefix(3).map(\.0)
+        for i in top.indices where (top[i].rank > 3_000 || top.contains { $0.word != top[i].word && $0.keys == top[i].keys })
+            && !knows(top[i]) {
             scored[i].1 += 1
         }
         scored.sort { $0.1 < $1.1 }
         guard let best = scored.first else { return [] }
-        let others = scored.dropFirst().lazy.filter { $0.0.rank < 10_000 && self.knows($0.0) }
+        let others = scored.dropFirst().lazy.filter { $0.0.rank < 3_000 || $0.0.rank < 10_000 && self.knows($0.0) }
         return ([best] + others.prefix(3)).map { Reading(word: $0.0.word, cost: $0.1) }
     }
 
