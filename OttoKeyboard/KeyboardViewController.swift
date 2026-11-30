@@ -374,7 +374,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
         guard model.otto == .closed, let lex = lexicon else { model.suggestions = []; return }
         if let swipe = lastSwipe, before.hasSuffix(swipe.word) {
             let undo: [BoardModel.Suggestion] = revision.map { [.init(text: $0.original, literal: true)] } ?? []
-            model.suggestions = undo + swipe.others.prefix(3 - undo.count).map { .init(text: $0) }
+            model.suggestions = undo + swipe.others.lazy.filter(lex.knows).prefix(3 - undo.count).map { .init(text: $0) }
             return
         }
         let w = currentWord
@@ -555,10 +555,11 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
         guard let word = read.first.map({ cased($0.word) }) else { return false }
         textDocumentProxy.insertText(word)
         lastCorrection = nil
-        lastSwipe = (word, read.dropFirst().prefix(3).map { cased($0.word) }, read, start)
+        lastSwipe = (word, read.dropFirst().map { cased($0.word) }, read, start)
         pendingSpace = true
         if board.shift == .once { board.shift = .off }
-        refreshSuggestions()
+        // The bar spell-checks the alternatives: after the word has landed, not before.
+        DispatchQueue.main.async { [weak self] in self?.refreshSuggestions() }
         return true
     }
 

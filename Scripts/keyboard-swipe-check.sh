@@ -173,6 +173,8 @@ expect(both.revise(previous: ciao, before: "", swipe: decode(both, "come")).map(
 // The language being written: on an IT+PT board, Italian text keeps Portuguese words out.
 precondition(itpt.languageOdds("ciao, come stai? tutto bene")[1] < 0.5, "Italian text: Portuguese is the long shot")
 precondition(both.languageOdds("ciao").allSatisfy { $0 == 1 }, "too little text: no lean either way")
+// The bar's alternatives: junk from the lists stays off it, common words and the user's own don't need the checker.
+precondition(!both.knows("yöu") && both.knows("see") && both.knows("Zorvak"), "the bar's word check")
 // The user's own words: a name the lists don't have.
 expect(both.rank(decode(both, "zorvak", extra: ["Zorvak"]), before: "ciao ").first?.word, "Zorvak", "a name from the user's card")
 print("keyboard swipe ok")

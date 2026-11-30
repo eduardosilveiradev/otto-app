@@ -137,6 +137,12 @@ final class Lexicon {
     /// A swipe reading the spell checker knows, in the languages whose list has it; the user's own words always.
     private func knows(_ e: Entry) -> Bool { e.langs == .max || spellsRight(e.word.lowercased(), in: e.langs) }
 
+    /// A word for the bar: a common one, or one the spell checker knows (the lists hold junk like "yöu").
+    func knows(_ word: String) -> Bool {
+        guard let e = byWord[Self.fold(word.lowercased())] else { return true }   // the user's own
+        return e.rank < 3_000 || knows(e)
+    }
+
     /// Up to `limit` common words starting with `prefix`.
     func completions(_ prefix: String, limit: Int = 3) -> [String] {
         let p = prefix.lowercased()
@@ -252,23 +258,25 @@ final class Lexicon {
     }
 
     /// A swipe's readings after `before`, the text it follows, best first: how well the path fits each word, how
-    /// common the word is after the one before it, whether it's in the language being written, and whether the spell
-    /// checker knows it. The best always; the alternatives only when they're words people use that it knows.
+    /// common the word is after the one before it, whether it's in the language being written, and, for the best,
+    /// whether the spell checker knows it. The best always; the alternatives only when they're words people use
+    /// (the bar asks `knows` of them, after the word has landed).
     func rank(_ swipe: Swipe, before: String) -> [Reading] {
         let prev = word(before: before), odds = languageOdds(before)
         var scored = swipe.map { c in (c.entry, Double(c.shape) * Self.shapeWeight + cost(of: c.entry, after: prev, odds: odds)) }
         scored.sort { $0.1 < $1.1 }
-        // The spell checker (a few ms a word) only where it can change the outcome: a rare reading among the top
-        // three, or two of them on one path ("perche", "perché"). Common words in the lists are words.
-        let top = scored.prefix(3).map(\.0)
-        for i in top.indices where (top[i].rank > 3_000 || top.contains { $0.word != top[i].word && $0.keys == top[i].keys })
-            && !knows(top[i]) {
-            scored[i].1 += 1
+        // The spell checker (up to ~10 ms a word in the simulator) only where it can change the outcome: a rare best,
+        // or a best that shares its path with another reading ("perche", "perché"). One it doesn't know drops back.
+        var doubted = Set<String>()
+        while let b = scored.first?.0, doubted.count < 3, !doubted.contains(b.word),
+              b.rank > 3_000 || scored.prefix(3).contains(where: { $0.0.word != b.word && $0.0.keys == b.keys }) {
+            doubted.insert(b.word)
+            if knows(b) { break }
+            scored[0].1 += 1
+            scored.sort { $0.1 < $1.1 }
         }
-        scored.sort { $0.1 < $1.1 }
         guard let best = scored.first else { return [] }
-        let others = scored.dropFirst().lazy.filter { $0.0.rank < 3_000 || $0.0.rank < 10_000 && self.knows($0.0) }
-        return ([best] + others.prefix(3)).map { Reading(word: $0.0.word, cost: $0.1) }
+        return ([best] + scored.dropFirst().filter { $0.0.rank < 10_000 }.prefix(5)).map { Reading(word: $0.0.word, cost: $0.1) }
     }
 
     /// QuickPath's second look. `previous` is the last swipe's readings, `before` the text ahead of that word, and

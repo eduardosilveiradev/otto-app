@@ -53,15 +53,18 @@ extension KeyboardViewController {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5 + Double(i) * 0.8) { [self] in
                 let t0 = CACurrentMediaTime()
                 switch w { case "<": tapped(.delete); case "=": previewPickFirst(); default: previewSwipe(w) }
-                log += String(format: "%@: %.1f ms → %@ | bar: %@\n", w, (CACurrentMediaTime() - t0) * 1000, textDocumentProxy.documentContextBeforeInput ?? "",
-                              previewModel.suggestions.map { $0.literal ? "“\($0.text)”" : $0.text }.joined(separator: ", "))
-                guard i == swipeWords.count - 1 else { return }
-                var info = task_vm_info_data_t()
-                var n = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
-                _ = withUnsafeMutablePointer(to: &info) { $0.withMemoryRebound(to: integer_t.self, capacity: Int(n)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &n) } }
-                log += String(format: "text: %@\nfootprint %.1f MB, peak %.1f MB\n", textDocumentProxy.documentContextBeforeInput ?? "",
-                              Double(info.phys_footprint) / 1_048_576, Double(info.ledger_phys_footprint_peak) / 1_048_576)
-                try? log.write(to: FileManager.default.temporaryDirectory.appendingPathComponent("kbd-swipe.txt"), atomically: true, encoding: .utf8)
+                let ms = (CACurrentMediaTime() - t0) * 1000
+                DispatchQueue.main.async { [self] in   // the bar fills a turn after the word lands
+                    log += String(format: "%@: %.1f ms → %@ | bar: %@\n", w, ms, textDocumentProxy.documentContextBeforeInput ?? "",
+                                  previewModel.suggestions.map { $0.literal ? "“\($0.text)”" : $0.text }.joined(separator: ", "))
+                    guard i == swipeWords.count - 1 else { return }
+                    var info = task_vm_info_data_t()
+                    var n = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+                    _ = withUnsafeMutablePointer(to: &info) { $0.withMemoryRebound(to: integer_t.self, capacity: Int(n)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &n) } }
+                    log += String(format: "text: %@\nfootprint %.1f MB, peak %.1f MB\n", textDocumentProxy.documentContextBeforeInput ?? "",
+                                  Double(info.phys_footprint) / 1_048_576, Double(info.ledger_phys_footprint_peak) / 1_048_576)
+                    try? log.write(to: FileManager.default.temporaryDirectory.appendingPathComponent("kbd-swipe.txt"), atomically: true, encoding: .utf8)
+                }
             }
         }
         return true
