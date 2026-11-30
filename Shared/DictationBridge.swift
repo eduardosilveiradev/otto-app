@@ -42,6 +42,15 @@ enum DictationBridge {
     }
     static let openURL = URL(string: "otto://dictate")!
 
+    /// Whether the app acts on a request the keyboard posted. Stop and cancel always. A start only with the app in front,
+    /// which means the keyboard is typing into Otto itself: iOS won't turn the mic on for an app in the background, and
+    /// opening `openURL` from inside Otto put its full-screen listening page over the field, which took the keyboard away.
+    static func handles(_ action: Request.Action, appActive: Bool) -> Bool { action != .start || appActive }
+    /// How long the keyboard waits for the app to take a start before opening it with `openURL`.
+    static let answerWait: TimeInterval = 0.3
+    /// Whether the keyboard still has to open the app: nothing has answered its start `id` yet.
+    static func needsOpen(_ state: State, id: String) -> Bool { state.id != id }
+
     static func write(_ r: Request) { put("request", r) }
     static func readRequest() -> Request? { get("request") }
     static func write(_ s: State) { put("state", s) }

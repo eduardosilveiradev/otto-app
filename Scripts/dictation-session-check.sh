@@ -17,6 +17,9 @@ for f in stop cancel; do
 done
 awk '/} catch \{/{getline; print}' "$D" | grep -q 'end()' || { echo "start()'s catch must call end()"; exit 1; }
 
+grep -q 'DictationBridge.handles(r.action, appActive:' "$D" || { echo "the keyboard's notification must go through DictationBridge.handles"; exit 1; }
+grep -q 'DictationBridge.needsOpen(' OttoKeyboard/KeyboardViewController.swift || { echo "the keyboard opens the app only via DictationBridge.needsOpen"; exit 1; }
+
 T=$(mktemp -d)/check.swift
 { cat Shared/DictationBridge.swift
   cat <<'SWIFT'
@@ -30,6 +33,21 @@ expect(DictationBridge.shouldEnd(now: at(u - 1), started: t0, seen: t0, micRunni
 expect(DictationBridge.shouldEnd(now: at(u + 1), started: t0, seen: t0, micRunning: true), true, "unseen too long: keyboard gone or killed")
 expect(DictationBridge.shouldEnd(now: at(l - 1), started: t0, seen: at(l - 2), micRunning: true), false, "a long dictation, still attended")
 expect(DictationBridge.shouldEnd(now: at(l + 1), started: t0, seen: at(l), micRunning: true), true, "past the cap")
+// Starting from inside Otto: the app, in front, takes the keyboard's start itself; in the background it leaves it to otto://dictate.
+expect(DictationBridge.handles(.start, appActive: true), true, "typing in Otto: the app in front starts the mic on the keyboard's request")
+expect(DictationBridge.handles(.start, appActive: false), false, "typing elsewhere: a backgrounded app can't take the mic, the keyboard opens it")
+expect(DictationBridge.handles(.stop, appActive: false), true, "stop always lands, from any app")
+expect(DictationBridge.handles(.cancel, appActive: false), true, "cancel always lands, from any app")
+var st = DictationBridge.State()
+expect(DictationBridge.needsOpen(st, id: "a"), true, "no answer yet: open the app")
+st.id = "old"; st.phase = .done
+expect(DictationBridge.needsOpen(st, id: "a"), true, "an older dictation's state is no answer")
+st.id = "a"; st.phase = .idle
+expect(DictationBridge.needsOpen(st, id: "a"), false, "Otto took this start (it says so before the mic is up)")
+st.phase = .listening
+expect(DictationBridge.needsOpen(st, id: "a"), false, "Otto answered this start: no app switch, no listening page over the field")
+st.phase = .failed
+expect(DictationBridge.needsOpen(st, id: "a"), false, "a refusal is an answer too (the keyboard shows it)")
 print("dictation session: ok")
 SWIFT
 } > "$T"

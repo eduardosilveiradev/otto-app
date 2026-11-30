@@ -88,23 +88,40 @@ enum Layout {
 // MARK: - tap zones
 
 extension Layout {
-    /// How far, in points, a likely next letter grows its key into the gap, at most. Two neighbours split the gap at its
-    /// middle, moved half the difference of their growth: at 12 that is 6pt, 3pt past the gap into the less likely key.
-    static let zoneBias: CGFloat = 12
-    /// A touch this far inside a key's drawn edge is that key, whatever the bias, so unusual words aren't fought.
-    static let sureInset: CGFloat = 3
+    /// How much of an unlikely neighbour a likely next letter can take: its outer 30% of the width (about 10pt). Across rows
+    /// the same points reach past the row gap, about 7pt into the next row. Was a flat 3pt (#67), too little for a real miss.
+    static let reach: CGFloat = 0.3
+    /// The reach when the word lists are sure of the next letter (q → u, "gl" → i): up to 40% of a neighbour.
+    static let sureReach: CGFloat = 0.4
+    /// A touch in a key's middle, inside the reach it can lose on each side, is that key whatever the lean, so
+    /// unusual words aren't fought.
+    static func core(_ f: CGRect, reach r: CGFloat = reach) -> CGRect { f.insetBy(dx: f.width * r, dy: f.height * r) }
+    /// How far this lean reaches: `reach`, rising to `sureReach` as the likeliest letter's share of the odds goes from half
+    /// to 90%. `likely` is scaled so the likeliest is 1, so that share is one over the sum.
+    static func reach(for likely: [[CGFloat]]) -> CGFloat {
+        let sum = likely.joined().reduce(0) { $0 + max($1, 0) }
+        guard sum > 0 else { return reach }
+        return reach + (sureReach - reach) * min(max((1 / sum - 0.5) / 0.4, 0), 1)
+    }
 
     /// The key a touch at `p` means, as (row, key) indexes. Every point resolves: the row is the nearest by height (the
     /// gaps between rows split at the middle, above the top row is the top row, below the bottom one the bottom), then
     /// the nearest key in it by width (the gaps split at the middle, the margins go to the edge keys).
     /// `rows`: each row's drawn key frames, left to right. `likely`: per key, 0...1, how likely it is to come next;
-    /// a key grows by `zoneBias` times that, so near a boundary the likelier key wins.
+    /// a key grows by that times (gap + 2 × `reach` × its width), so between a likely key (1) and an unlikely one (0)
+    /// the boundary moves past the gap's middle by half the gap plus `reach` of the unlikely key, up to its core.
+    /// A negative `likely` marks a key the lean never takes from (space, shift, delete: no word model speaks for them).
     static func hit(_ p: CGPoint, rows: [[CGRect]], likely: [[CGFloat]] = []) -> (row: Int, key: Int)? {
+        let reach = reach(for: likely)
         for (r, row) in rows.enumerated() {
-            if let k = row.firstIndex(where: { $0.insetBy(dx: sureInset, dy: sureInset).contains(p) }) { return (r, k) }
+            if let k = row.firstIndex(where: { core($0, reach: reach).contains(p) }) { return (r, k) }
         }
+        if !likely.isEmpty, let plain = hit(p, rows: rows), plain.row < likely.count, plain.key < likely[plain.row].count,
+           likely[plain.row][plain.key] < 0 { return plain }
         func grow(_ r: Int, _ k: Int) -> CGFloat {
-            r < likely.count && k < likely[r].count ? min(max(likely[r][k], 0), 1) * zoneBias : 0
+            guard r < likely.count, k < likely[r].count else { return 0 }
+            let row = rows[r], gap = row.count > 1 ? max(0, row[1].minX - row[0].maxX) : 0
+            return min(max(likely[r][k], 0), 1) * (gap + 2 * reach * row[k].width)
         }
         // How far outside the span the value is; inside, minus how deep.
         func outside(_ v: CGFloat, _ lo: CGFloat, _ hi: CGFloat) -> CGFloat { max(lo - v, v - hi) }

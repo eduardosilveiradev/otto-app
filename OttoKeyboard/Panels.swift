@@ -23,7 +23,8 @@ final class BoardModel: ObservableObject {
     @Published var dictLevel: Float = 0
 
     var style: KeyStyle { settings.style.followsSystem ? .system(dark: dark) : settings.style }
-    /// iOS 26 pads ~16pt above any third-party keyboard, so a 28pt bar puts the keys where Apple's are.
+    /// 44pt, so Ask Otto and dictation are 44×44 to the finger: iOS's own ~17pt strip above the keyboard is outside the
+    /// extension and takes no taps, so the old 28pt bar left them 28 tall. The keyboard stands 16pt taller than Apple's.
     /// Three slots or none, like iOS: blanks keep the dividers where they belong.
     /// A login code takes the whole row, as iOS's own AutoFill does.
     var paddedSuggestions: [Suggestion] {
@@ -34,10 +35,10 @@ final class BoardModel: ObservableObject {
     /// Room above the bar where iOS leaves none, so the sheet's top edge and corners don't crowd it (set by the controller).
     @Published var topInset: CGFloat = 0
     var barHeight: CGFloat {
-        mode == .settings || mode == .emoji || mode == .clipboard ? 0 : (otto == .closed ? 28 : 76) + topInset
+        mode == .settings || mode == .emoji || mode == .clipboard ? 0 : (otto == .closed ? 44 : 76) + topInset
     }
     /// Panels own the bar's space too; settings also get room to breathe instead of a cramped scroll.
-    var extraHeight: CGFloat { mode == .settings ? 170 : mode == .keys ? 0 : 28 }
+    var extraHeight: CGFloat { mode == .settings ? 170 : mode == .keys ? 0 : 44 }   // emoji and clipboard: the bar's height, so the keyboard doesn't jump
 
     // Wired by the controller.
     var pick: (Suggestion) -> Void = { _ in }
@@ -109,8 +110,10 @@ struct TopBar: View {
 
     private func suggestionRow(_ s: KeyStyle) -> some View {
         HStack(spacing: 0) {
-            Button { m.otto = .composing; m.prompt = "" } label: { OttoMark(size: 26) }
-                .padding(.leading, 8).padding(.trailing, 4)
+            // The bar's full height, and out to the screen's edge (the bar's 8pt inset was a dead strip beside it).
+            Button { m.otto = .composing; m.prompt = "" } label: {
+                OttoMark(size: 26).frame(width: 44).padding(.leading, BoardModel.sheet ? 8 : 0).frame(maxHeight: .infinity)
+            }
                 .accessibilityLabel("Ask Otto")
             HStack(spacing: 0) {
                 if m.suggestions.isEmpty, m.pasteReady {
@@ -118,6 +121,7 @@ struct TopBar: View {
                         Label("Paste", systemImage: "doc.on.clipboard").font(Font(s.uiFont(15, weight: .medium)))
                             .padding(.horizontal, 14).frame(height: 32)
                             .background(Capsule().fill(s.key.color.opacity(0.8)))
+                            .frame(maxHeight: .infinity)
                     }
                 }
                 if let f = m.flash { Text(f).font(Font(s.uiFont(14))).opacity(0.7) }
@@ -144,6 +148,9 @@ struct TopBar: View {
                         .background(sug.primary ? RoundedRectangle(cornerRadius: 8).fill(s.key.color.opacity(0.7)).padding(4) : nil)
                         .contentShape(Rectangle())
                     }
+                    // A blank slot is no button: tapped (a finger aiming for the top row lands here), it took the word
+                    // being typed and left a space.
+                    .disabled(sug.text.isEmpty)
                     // Names the sender, never the digits: VoiceOver can be heard by anyone nearby.
                     .accessibilityLabel(sug.literal ? "“\(sug.text)”" : sug.text)
                     .accessibilityHint(sug.code != nil ? "Types the code into this field" : "")
@@ -154,11 +161,11 @@ struct TopBar: View {
                 Image(systemName: "waveform").font(.system(size: 15, weight: .semibold)).foregroundStyle(.black)
                     .frame(width: 28, height: 28).background(Circle().fill(.white))
                     .shadow(color: .black.opacity(0.15), radius: 1, y: 0.5)
-                    .frame(width: 40, height: 28)
+                    .frame(width: 44).padding(.trailing, BoardModel.sheet ? 8 : 0).frame(maxHeight: .infinity)
             }
             .accessibilityLabel("Dictate")
         }
-        .padding(.trailing, 2)
+        .padding(.horizontal, BoardModel.sheet ? -8 : 0)   // undo the bar's inset: the two end buttons own the edges
         .buttonStyle(Tap())
     }
 
@@ -184,6 +191,7 @@ struct TopBar: View {
                 Button { m.toggleDictation() } label: {
                     Text("Done").font(Font(s.uiFont(15, weight: .semibold))).foregroundStyle(s.onAccent.color)
                         .padding(.horizontal, 16).frame(height: 32).background(Capsule().fill(s.accent.color))
+                        .frame(maxHeight: .infinity)
                 }
             }
         }
@@ -194,13 +202,14 @@ struct TopBar: View {
 
     private func ottoRows(_ s: KeyStyle) -> some View {
         VStack(spacing: 6) {
-            HStack(spacing: 8) {
-                Button { m.otto = .closed; m.prompt = "" } label: { OttoMark(size: 28, thinking: m.otto == .thinking) }
+            HStack(spacing: 4) {
+                Button { m.otto = .closed; m.prompt = "" } label: { OttoMark(size: 28, thinking: m.otto == .thinking).frame(width: 44, height: 36) }
+                    .padding(.leading, -8)   // 44 wide with the face where it was, on the row's edge
                 Group {
                     switch m.otto {
                     case .thinking: Text("Otto is on it…").opacity(0.7)
                     case .done(let what):
-                        HStack { Text(what).lineLimit(1); Spacer(); Button("Undo") { m.undoOtto() }.fontWeight(.semibold) }
+                        HStack { Text(what).lineLimit(1); Spacer(); Button { m.undoOtto() } label: { Text("Undo").fontWeight(.semibold).frame(minWidth: 44, minHeight: 36) } }
                     case .failed(let why, let retry):
                         HStack(spacing: 8) {
                             Text(why).font(.system(size: 13)).lineLimit(2).opacity(0.85)
@@ -212,6 +221,7 @@ struct TopBar: View {
                                     Text("Try again").font(Font(s.uiFont(14, weight: .medium))).fixedSize()
                                         .padding(.horizontal, 12).frame(height: 28)
                                         .background(Capsule().fill(s.text.color.opacity(0.1)))
+                                        .frame(height: 36)
                                 }
                                 .accessibilityHint("Asks Otto the same thing again")
                             }
@@ -232,6 +242,7 @@ struct TopBar: View {
                 if m.otto == .composing, !m.prompt.isEmpty {
                     Button { m.ask(m.prompt) } label: {
                         Image(systemName: "arrow.up.circle.fill").font(.system(size: 30)).foregroundStyle(s.accent.color)
+                            .frame(width: 44, height: 36)
                     }
                     .accessibilityLabel("Ask Otto")
                 }
@@ -242,11 +253,12 @@ struct TopBar: View {
                 .accessibilityLabel("Close Otto")
             }
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
+                HStack(spacing: 8) {
                     ForEach([("list.clipboard", BoardModel.Mode.clipboard, "Clipboard"), ("slider.horizontal.3", .settings, "Settings")], id: \.0) { icon, mode, name in
                         Button { m.otto = .closed; m.mode = mode } label: {
                             Image(systemName: icon).font(.system(size: 14, weight: .medium))
                                 .frame(width: 36, height: 30).background(Capsule().fill(s.specialKey.color))
+                                .frame(width: 44, height: 32)
                         }
                         .accessibilityLabel(name)
                     }
@@ -256,6 +268,7 @@ struct TopBar: View {
                             Text(title).font(Font(s.uiFont(14, weight: .medium)))
                                 .padding(.horizontal, 12).frame(height: 30)
                                 .background(Capsule().fill(s.specialKey.color))
+                                .frame(height: 32)
                         }
                     }
                 }
@@ -347,20 +360,19 @@ struct EmojiPanel: View {
             }
             .frame(maxHeight: .infinity)
             HStack(spacing: 0) {
-                Button { m.mode = .keys } label: { Text("ABC").font(Font(s.uiFont(15))).frame(width: 46, height: 36) }
+                Button { m.mode = .keys } label: { Text("ABC").font(Font(s.uiFont(15))).frame(width: 46, height: 44) }
                 ForEach(sets.indices, id: \.self) { i in
                     if i > 0 || !recents.isEmpty {
                         Button { cat = i } label: {
                             Image(systemName: sets[i].0).font(.system(size: 15))
-                                .frame(maxWidth: .infinity, minHeight: 36)
+                                .frame(maxWidth: .infinity, minHeight: 44)
                                 .background(cat == i ? Circle().fill(s.specialKey.color).frame(width: 30, height: 30) : nil)
                         }
                     }
                 }
-                Button { m.deleteBackward() } label: { Image(systemName: "delete.left").frame(width: 46, height: 36) }
+                Button { m.deleteBackward() } label: { Image(systemName: "delete.left").frame(width: 46, height: 44) }
                     .accessibilityLabel("Delete")
             }
-            .padding(.bottom, 4)
         }
         .buttonStyle(Tap())
         .foregroundStyle(s.text.color)
@@ -381,14 +393,20 @@ struct ClipboardPanel: View {
         let s = m.style
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                Button { m.mode = .keys } label: { Text("ABC").font(Font(s.uiFont(15))).frame(width: 46, height: 32) }
+                Button { m.mode = .keys } label: { Text("ABC").font(Font(s.uiFont(15))).frame(width: 46, height: 44) }
                 Spacer()
-                Button { m.copyField() } label: { Label("Copy field", systemImage: "doc.on.doc").font(.system(size: 14, weight: .medium)) }
-                    .padding(.horizontal, 12).frame(height: 30).background(Capsule().fill(s.specialKey.color))
-                Button { m.pasteCurrent() } label: { Label("Paste", systemImage: "doc.on.clipboard").font(.system(size: 14, weight: .medium)) }
-                    .padding(.horizontal, 12).frame(height: 30).background(Capsule().fill(s.accent.color)).foregroundStyle(s.onAccent.color)
+                // The capsules were outside the buttons, so only the words took taps.
+                Button { m.copyField() } label: {
+                    Label("Copy field", systemImage: "doc.on.doc").font(.system(size: 14, weight: .medium))
+                        .padding(.horizontal, 12).frame(height: 30).background(Capsule().fill(s.specialKey.color)).frame(height: 44)
+                }
+                Button { m.pasteCurrent() } label: {
+                    Label("Paste", systemImage: "doc.on.clipboard").font(.system(size: 14, weight: .medium))
+                        .padding(.horizontal, 12).frame(height: 30).background(Capsule().fill(s.accent.color)).foregroundStyle(s.onAccent.color)
+                        .frame(height: 44)
+                }
             }
-            .padding(.horizontal, 8).padding(.vertical, 6)
+            .padding(.horizontal, 8)
             if m.clips.isEmpty {
                 Text("Things you paste or copy here are kept for a quick reuse.")
                     .font(.system(size: 14)).opacity(0.6).multilineTextAlignment(.center).padding(24)
@@ -404,10 +422,11 @@ struct ClipboardPanel: View {
                                         .contentShape(Rectangle())
                                 }
                                 Button { UIPasteboard.general.string = clip; m.flash = "Copied" } label: {
-                                    Image(systemName: "doc.on.doc").frame(width: 40, height: 36)
+                                    Image(systemName: "doc.on.doc").frame(width: 44).frame(minHeight: 36, maxHeight: .infinity)   // the row's full height
                                 }
                                 .accessibilityLabel("Copy")
                             }
+                            .fixedSize(horizontal: false, vertical: true)   // sized by the clip's text, so the copy button can fill it
                             .background(RoundedRectangle(cornerRadius: s.corner + 2).fill(s.key.color.opacity(0.85)))
                             .contextMenu { Button("Remove", role: .destructive) { m.clips.removeAll { $0 == clip }; UserDefaults.standard.set(m.clips, forKey: "clipHistory") } }
                         }
@@ -432,7 +451,8 @@ struct SettingsPanel: View {
             HStack {
                 Text("Otto keyboard").font(Font(s.uiFont(17, weight: .semibold)))
                 Spacer()
-                Button("Done") { m.mode = .keys }.fontWeight(.semibold).foregroundStyle(s.accent.color)
+                Button { m.mode = .keys } label: { Text("Done").fontWeight(.semibold).frame(minWidth: 44, minHeight: 44) }
+                    .foregroundStyle(s.accent.color)
             }
             .padding(.horizontal, 14).frame(height: 44)
             ScrollView {
@@ -446,7 +466,9 @@ struct SettingsPanel: View {
                                         .padding(.horizontal, 12).frame(height: 32)
                                         .background(Capsule().fill(on ? s.accent.color : s.key.color))
                                         .foregroundStyle(on ? s.onAccent.color : s.text.color)
+                                        .frame(height: 44)
                                 }
+                                .padding(.vertical, -6)   // 44 to the finger, the same room on screen
                             }
                         }
                     }
@@ -460,14 +482,17 @@ struct SettingsPanel: View {
                         }
                     }
                     section("Accent") {
-                        HStack(spacing: 10) {
+                        HStack(spacing: 0) {
                             ForEach(KeyStyle.accents, id: \.self) { a in
                                 Button { update { $0.style.accent = a; $0.style.followsSystem = false; $0.style.name = "Custom" } } label: {
                                     Circle().fill(a.color).frame(width: 26, height: 26)
                                         .overlay(Circle().strokeBorder(s.text.color, lineWidth: m.settings.style.accent == a ? 2 : 0))
+                                        .frame(width: 40, height: 44)
                                 }
+                                .padding(.vertical, -9)
                             }
                         }
+                        .padding(.horizontal, -7)   // the first circle stays on the section's edge
                     }
                     section("Keys") {
                         HStack {

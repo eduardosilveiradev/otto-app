@@ -34,12 +34,18 @@ final class Dictation: ObservableObject {
     private var seen = Date.distantPast
 
     func setUp() {
-        DictationBridge.observe(DictationBridge.toApp) { [weak self] in self?.handleRequest() }
+        DictationBridge.observe(DictationBridge.toApp) { [weak self] in
+            guard let r = DictationBridge.readRequest(),
+                  DictationBridge.handles(r.action, appActive: UIApplication.shared.applicationState == .active) else { return }
+            self?.handleRequest()
+        }
         DictationBridge.observe(DictationBridge.seen) { [weak self] in self?.seen = Date() }
     }
 
     /// `otto://dictate`: the keyboard opened this app to start listening.
     func openedFromKeyboard() {
+        // Already started from the keyboard while in front: the page would only cover the field being typed in.
+        if let r = DictationBridge.readRequest(), r.id == request?.id { return }
         showListening = true
         handleRequest()
     }
@@ -59,6 +65,7 @@ final class Dictation: ObservableObject {
     private func start(_ r: DictationBridge.Request) {
         guard file == nil else { return }
         request = r
+        publish(.idle)   // taken: the keyboard, typing in Otto, needn't open it
         Task {
             guard await AVAudioApplication.requestRecordPermission() else { return publish(.failed, text: "Otto needs the microphone.") }
             do {
@@ -122,7 +129,9 @@ final class Dictation: ObservableObject {
     /// Feeds the keyboard's level meter, and finishes a recording nobody is attending to.
     private func beat() {
         let now = Date()
-        if UIApplication.shared.applicationState != .background { seen = now }
+        // The listening page in front counts as attended; a start taken in Otto's own field has no page, and counts only
+        // the keyboard's own heartbeat answers, so a keyboard put away mid-dictation lets the mic go.
+        if showListening, UIApplication.shared.applicationState != .background { seen = now }
         if DictationBridge.shouldEnd(now: now, started: started, seen: seen, micRunning: engine.isRunning) { return stop() }
         var s = DictationBridge.readState()
         s.level = level
