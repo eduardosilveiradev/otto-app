@@ -88,8 +88,8 @@ enum Layout {
 // MARK: - tap zones
 
 extension Layout {
-    /// How much of an unlikely neighbour a likely next letter can take: its outer 30%, as a share of the neighbour's width
-    /// (or height, across rows). Was a flat 3pt (#67), too little to rescue a real miss.
+    /// How much of an unlikely neighbour a likely next letter can take: its outer 30% of the width (about 10pt). Across rows
+    /// the same points reach past the row gap, about 7pt into the next row. Was a flat 3pt (#67), too little for a real miss.
     static let reach: CGFloat = 0.3
     /// A touch in a key's middle, inside the `reach` it can lose on each side, is that key whatever the lean, so
     /// unusual words aren't fought.

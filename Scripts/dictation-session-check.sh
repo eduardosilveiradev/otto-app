@@ -42,7 +42,9 @@ var st = DictationBridge.State()
 expect(DictationBridge.needsOpen(st, id: "a"), true, "no answer yet: open the app")
 st.id = "old"; st.phase = .done
 expect(DictationBridge.needsOpen(st, id: "a"), true, "an older dictation's state is no answer")
-st.id = "a"; st.phase = .listening
+st.id = "a"; st.phase = .idle
+expect(DictationBridge.needsOpen(st, id: "a"), false, "Otto took this start (it says so before the mic is up)")
+st.phase = .listening
 expect(DictationBridge.needsOpen(st, id: "a"), false, "Otto answered this start: no app switch, no listening page over the field")
 st.phase = .failed
 expect(DictationBridge.needsOpen(st, id: "a"), false, "a refusal is an answer too (the keyboard shows it)")

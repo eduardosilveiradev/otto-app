@@ -65,6 +65,7 @@ final class Dictation: ObservableObject {
     private func start(_ r: DictationBridge.Request) {
         guard file == nil else { return }
         request = r
+        publish(.idle)   // taken: the keyboard, typing in Otto, needn't open it
         Task {
             guard await AVAudioApplication.requestRecordPermission() else { return publish(.failed, text: "Otto needs the microphone.") }
             do {

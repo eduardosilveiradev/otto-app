@@ -418,10 +418,11 @@ struct ClipboardPanel: View {
                                         .contentShape(Rectangle())
                                 }
                                 Button { UIPasteboard.general.string = clip; m.flash = "Copied" } label: {
-                                    Image(systemName: "doc.on.doc").frame(width: 44).frame(maxHeight: .infinity)
+                                    Image(systemName: "doc.on.doc").frame(width: 44).frame(minHeight: 36, maxHeight: .infinity)   // the row's full height
                                 }
                                 .accessibilityLabel("Copy")
                             }
+                            .fixedSize(horizontal: false, vertical: true)   // sized by the clip's text, so the copy button can fill it
                             .background(RoundedRectangle(cornerRadius: s.corner + 2).fill(s.key.color.opacity(0.85)))
                             .contextMenu { Button("Remove", role: .destructive) { m.clips.removeAll { $0 == clip }; UserDefaults.standard.set(m.clips, forKey: "clipHistory") } }
                         }
@@ -461,8 +462,9 @@ struct SettingsPanel: View {
                                         .padding(.horizontal, 12).frame(height: 32)
                                         .background(Capsule().fill(on ? s.accent.color : s.key.color))
                                         .foregroundStyle(on ? s.onAccent.color : s.text.color)
-                                        .frame(height: 44).padding(.vertical, -6)   // 44 to the finger, the same room on screen
+                                        .frame(height: 44)
                                 }
+                                .padding(.vertical, -6)   // 44 to the finger, the same room on screen
                             }
                         }
                     }
@@ -481,8 +483,9 @@ struct SettingsPanel: View {
                                 Button { update { $0.style.accent = a; $0.style.followsSystem = false; $0.style.name = "Custom" } } label: {
                                     Circle().fill(a.color).frame(width: 26, height: 26)
                                         .overlay(Circle().strokeBorder(s.text.color, lineWidth: m.settings.style.accent == a ? 2 : 0))
-                                        .frame(width: 40, height: 44).padding(.vertical, -9)
+                                        .frame(width: 40, height: 44)
                                 }
+                                .padding(.vertical, -9)
                             }
                         }
                         .padding(.horizontal, -7)   // the first circle stays on the section's edge

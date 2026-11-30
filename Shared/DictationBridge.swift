@@ -47,7 +47,7 @@ enum DictationBridge {
     /// opening `openURL` from inside Otto put its full-screen listening page over the field, which took the keyboard away.
     static func handles(_ action: Request.Action, appActive: Bool) -> Bool { action != .start || appActive }
     /// How long the keyboard waits for the app to take a start before opening it with `openURL`.
-    static let answerWait: TimeInterval = 0.6
+    static let answerWait: TimeInterval = 0.3
     /// Whether the keyboard still has to open the app: nothing has answered its start `id` yet.
     static func needsOpen(_ state: State, id: String) -> Bool { state.id != id }
 
