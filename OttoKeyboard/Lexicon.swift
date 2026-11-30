@@ -1,14 +1,17 @@
+import NaturalLanguage
 import UIKit
 
 /// The words of the active languages, by frequency. Each list is the top 30k of the
 /// OpenSubtitles 2018 counts (hermitdave/FrequencyWords, CC BY-SA 4.0), so rank stands in
 /// for probability. Two languages at once is the bilingual board: every lookup searches
-/// both, and a word belongs to whichever ranks it higher.
+/// both, and a word belongs to whichever ranks it higher. Swipes also read which word follows
+/// which, from Tatoeba's sentences (tatoeba.org, CC BY 2.0 FR; see Scripts/keyboard-pairs.ts).
 final class Lexicon {
     struct Entry {
         let word: String
         let rank: Int          // 0 = most common, across the languages it appears in
         let keys: [Character]  // the letter keys a swipe passes, repeats collapsed: "hello" → h e l o
+        var langs: UInt8       // a bit per language of `Lexicon.langs` whose list has it; all bits for the user's own words
     }
 
     let langs: [Lang]
@@ -18,11 +21,17 @@ final class Lexicon {
     private var sortedRanks: [Int] = []                     // each sorted word's rank
     private var short: [String: [Character: CGFloat]] = [:] // nextLetters for prefixes up to two letters, worked out once
     private var exact = Set<String>()                       // every word as spelled, marks included
+    private var pairs: [String: UInt16] = [:]               // "come stai" → P(stai | come), in ten-thousandths
+    private var firsts = Set<String>()                      // words `pairs` knows what follows
+    private var zipf: Double = 1                            // Σ 1/(rank+10): turns a rank into a probability
     private let checker = UITextChecker()
+    private var spelled: [String: Bool] = [:]               // the spell checker's verdicts so far
+    private let recognizer = NLLanguageRecognizer()
+    private var odds: (text: String, p: [Double])?          // the language odds of the last text asked about
 
     init(langs: [Lang], bundle: Bundle = .main) {
         self.langs = langs
-        for lang in langs {
+        for (i, lang) in langs.enumerated() {
             guard let url = bundle.url(forResource: "words-\(lang.rawValue)", withExtension: "txt"),
                   let text = try? String(contentsOf: url, encoding: .utf8) else { continue }
             var rank = 0
@@ -30,11 +39,27 @@ final class Lexicon {
                 let w = String(line)
                 let key = Self.fold(w)
                 exact.insert(w)
-                if let old = byWord[key], old.rank <= rank { rank += 1; continue }
-                byWord[key] = Entry(word: w, rank: rank, keys: Self.keys(w))
+                if var old = byWord[key] {
+                    if rank < old.rank { old = Entry(word: w, rank: rank, keys: Self.keys(w), langs: old.langs) }
+                    old.langs |= 1 << i
+                    byWord[key] = old
+                } else {
+                    byWord[key] = Entry(word: w, rank: rank, keys: Self.keys(w), langs: 1 << i)
+                }
                 rank += 1
             }
+            if let url = bundle.url(forResource: "pairs-\(lang.rawValue)", withExtension: "txt"),
+               let text = try? String(contentsOf: url, encoding: .utf8) {
+                for line in text.split(separator: "\n") {
+                    guard let cut = line.lastIndex(of: " "), let p = UInt16(line[line.index(after: cut)...]),
+                          let first = line.firstIndex(of: " ") else { continue }
+                    let k = String(line[..<cut])
+                    pairs[k] = max(pairs[k] ?? 0, p)
+                    firsts.insert(String(line[..<first]))
+                }
+            }
         }
+        zipf = byWord.values.reduce(0) { $0 + 1 / Double($1.rank + 10) }
         for e in byWord.values where e.keys.count >= 2 {
             byEnds[String([e.keys.first!, e.keys.last!]), default: []].append(e)
         }
@@ -88,11 +113,20 @@ final class Lexicon {
 
     func isKnown(_ word: String) -> Bool {
         let lower = word.lowercased()
-        if exact.contains(lower) { return true }
-        return langs.contains { lang in
+        return exact.contains(lower) || spellsRight(lower)
+    }
+
+    /// The system spell checker's word, in any active language: the lists have names, typos and dropped accents
+    /// ("perche") that it doesn't.
+    private func spellsRight(_ lower: String) -> Bool {
+        if let known = spelled[lower] { return known }
+        let ok = langs.contains { lang in
             checker.rangeOfMisspelledWord(in: lower, range: NSRange(location: 0, length: (lower as NSString).length),
                                           startingAt: 0, wrap: false, language: lang.checker).location == NSNotFound
         }
+        if spelled.count > 2_000 { spelled = [:] }
+        spelled[lower] = ok
+        return ok
     }
 
     /// Up to `limit` common words starting with `prefix`.
@@ -175,11 +209,17 @@ final class Lexicon {
 
     // MARK: swipe
 
-    /// Words for a swipe across the board, best first. `centers` maps each letter key to its
-    /// middle; `unit` is a key's width. A simplified SHARK²: candidates must start and end
-    /// near the path's ends and pass each of their letters in order, then rank on how far the
-    /// path strays from the ideal line through their keys, plus how rare they are.
-    func decode(path raw: [CGPoint], centers: [Character: CGPoint], unit: CGFloat) -> [String] {
+    /// A swipe's candidate words, each with how far the path strays from the line through its keys (in key widths),
+    /// before any context: `rank` weighs them by what's being written.
+    typealias Swipe = [(entry: Entry, shape: CGFloat)]
+
+    /// A word a swipe may mean, and its cost: lower is likelier, in log10 units (1 = ten times less likely).
+    struct Reading: Equatable { let word: String; let cost: Double }
+
+    /// The words a swipe across the board may mean. `centers` maps each letter key to its middle; `unit` is a key's
+    /// width; `extra` is the user's own words (names from their card, from UILexicon). A simplified SHARK²:
+    /// candidates must start and end near the path's ends and pass each of their letters in order.
+    func decode(path raw: [CGPoint], centers: [Character: CGPoint], unit: CGFloat, extra: [String] = []) -> Swipe {
         guard raw.count >= 2, unit > 0 else { return [] }
         let path = Self.densify(raw, step: unit / 4)
         let near = unit * 1.15
@@ -188,26 +228,97 @@ final class Lexicon {
                 .prefix(3).map(\.key)
         }
         let starts = around(path.first!), ends = around(path.last!)
-        var scored: [(String, CGFloat, Int)] = []
+        let user = extra.map { Entry(word: $0, rank: 1_000, keys: Self.keys($0), langs: .max) }
+            .filter { $0.keys.count >= 2 && starts.contains($0.keys.first!) && ends.contains($0.keys.last!) }
+        var out: Swipe = []
         let userShape = Self.resample(path, n: 32)
-        for s in starts {
-            for e in ends {
-                for cand in byEnds[String([s, e])] ?? [] {
-                    let pts = cand.keys.compactMap { centers[$0] }
-                    guard pts.count == cand.keys.count, Self.passes(path, pts, within: near) else { continue }
-                    let ideal = Self.resample(pts, n: 32)
-                    var d: CGFloat = 0
-                    for i in 0..<32 { d += userShape[i].distance(to: ideal[i]) }
-                    let shape = d / 32 / unit
-                    let freq = log10(CGFloat(cand.rank) + 10)
-                    scored.append((cand.word, shape * 2.2 + freq * 0.45, cand.rank))
-                }
-            }
+        for cand in starts.flatMap({ s in ends.flatMap { byEnds[String([s, $0])] ?? [] } }) + user {
+            let pts = cand.keys.compactMap { centers[$0] }
+            guard pts.count == cand.keys.count, Self.passes(path, pts, within: near) else { continue }
+            let ideal = Self.resample(pts, n: 32)
+            var d: CGFloat = 0
+            for i in 0..<32 { d += userShape[i].distance(to: ideal[i]) }
+            out.append((cand, d / 32 / unit))
         }
-        // The best reading always; the alternatives only when they're words people actually use.
-        let ranked = scored.sorted { $0.1 < $1.1 }
-        guard let best = ranked.first else { return [] }
-        return [best.0] + ranked.dropFirst().filter { $0.2 < 10_000 }.prefix(3).map(\.0)
+        return out
+    }
+
+    /// A swipe's readings after `before`, the text it follows, best first: how well the path fits each word, how
+    /// common the word is after the one before it, whether it's in the language being written, and whether the spell
+    /// checker knows it. The best always; the alternatives only when they're words people actually use.
+    func rank(_ swipe: Swipe, before: String) -> [Reading] {
+        let prev = word(before: before), odds = languageOdds(before)
+        var scored = swipe.map { c in (c.entry, Double(c.shape) * Self.shapeWeight + cost(of: c.entry, after: prev, odds: odds)) }
+        scored.sort { $0.1 < $1.1 }
+        // The spell checker only for the few in the running: it's the slow part.
+        for i in scored.indices.prefix(6) where scored[i].0.langs != .max && !spellsRight(scored[i].0.word.lowercased()) {
+            scored[i].1 += 1
+        }
+        scored.sort { $0.1 < $1.1 }
+        guard let best = scored.first else { return [] }
+        return ([best] + scored.dropFirst().filter { $0.0.rank < 10_000 }.prefix(5)).map { Reading(word: $0.0.word, cost: $0.1) }
+    }
+
+    /// QuickPath's second look. `previous` is the last swipe's readings, `before` the text ahead of that word, and
+    /// `swipe` the one just made. When the new word makes another reading of the previous one clearly likelier
+    /// together ("se" + "you" → "see you"), that reading and the new word's readings; nil to leave it be.
+    func revise(previous: [Reading], before: String, swipe: Swipe) -> (previous: String, readings: [Reading])? {
+        var best: (word: String, readings: [Reading], cost: Double)?
+        var kept = Double.infinity
+        for a in previous.prefix(4) {
+            let r = rank(swipe, before: before + a.word + " ")
+            guard let top = r.first else { return nil }
+            let joint = a.cost + top.cost
+            if a == previous.first { kept = joint }
+            if joint < best?.cost ?? .infinity { best = (a.word, r, joint) }
+        }
+        guard let best, best.word != previous.first?.word, best.cost + Self.reviseMargin < kept else { return nil }
+        return (best.word, best.readings)
+    }
+
+    static let shapeWeight = 4.0
+    static let reviseMargin = 0.5     // the other reading must be ~3× likelier together before a word changes
+    static let pairWeight = 0.5       // how much the word before counts against how common a word is overall
+
+    /// How unlikely `e` is after `prev` in a text in these language odds, in log10 units: how common the word is
+    /// (its rank, Zipf), mixed with how often it follows `prev`, plus a cost when it's from a language not being written.
+    private func cost(of e: Entry, after prev: String?, odds: [Double]) -> Double {
+        let uni = 1 / (Double(e.rank + 10) * zipf)
+        var p = uni
+        if let prev, firsts.contains(prev) {
+            p = Self.pairWeight * Double(pairs[prev + " " + Self.fold(e.word)] ?? 0) / 10_000 + (1 - Self.pairWeight) * uni
+        }
+        let lang = e.langs == .max ? 1 : odds.indices.filter { e.langs & (1 << $0) != 0 }.map { odds[$0] }.max() ?? 1
+        return -log10(p) - log10(lang)
+    }
+
+    /// The word just before the cursor, as the pairs table spells it, or nil at a sentence's start.
+    func word(before text: String) -> String? {
+        var t = Substring(text)
+        while let c = t.last, c.isWhitespace || c == "," { t = t.dropLast() }
+        let tok = String(t.reversed().prefix { $0.isLetter || $0 == "'" }.reversed())
+        guard !tok.isEmpty else { return nil }
+        if byWord[Self.fold(tok)] != nil { return Self.fold(tok) }
+        // An Italian elision ("l'amico") is the word after it.
+        return tok.lastIndex(of: "'").map { Self.fold(String(tok[tok.index(after: $0)...])) }
+    }
+
+    /// Each active language's odds of being the one `text` is written in, relative to the likeliest (which is 1);
+    /// all 1 when there's too little text to tell. Floored at 0.1: a word from the other language can still win.
+    func languageOdds(_ text: String) -> [Double] {
+        let recent = String(text.suffix(160))
+        if let o = odds, o.text == recent { return o.p }
+        var p = langs.map { _ in 1.0 }
+        if langs.count > 1, recent.filter(\.isLetter).count >= 6 {
+            recognizer.reset()
+            recognizer.languageConstraints = langs.map(\.nl)
+            recognizer.processString(recent)
+            let h = recognizer.languageHypotheses(withMaximum: langs.count)
+            let top = h.values.max() ?? 0
+            if top > 0 { p = langs.map { max(0.1, (h[$0.nl] ?? 0) / top) } }
+        }
+        odds = (recent, p)
+        return p
     }
 
     /// Every key visited in order, each within `r` of some later point of the path.
@@ -255,4 +366,8 @@ final class Lexicon {
 extension CGPoint {
     func distance(to p: CGPoint) -> CGFloat { hypot(x - p.x, y - p.y) }
     func lerp(_ p: CGPoint, _ t: CGFloat) -> CGPoint { CGPoint(x: x + (p.x - x) * t, y: y + (p.y - y) * t) }
+}
+
+extension Lang {
+    var nl: NLLanguage { switch self { case .en: .english; case .it: .italian; case .pt: .portuguese } }
 }

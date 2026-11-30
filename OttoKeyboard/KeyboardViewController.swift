@@ -26,8 +26,16 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     private var lastCorrection: (original: String, corrected: String)?
     /// Words they took back a correction on; iOS stops correcting those, so this does too.
     private var keptAsTyped = Set<String>()
-    /// The last swiped word and the decoder's other readings of it.
-    private var lastSwipe: (word: String, others: [String])?
+    /// The last swiped word, the decoder's other readings of it, and for the next swipe's second look its scored
+    /// readings (none once picked from the bar: a word they chose is never revised) and the text before it.
+    private var lastSwipe: (word: String, others: [String], readings: [Lexicon.Reading], before: String)? {
+        didSet { if lastSwipe == nil { revision = nil } }
+    }
+    /// The swiped word the next swipe revised ("se" → "see" before "you"), for undo: the bar offers the original back,
+    /// and a backspace straight after restores it.
+    private var revision: (original: String, revised: String)?
+    /// The user's own words iOS gives keyboards (names from their contact card), so a swipe can spell them.
+    private var userWords: [String] = []
     /// A swiped word waits for its space until the next word starts, as on iOS.
     private var pendingSpace = false
     private var lastSpace: Date?
@@ -47,6 +55,12 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        requestSupplementaryLexicon { [weak self] lex in
+            // Names, not text replacements ("omw" → "On my way!"): an entry that types itself.
+            self?.userWords = lex.entries.filter { $0.userInput == $0.documentText }
+                .flatMap { $0.documentText.split(separator: " ") }.map(String.init)
+                .filter { $0.count >= 2 && $0.allSatisfy(\.isLetter) }
+        }
         view.backgroundColor = .clear
         if BoardModel.sheet {
             // iOS 27's keyboard is a sheet with rounded top corners; paint inside them, not over them.
@@ -164,6 +178,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     var previewModel: BoardModel { model }
     func previewApplySettings() { applySettings() }
     func previewSwipe(_ word: String) { swiped(board.demoTrail(through: word)) }
+    func previewPickFirst() { model.suggestions.first.map(pick) }
     func previewPress(_ ch: String) { board.demoPress(ch) }
     func previewZones() {
         refreshLikely()
@@ -357,7 +372,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     private func refreshSuggestions() {
         guard model.otto == .closed, let lex = lexicon else { model.suggestions = []; return }
         if let swipe = lastSwipe, before.hasSuffix(swipe.word) {
-            model.suggestions = swipe.others.prefix(3).map { .init(text: $0) }
+            let undo: [BoardModel.Suggestion] = revision.map { [.init(text: $0.original, literal: true)] } ?? []
+            model.suggestions = undo + swipe.others.prefix(3 - undo.count).map { .init(text: $0) }
             return
         }
         let w = currentWord
@@ -470,6 +486,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     private func delete() {
         if model.otto == .composing { if !model.prompt.isEmpty { model.prompt.removeLast() }; updateShift(); return }
         clearOttoAfterglow()
+        if pendingSpace, undoRevision() { return }
         if pendingSpace { pendingSpace = false; deleteSwipedWord(); return }
         // Backspace right after an autocorrect: put back what they typed, as iOS does.
         if let c = lastCorrection, before.hasSuffix(c.corrected + " ") || before.hasSuffix(c.corrected) {
@@ -506,25 +523,50 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     @discardableResult
     func swiped(_ path: [CGPoint]) -> Bool {
         guard let lex = lexicon else { return false }
-        let words = lex.decode(path: path, centers: board.letterCenters, unit: board.unitWidth)
-        guard var word = words.first else { return false }
+        let swipe = lex.decode(path: path, centers: board.letterCenters, unit: board.unitWidth, extra: userWords)
+        guard !swipe.isEmpty else { return false }
         let capitalize = board.shift != .off
         func cased(_ w: String) -> String { board.shift == .locked ? w.uppercased() : capitalize ? w.prefix(1).uppercased() + w.dropFirst() : w }
-        word = cased(word)
         if model.otto == .composing {
+            guard let word = lex.rank(swipe, before: model.prompt).first.map({ cased($0.word) }) else { return false }
             if let last = model.prompt.last, last != " " { model.prompt += " " }
             model.prompt += word
             updateShift()
             return true
         }
         clearOttoAfterglow()
+        // The second look: a swiped word still waiting for its space may read differently now the next word is here.
+        var readings: [Lexicon.Reading]?
+        if pendingSpace, let last = lastSwipe, !last.readings.isEmpty, before.hasSuffix(last.word),
+           let rev = lex.revise(previous: last.readings, before: last.before, swipe: swipe) {
+            let fixed = matchCase(rev.previous, last.word)
+            for _ in last.word { textDocumentProxy.deleteBackward() }
+            textDocumentProxy.insertText(fixed)
+            revision = (last.word, fixed)
+            readings = rev.readings
+        } else {
+            revision = nil
+        }
         let ctx = before
         if pendingSpace || (ctx.last.map { !$0.isWhitespace && $0 != "(" && $0 != "\"" } ?? false) { textDocumentProxy.insertText(" ") }
+        let start = before
+        let read = readings ?? lex.rank(swipe, before: start)
+        guard let word = read.first.map({ cased($0.word) }) else { return false }
         textDocumentProxy.insertText(word)
         lastCorrection = nil
-        lastSwipe = (word, words.dropFirst().map(cased))
+        lastSwipe = (word, read.dropFirst().prefix(3).map { cased($0.word) }, read, start)
         pendingSpace = true
         if board.shift == .once { board.shift = .off }
+        refreshSuggestions()
+        return true
+    }
+
+    /// Puts back the word a swipe's second look changed, leaving the new word where it is. False when there's none.
+    private func undoRevision() -> Bool {
+        guard let r = revision, let w = lastSwipe?.word, before.hasSuffix(r.revised + " " + w) else { return false }
+        for _ in 0..<(w.count + 1 + r.revised.count) { textDocumentProxy.deleteBackward() }
+        textDocumentProxy.insertText(r.original + " " + w)
+        revision = nil
         refreshSuggestions()
         return true
     }
@@ -545,10 +587,11 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     private func pick(_ s: BoardModel.Suggestion) {
         // Used once: gone for the app and every keyboard before it lands, and never into clip history.
         if let code = s.code { KeyboardCode.clear(code); insert(code); return }
+        if s.literal, s.text == revision?.original, undoRevision() { return }
         if let swipe = lastSwipe, before.hasSuffix(swipe.word) {
             for _ in swipe.word { textDocumentProxy.deleteBackward() }
             textDocumentProxy.insertText(s.text)
-            lastSwipe = (s.text, swipe.others.filter { $0 != s.text } + [swipe.word])
+            lastSwipe = (s.text, swipe.others.filter { $0 != s.text } + [swipe.word], [], swipe.before)
             refreshSuggestions()
             return
         }

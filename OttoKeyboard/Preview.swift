@@ -3,7 +3,8 @@ import UIKit
 
 /// Screenshot hooks, DEBUG only. The simulator can't be tapped from a script, so the app's
 /// `-kbdDemo "#kbd emoji"` puts a command in the field and the keyboard acts it out:
-/// `emoji`, `settings`, `otto`, `ottodone`, `style:<Preset>`, `lang:en,it`, `swipe:<word>`,
+/// `emoji`, `settings`, `otto`, `ottodone`, `style:<Preset>`, `lang:en,it`, `swipe:<word>[,<word>…]` (`<` a backspace,
+/// `=` a tap on the bar's first suggestion),
 /// `dark`, separated by spaces. The command text is cleared from the field afterwards.
 extension KeyboardViewController {
     func runPreviewCommands() -> Bool {
@@ -13,7 +14,7 @@ extension KeyboardViewController {
         for _ in ctx { textDocumentProxy.deleteBackward() }
         let keep = String(ctx[..<r.lowerBound])
         textDocumentProxy.insertText(keep)
-        var swipeWord: String?
+        var swipeWords: [String] = []
         for c in cmds {
             if c == "emoji" { previewModel.mode = .emoji }
             if c == "settings" { previewModel.mode = .settings }
@@ -26,7 +27,7 @@ extension KeyboardViewController {
             if c == "ottodone" { previewModel.otto = .done("Rewritten") }
             if c.hasPrefix("style:"), let p = KeyStyle.presets.first(where: { $0.name == c.dropFirst(6) }) { previewModel.settings.style = p }
             if c.hasPrefix("lang:") { previewModel.settings.languages = c.dropFirst(5).split(separator: ",").compactMap { Lang(rawValue: String($0)) } }
-            if c.hasPrefix("swipe:") { swipeWord = String(c.dropFirst(6)) }
+            if c.hasPrefix("swipe:") { swipeWords = c.dropFirst(6).split(separator: ",").map(String.init) }
             if c.hasPrefix("type:") {
                 // Fast typing, 60 ms a key, through the same calls a tap makes; `_` is the space bar.
                 for (i, ch) in c.dropFirst(5).enumerated() {
@@ -45,9 +46,23 @@ extension KeyboardViewController {
             }
         }
         previewApplySettings()
-        if let w = swipeWord {
-            // Wait for the lexicon and layout, then trace the word through its keys with a little wobble.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [self] in previewSwipe(w) }
+        // Wait for the lexicon and layout, then trace each word through its keys with a little wobble, 0.8 s apart.
+        // What landed, the time each swipe took and the memory peak go to the keyboard's tmp/kbd-swipe.txt.
+        var log = ""
+        for (i, w) in swipeWords.enumerated() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5 + Double(i) * 0.8) { [self] in
+                let t0 = CACurrentMediaTime()
+                switch w { case "<": tapped(.delete); case "=": previewPickFirst(); default: previewSwipe(w) }
+                log += String(format: "%@: %.1f ms → %@ | bar: %@\n", w, (CACurrentMediaTime() - t0) * 1000, textDocumentProxy.documentContextBeforeInput ?? "",
+                              previewModel.suggestions.map { $0.literal ? "“\($0.text)”" : $0.text }.joined(separator: ", "))
+                guard i == swipeWords.count - 1 else { return }
+                var info = task_vm_info_data_t()
+                var n = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+                _ = withUnsafeMutablePointer(to: &info) { $0.withMemoryRebound(to: integer_t.self, capacity: Int(n)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &n) } }
+                log += String(format: "text: %@\nfootprint %.1f MB, peak %.1f MB\n", textDocumentProxy.documentContextBeforeInput ?? "",
+                              Double(info.phys_footprint) / 1_048_576, Double(info.ledger_phys_footprint_peak) / 1_048_576)
+                try? log.write(to: FileManager.default.temporaryDirectory.appendingPathComponent("kbd-swipe.txt"), atomically: true, encoding: .utf8)
+            }
         }
         return true
     }
