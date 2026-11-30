@@ -1,7 +1,8 @@
 #!/bin/bash
-# The keyboard's tap zones (Layout.hit): every point of the board types a key, the nearest one; a touch well
-# inside a drawn key is that key whatever the lean; the lean toward likely letters moves a boundary by at most
-# half of Layout.zoneBias. Runs OttoKeyboard/Layout.swift as a plain Swift script (no simulator).
+# The keyboard's tap zones (Layout.hit): every point of the board types a key, the nearest one; a touch in a key's
+# core is that key whatever the lean; the lean toward likely letters takes up to Layout.reach of an unlikely
+# neighbour, never its core; and off-centre taps (edge keys, between rows, between neighbours with a likely next
+# letter) replay to the key meant. Runs OttoKeyboard/Layout.swift as a plain Swift script (no simulator).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 T=$(mktemp -d)/check.swift
@@ -33,7 +34,7 @@ func name(_ h: (row: Int, key: Int)?) -> String {
 }
 func at(_ x: CGFloat, _ y: CGFloat, _ likely: [[CGFloat]] = []) -> String { name(Layout.hit(CGPoint(x: x, y: y), rows: rows, likely: likely)) }
 func lean(_ letters: [String: CGFloat]) -> [[CGFloat]] {
-    defs.map { $0.map { if case .char(let s) = $0.kind { letters[s] ?? 0 } else { 0 } } }
+    defs.map { $0.map { if case .char(let s) = $0.kind { letters[s] ?? 0 } else { -1 } } }
 }
 func expect(_ got: String, _ want: String, _ why: String) { precondition(got == want, "\(why): got \(got), want \(want)") }
 
@@ -61,23 +62,53 @@ expect(at(w.midX, (w.maxY + rows[1][1].minY) / 2 - 0.5), "w", "the row gap split
 
 // Layer 2: the lean.
 let toE = lean(["e": 1])
-let we = (w.maxX + rows[0][2].minX) / 2
+let e = rows[0][2]
+let we = (w.maxX + e.minX) / 2
 expect(at(we - 2, w.midY), "w", "no lean: left of the w|e middle is w")
 expect(at(we - 2, w.midY, toE), "e", "a likely e takes the w|e gap past its middle")
-expect(at(w.maxX - Layout.sureInset - 0.5, w.midY, toE), "w", "well inside w stays w, however likely e is")
-// The bound: with any lean, the boundary moves at most zoneBias/2 from the gap's middle.
+expect(at(Layout.core(w).maxX + 0.5, w.midY, toE), "e", "a likely e takes w's outer 30%")
+expect(at(Layout.core(w).maxX - 0.5, w.midY, toE), "w", "w's core stays w, however likely e is")
+
+// Off-centre taps replayed: where a finger lands when it misses, and the key it meant.
+struct Tap { let x: CGFloat, y: CGFloat; let likely: [String: CGFloat]; let want: String; let why: String }
+let r1 = rows[1], r2 = rows[2]
+let taps: [Tap] = [
+    // "th|": e is likely, w and r aren't. A thumb lands 7pt inside w, or inside r.
+    Tap(x: w.maxX - 7, y: e.midY, likely: ["e": 1, "a": 0.4, "i": 0.3, "r": 0.1], want: "e", why: "th|e, 7pt into w"),
+    Tap(x: rows[0][3].minX + 7, y: e.midY, likely: ["e": 1, "a": 0.4, "i": 0.3, "r": 0.1], want: "e", why: "th|e, 7pt into r"),
+    // "q|": u is all but certain; a tap on y's right side.
+    Tap(x: rows[0][5].maxX - 7, y: rows[0][6].midY, likely: ["u": 1], want: "u", why: "q|u, 7pt into y"),
+    // "al|": l (all) far ahead of s, w, m, r; a tap 6pt up into the row above, over o.
+    Tap(x: r1[8].midX, y: rows[0][8].maxY - 6, likely: ["l": 1, "s": 0.5, "w": 0.3, "m": 0.3, "r": 0.3], want: "l", why: "al|l, 6pt up into o"),
+    // Between rows, no lean: the row gap splits at its middle.
+    Tap(x: r1[4].midX, y: (rows[0][4].maxY + r1[4].minY) / 2 + 1, likely: [:], want: "g", why: "row gap, lower half"),
+    Tap(x: r1[4].midX, y: (rows[0][4].maxY + r1[4].minY) / 2 - 1, likely: [:], want: "t", why: "row gap, upper half"),
+    // Edge keys, past the drawn key.
+    Tap(x: 0.5, y: q.midY, likely: ["w": 1], want: "q", why: "q at the screen edge, w likely"),
+    Tap(x: W - 0.5, y: rows[0][9].midY, likely: ["o": 1], want: "p", why: "p at the screen edge, o likely"),
+    Tap(x: 0.5, y: a.midY, likely: [:], want: "a", why: "a's margin"),
+    // Space, shift and delete never lose to the lean: a tap on space's top edge under a likely b is a space.
+    Tap(x: rows[3][2].midX, y: rows[3][2].minY + 2, likely: ["b": 1, "n": 1, "v": 1], want: "space", why: "space's top edge, b/n/v likely"),
+    Tap(x: rows[2][0].maxX - 2, y: rows[2][0].midY, likely: ["z": 1], want: "shift", why: "shift's right edge, z likely"),
+    // An unlikely letter typed on purpose: a tap in its middle still types it.
+    Tap(x: w.midX, y: w.midY, likely: ["e": 1], want: "w", why: "w on purpose"),
+]
+for t in taps { expect(at(t.x, t.y, lean(t.likely)), t.want, t.why) }
+
+// The bound: with any lean, a boundary moves at most half the gap plus `reach` of the neighbour, and never into a core.
 var seed: UInt64 = 1
 func rnd() -> CGFloat { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return CGFloat(seed >> 40) / CGFloat(1 << 24) }
 for _ in 0..<200 {
     let likely = defs.map { $0.map { _ in rnd() } }
     for (r, row) in rows.enumerated() {
         for (k, f) in row.enumerated() {
-            let p = CGPoint(x: f.midX + (rnd() - 0.5) * (f.width - 2 * Layout.sureInset), y: f.midY + (rnd() - 0.5) * (f.height - 2 * Layout.sureInset))
-            precondition(Layout.hit(p, rows: rows, likely: likely)! == (r, k), "a point well inside a key moved")
+            let c = Layout.core(f)
+            let p = CGPoint(x: c.minX + rnd() * c.width, y: c.minY + rnd() * c.height)
+            precondition(Layout.hit(p, rows: rows, likely: likely)! == (r, k), "a point in a key's core moved")
             if k + 1 < row.count {
-                let mid = (f.maxX + row[k + 1].minX) / 2, reach = Layout.zoneBias / 2 + 0.01
-                precondition(Layout.hit(CGPoint(x: mid - reach, y: f.midY), rows: rows, likely: likely)! == (r, k), "lean moved a boundary too far")
-                precondition(Layout.hit(CGPoint(x: mid + reach, y: f.midY), rows: rows, likely: likely)! == (r, k + 1), "lean moved a boundary too far")
+                let n = row[k + 1]
+                precondition(Layout.hit(CGPoint(x: Layout.core(f).maxX - 0.01, y: f.midY), rows: rows, likely: likely)! == (r, k), "lean reached a core")
+                precondition(Layout.hit(CGPoint(x: Layout.core(n).minX + 0.01, y: n.midY), rows: rows, likely: likely)! == (r, k + 1), "lean reached a core")
             }
         }
     }

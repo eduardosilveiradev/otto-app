@@ -189,7 +189,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
             let langs = s.languages
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                 let lex = Lexicon(langs: langs)
-                DispatchQueue.main.async { self?.lexicon = lex; self?.refreshSuggestions() }
+                DispatchQueue.main.async { self?.lexicon = lex; self?.refreshSuggestions(); self?.refreshLikely() }
             }
         }
         board.style = style
@@ -291,12 +291,13 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
         }
         refreshClipboard()
         updateShift()
-        // Out of date the moment the text changes: a lean toward the letter just typed is worse than none.
-        board.likely = [:]
+        // Now, not on the next turn: with fast typing the next finger is often already down, and rollover types this key
+        // just before that finger's key is chosen. Cleared-and-queued, that key got no lean at all.
+        refreshLikely()
         // Suggestions run the lexicon and the spell checker; once per burst of keys is enough.
         guard !suggestionsQueued else { return }
         suggestionsQueued = true
-        DispatchQueue.main.async { [weak self] in self?.suggestionsQueued = false; self?.refreshSuggestions(); self?.refreshLikely() }
+        DispatchQueue.main.async { [weak self] in self?.suggestionsQueued = false; self?.refreshSuggestions() }
     }
     private var suggestionsQueued = false
 
@@ -588,9 +589,14 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
         dictationID = id
         DictationBridge.write(.init(action: .start, id: id, preceding: String(before.suffix(200)),
                                     langs: model.settings.languages.map(\.rawValue)))
-        // iOS won't let a backgrounded app turn the mic on: open it, as Raycast's keyboard does.
-        handingOff = true
-        openContainingApp(DictationBridge.openURL)
+        // Typing in Otto itself: the app is in front and starts on this. Anywhere else nothing answers, and iOS won't let
+        // a backgrounded app turn the mic on: open it, as Raycast's keyboard does.
+        DictationBridge.post(DictationBridge.toApp)
+        DispatchQueue.main.asyncAfter(deadline: .now() + DictationBridge.answerWait) { [weak self] in
+            guard let self, dictationID == id, DictationBridge.needsOpen(DictationBridge.readState(), id: id) else { return }
+            handingOff = true
+            openContainingApp(DictationBridge.openURL)
+        }
     }
 
     private func dictationChanged() {

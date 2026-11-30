@@ -88,23 +88,30 @@ enum Layout {
 // MARK: - tap zones
 
 extension Layout {
-    /// How far, in points, a likely next letter grows its key into the gap, at most. Two neighbours split the gap at its
-    /// middle, moved half the difference of their growth: at 12 that is 6pt, 3pt past the gap into the less likely key.
-    static let zoneBias: CGFloat = 12
-    /// A touch this far inside a key's drawn edge is that key, whatever the bias, so unusual words aren't fought.
-    static let sureInset: CGFloat = 3
+    /// How much of an unlikely neighbour a likely next letter can take: its outer 30%, as a share of the neighbour's width
+    /// (or height, across rows). Was a flat 3pt (#67), too little to rescue a real miss.
+    static let reach: CGFloat = 0.3
+    /// A touch in a key's middle, inside the `reach` it can lose on each side, is that key whatever the lean, so
+    /// unusual words aren't fought.
+    static func core(_ f: CGRect) -> CGRect { f.insetBy(dx: f.width * reach, dy: f.height * reach) }
 
     /// The key a touch at `p` means, as (row, key) indexes. Every point resolves: the row is the nearest by height (the
     /// gaps between rows split at the middle, above the top row is the top row, below the bottom one the bottom), then
     /// the nearest key in it by width (the gaps split at the middle, the margins go to the edge keys).
     /// `rows`: each row's drawn key frames, left to right. `likely`: per key, 0...1, how likely it is to come next;
-    /// a key grows by `zoneBias` times that, so near a boundary the likelier key wins.
+    /// a key grows by that times (gap + 2 × `reach` × its width), so between a likely key (1) and an unlikely one (0)
+    /// the boundary moves past the gap's middle by half the gap plus `reach` of the unlikely key, up to its core.
+    /// A negative `likely` marks a key the lean never takes from (space, shift, delete: no word model speaks for them).
     static func hit(_ p: CGPoint, rows: [[CGRect]], likely: [[CGFloat]] = []) -> (row: Int, key: Int)? {
         for (r, row) in rows.enumerated() {
-            if let k = row.firstIndex(where: { $0.insetBy(dx: sureInset, dy: sureInset).contains(p) }) { return (r, k) }
+            if let k = row.firstIndex(where: { core($0).contains(p) }) { return (r, k) }
         }
+        if !likely.isEmpty, let plain = hit(p, rows: rows), plain.row < likely.count, plain.key < likely[plain.row].count,
+           likely[plain.row][plain.key] < 0 { return plain }
         func grow(_ r: Int, _ k: Int) -> CGFloat {
-            r < likely.count && k < likely[r].count ? min(max(likely[r][k], 0), 1) * zoneBias : 0
+            guard r < likely.count, k < likely[r].count else { return 0 }
+            let row = rows[r], gap = row.count > 1 ? max(0, row[1].minX - row[0].maxX) : 0
+            return min(max(likely[r][k], 0), 1) * (gap + 2 * reach * row[k].width)
         }
         // How far outside the span the value is; inside, minus how deep.
         func outside(_ v: CGFloat, _ lo: CGFloat, _ hi: CGFloat) -> CGFloat { max(lo - v, v - hi) }

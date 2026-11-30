@@ -102,7 +102,7 @@ final class KeyboardView: UIView {
     /// leaning toward letters likely to come next (see `Layout.hit`).
     func key(at p: CGPoint, biased: Bool = true) -> KeyView? {
         let lean = biased && page == .letters && !likely.isEmpty
-            ? rows.map { $0.map { k in k.isLetter ? likely[k.letter] ?? 0 : 0 } } : []
+            ? rows.map { $0.map { k in k.isLetter ? likely[k.letter] ?? 0 : -1 } } : []
         return Layout.hit(p, rows: rows.map { $0.map(\.frame) }, likely: lean).map { rows[$0.row][$0.key] }
     }
 
