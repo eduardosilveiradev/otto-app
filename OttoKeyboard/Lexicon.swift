@@ -245,7 +245,7 @@ final class Lexicon {
 
     /// A swipe's readings after `before`, the text it follows, best first: how well the path fits each word, how
     /// common the word is after the one before it, whether it's in the language being written, and whether the spell
-    /// checker knows it. The best always; the alternatives only when they're words people actually use.
+    /// checker knows it. The best always; the alternatives only when they're words people use that it knows.
     func rank(_ swipe: Swipe, before: String) -> [Reading] {
         let prev = word(before: before), odds = languageOdds(before)
         var scored = swipe.map { c in (c.entry, Double(c.shape) * Self.shapeWeight + cost(of: c.entry, after: prev, odds: odds)) }
@@ -256,7 +256,8 @@ final class Lexicon {
         }
         scored.sort { $0.1 < $1.1 }
         guard let best = scored.first else { return [] }
-        return ([best] + scored.dropFirst().filter { $0.0.rank < 10_000 }.prefix(5)).map { Reading(word: $0.0.word, cost: $0.1) }
+        let others = scored.dropFirst().lazy.filter { $0.0.rank < 10_000 && ($0.0.langs == .max || self.spellsRight($0.0.word.lowercased())) }
+        return ([best] + others.prefix(5)).map { Reading(word: $0.0.word, cost: $0.1) }
     }
 
     /// QuickPath's second look. `previous` is the last swipe's readings, `before` the text ahead of that word, and
