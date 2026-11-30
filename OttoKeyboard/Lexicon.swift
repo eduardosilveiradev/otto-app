@@ -21,7 +21,7 @@ final class Lexicon {
     private var sortedRanks: [Int] = []                     // each sorted word's rank
     private var short: [String: [Character: CGFloat]] = [:] // nextLetters for prefixes up to two letters, worked out once
     private var exact = Set<String>()                       // every word as spelled, marks included
-    private var pairs: [String: UInt16] = [:]               // "come stai" → P(stai | come), in ten-thousandths
+    private var pairs: [Int: UInt16] = [:]                  // hash of "come stai" → P(stai | come), in ten-thousandths (as strings: +4 MB)
     private var firsts = Set<String>()                      // words `pairs` knows what follows
     private var zipf: Double = 1                            // Σ 1/(rank+10): turns a rank into a probability
     private let checker = UITextChecker()
@@ -53,7 +53,7 @@ final class Lexicon {
                 for line in text.split(separator: "\n") {
                     guard let cut = line.lastIndex(of: " "), let p = UInt16(line[line.index(after: cut)...]),
                           let first = line.firstIndex(of: " ") else { continue }
-                    let k = String(line[..<cut])
+                    let k = String(line[..<cut]).hashValue
                     pairs[k] = max(pairs[k] ?? 0, p)
                     firsts.insert(String(line[..<first]))
                 }
@@ -286,7 +286,7 @@ final class Lexicon {
         let uni = 1 / (Double(e.rank + 10) * zipf)
         var p = uni
         if let prev, firsts.contains(prev) {
-            p = Self.pairWeight * Double(pairs[prev + " " + Self.fold(e.word)] ?? 0) / 10_000 + (1 - Self.pairWeight) * uni
+            p = Self.pairWeight * Double(pairs[(prev + " " + Self.fold(e.word)).hashValue] ?? 0) / 10_000 + (1 - Self.pairWeight) * uni
         }
         let lang = e.langs == .max ? 1 : odds.indices.filter { e.langs & (1 << $0) != 0 }.map { odds[$0] }.max() ?? 1
         return -log10(p) - log10(lang)
