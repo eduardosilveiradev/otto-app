@@ -91,9 +91,18 @@ extension Layout {
     /// How much of an unlikely neighbour a likely next letter can take: its outer 30% of the width (about 10pt). Across rows
     /// the same points reach past the row gap, about 7pt into the next row. Was a flat 3pt (#67), too little for a real miss.
     static let reach: CGFloat = 0.3
-    /// A touch in a key's middle, inside the `reach` it can lose on each side, is that key whatever the lean, so
+    /// The reach when the word lists are sure of the next letter (q → u, "gl" → i): up to 40% of a neighbour.
+    static let sureReach: CGFloat = 0.4
+    /// A touch in a key's middle, inside the reach it can lose on each side, is that key whatever the lean, so
     /// unusual words aren't fought.
-    static func core(_ f: CGRect) -> CGRect { f.insetBy(dx: f.width * reach, dy: f.height * reach) }
+    static func core(_ f: CGRect, reach r: CGFloat = reach) -> CGRect { f.insetBy(dx: f.width * r, dy: f.height * r) }
+    /// How far this lean reaches: `reach`, rising to `sureReach` as the likeliest letter's share of the odds goes from half
+    /// to 90%. `likely` is scaled so the likeliest is 1, so that share is one over the sum.
+    static func reach(for likely: [[CGFloat]]) -> CGFloat {
+        let sum = likely.joined().reduce(0) { $0 + max($1, 0) }
+        guard sum > 0 else { return reach }
+        return reach + (sureReach - reach) * min(max((1 / sum - 0.5) / 0.4, 0), 1)
+    }
 
     /// The key a touch at `p` means, as (row, key) indexes. Every point resolves: the row is the nearest by height (the
     /// gaps between rows split at the middle, above the top row is the top row, below the bottom one the bottom), then
@@ -103,8 +112,9 @@ extension Layout {
     /// the boundary moves past the gap's middle by half the gap plus `reach` of the unlikely key, up to its core.
     /// A negative `likely` marks a key the lean never takes from (space, shift, delete: no word model speaks for them).
     static func hit(_ p: CGPoint, rows: [[CGRect]], likely: [[CGFloat]] = []) -> (row: Int, key: Int)? {
+        let reach = reach(for: likely)
         for (r, row) in rows.enumerated() {
-            if let k = row.firstIndex(where: { core($0).contains(p) }) { return (r, k) }
+            if let k = row.firstIndex(where: { core($0, reach: reach).contains(p) }) { return (r, k) }
         }
         if !likely.isEmpty, let plain = hit(p, rows: rows), plain.row < likely.count, plain.key < likely[plain.row].count,
            likely[plain.row][plain.key] < 0 { return plain }

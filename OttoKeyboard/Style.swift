@@ -101,7 +101,7 @@ struct RGBA: Codable, Equatable, Hashable {
 /// What the user chose. Lives in the extension's own defaults: a free team can't have an
 /// app group, so the keyboard is configured from its own settings panel.
 struct KeyboardSettings: Codable, Equatable {
-    var languages: [Lang] = [.en]           // one or two: two makes it bilingual
+    var languages: [Lang] = Lang.phone       // one or two: two makes it bilingual
     var style: KeyStyle = .system(dark: false)
     var autocorrect = true
     var autoCapitalize = true
@@ -131,4 +131,11 @@ enum Lang: String, Codable, CaseIterable {
     /// UITextChecker's code.
     var checker: String { switch self { case .en: "en_US"; case .it: "it_IT"; case .pt: "pt_BR" } }
     var spaceLabel: String { switch self { case .en: "space"; case .it: "spazio"; case .pt: "espaço" } }
+    /// Until they pick: the phone's own languages, the first two this keyboard has (an Italian phone set to English types
+    /// both), else English.
+    static var phone: [Lang] {
+        var out: [Lang] = []
+        for code in Locale.preferredLanguages { if let l = Lang(rawValue: String(code.prefix(2))), !out.contains(l) { out.append(l) } }
+        return out.isEmpty ? [.en] : Array(out.prefix(2))
+    }
 }

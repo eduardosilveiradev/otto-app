@@ -149,7 +149,7 @@ final class KeyboardView: UIView {
                 tr.timer = Timer.scheduledTimer(withTimeInterval: 0.35, repeats: false) { [weak self] _ in
                     tr.mode = .trackpad
                     self?.keys.forEach { $0.dimmed = true }
-                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                    if let self { UIImpactFeedbackGenerator(style: .medium, view: self).impactOccurred() }
                 }
             default: break
             }
@@ -260,7 +260,7 @@ final class KeyboardView: UIView {
                          keyFrame: convert(tr.key.frame, to: host), hostWidth: host.bounds.width)
         host.addSubview(p)
         popup = p
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        UIImpactFeedbackGenerator(style: .light, view: self).impactOccurred()
     }
 
     /// Long-press choices: the top row's digit first when the style shows hints, then the accents.

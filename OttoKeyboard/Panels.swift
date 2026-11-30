@@ -23,7 +23,8 @@ final class BoardModel: ObservableObject {
     @Published var dictLevel: Float = 0
 
     var style: KeyStyle { settings.style.followsSystem ? .system(dark: dark) : settings.style }
-    /// iOS 26 pads ~16pt above any third-party keyboard, so a 28pt bar puts the keys where Apple's are.
+    /// 44pt, so Ask Otto and dictation are 44×44 to the finger: iOS's own ~17pt strip above the keyboard is outside the
+    /// extension and takes no taps, so the old 28pt bar left them 28 tall. The keyboard stands 16pt taller than Apple's.
     /// Three slots or none, like iOS: blanks keep the dividers where they belong.
     /// A login code takes the whole row, as iOS's own AutoFill does.
     var paddedSuggestions: [Suggestion] {
@@ -34,10 +35,10 @@ final class BoardModel: ObservableObject {
     /// Room above the bar where iOS leaves none, so the sheet's top edge and corners don't crowd it (set by the controller).
     @Published var topInset: CGFloat = 0
     var barHeight: CGFloat {
-        mode == .settings || mode == .emoji || mode == .clipboard ? 0 : (otto == .closed ? 28 : 76) + topInset
+        mode == .settings || mode == .emoji || mode == .clipboard ? 0 : (otto == .closed ? 44 : 76) + topInset
     }
     /// Panels own the bar's space too; settings also get room to breathe instead of a cramped scroll.
-    var extraHeight: CGFloat { mode == .settings ? 170 : mode == .keys ? 0 : 28 }
+    var extraHeight: CGFloat { mode == .settings ? 170 : mode == .keys ? 0 : 44 }   // emoji and clipboard: the bar's height, so the keyboard doesn't jump
 
     // Wired by the controller.
     var pick: (Suggestion) -> Void = { _ in }
@@ -109,8 +110,10 @@ struct TopBar: View {
 
     private func suggestionRow(_ s: KeyStyle) -> some View {
         HStack(spacing: 0) {
-            // The padding was outside the button, so only the 26pt face took taps: now 44 wide and the bar's full height.
-            Button { m.otto = .composing; m.prompt = "" } label: { OttoMark(size: 26).frame(width: 44).frame(maxHeight: .infinity) }
+            // The bar's full height, and out to the screen's edge (the bar's 8pt inset was a dead strip beside it).
+            Button { m.otto = .composing; m.prompt = "" } label: {
+                OttoMark(size: 26).frame(width: 44).padding(.leading, BoardModel.sheet ? 8 : 0).frame(maxHeight: .infinity)
+            }
                 .accessibilityLabel("Ask Otto")
             HStack(spacing: 0) {
                 if m.suggestions.isEmpty, m.pasteReady {
@@ -158,10 +161,11 @@ struct TopBar: View {
                 Image(systemName: "waveform").font(.system(size: 15, weight: .semibold)).foregroundStyle(.black)
                     .frame(width: 28, height: 28).background(Circle().fill(.white))
                     .shadow(color: .black.opacity(0.15), radius: 1, y: 0.5)
-                    .frame(width: 44).frame(maxHeight: .infinity)
+                    .frame(width: 44).padding(.trailing, BoardModel.sheet ? 8 : 0).frame(maxHeight: .infinity)
             }
             .accessibilityLabel("Dictate")
         }
+        .padding(.horizontal, BoardModel.sheet ? -8 : 0)   // undo the bar's inset: the two end buttons own the edges
         .buttonStyle(Tap())
     }
 

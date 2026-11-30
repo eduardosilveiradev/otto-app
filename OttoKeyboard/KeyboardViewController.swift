@@ -16,7 +16,9 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     private var height: NSLayoutConstraint!
     private var barHeight: NSLayoutConstraint!
     private var lexicon: Lexicon?
-    private let haptic = UIImpactFeedbackGenerator(style: .light)
+    /// Tied to the keyboard's view: the view-less generator (deprecated since iOS 17.5) has no window to play in from an
+    /// extension. Haptics in a keyboard need Allow Full Access; without it iOS stays silent.
+    private lazy var haptic = UIImpactFeedbackGenerator(style: .light, view: view)
     private var watch: AnyCancellable?
     private var panelMode: BoardModel.Mode = .keys
 
@@ -186,11 +188,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
         model.dark = traitCollection.userInterfaceStyle == .dark || textDocumentProxy.keyboardAppearance == .dark
         let style = model.style
         if lexicon?.langs != s.languages {
-            let langs = s.languages
-            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-                let lex = Lexicon(langs: langs)
-                DispatchQueue.main.async { self?.lexicon = lex; self?.refreshSuggestions(); self?.refreshLikely() }
-            }
+            Self.lexicon(s.languages) { [weak self] lex in self?.lexicon = lex; self?.refreshSuggestions(); self?.refreshLikely() }
         }
         board.style = style
         board.swipeEnabled = s.swipe
@@ -205,6 +203,32 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
         // The system's own blur shows through the default style, as on iOS.
         backdrop.isHidden = style.followsSystem || style.seeThrough
         layoutForModel()
+    }
+
+    /// The word lists, built once per process and shared by every keyboard iOS makes in it. applySettings runs four or
+    /// five times as the keyboard comes up (load, trait changes, appear), and each used to start its own build: five at
+    /// once took the extension from 10 to ~88 MB for a second, past what iOS lets a keyboard use on a phone.
+    private static var shared: Lexicon?
+    private static var building: [Lang]?
+    private static var waiting: [(Lexicon) -> Void] = []
+
+    private static func lexicon(_ langs: [Lang], _ done: @escaping (Lexicon) -> Void) {
+        if let l = shared, l.langs == langs { return done(l) }
+        waiting.append(done)
+        guard building != langs else { return }
+        building = langs
+        shared = nil   // the old lists go before the new ones are built, not after
+        DispatchQueue.global(qos: .userInitiated).async {
+            let lex = Lexicon(langs: langs)
+            DispatchQueue.main.async {
+                guard building == langs else { return }   // languages changed meanwhile: that build answers everyone
+                building = nil
+                shared = lex
+                let w = waiting
+                waiting = []
+                w.forEach { $0(lex) }
+            }
+        }
     }
 
     /// iOS 27 pads ~17pt above a third-party keyboard over plain text fields in portrait (Messages, Settings and
@@ -513,7 +537,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     func shiftChanged() {}
 
     func keyDown() {
-        if model.settings.haptics { haptic.impactOccurred(intensity: 0.6) }
+        // The system keyboard's tap: a light impact at full strength (0.6 of light was too faint to feel).
+        if model.settings.haptics { haptic.impactOccurred(); haptic.prepare() }
         if model.settings.clicks { UIDevice.current.playInputClick() }
     }
 

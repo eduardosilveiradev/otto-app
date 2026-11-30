@@ -20,10 +20,10 @@ final class Lexicon {
     private var exact = Set<String>()                       // every word as spelled, marks included
     private let checker = UITextChecker()
 
-    init(langs: [Lang]) {
+    init(langs: [Lang], bundle: Bundle = .main) {
         self.langs = langs
         for lang in langs {
-            guard let url = Bundle.main.url(forResource: "words-\(lang.rawValue)", withExtension: "txt"),
+            guard let url = bundle.url(forResource: "words-\(lang.rawValue)", withExtension: "txt"),
                   let text = try? String(contentsOf: url, encoding: .utf8) else { continue }
             var rank = 0
             for line in text.split(separator: "\n") {
@@ -50,7 +50,10 @@ final class Lexicon {
     /// word the lists don't have gets no lean at all.
     func nextLetters(after prefix: String) -> [Character: CGFloat] {
         let p = prefix.lowercased()
-        return short[p] ?? scanNext(p)
+        let out = short[p] ?? scanNext(p)
+        // Italian elides: "l'a", "dell'e", "un'i" start a new word after the apostrophe, and the lists hardly have them whole.
+        if out.isEmpty, let cut = p.lastIndex(of: "'") { return nextLetters(after: String(p[p.index(after: cut)...])) }
+        return out
     }
 
     private func scanNext(_ p: String) -> [Character: CGFloat] {

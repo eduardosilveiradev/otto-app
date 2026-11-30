@@ -67,7 +67,7 @@ let we = (w.maxX + e.minX) / 2
 expect(at(we - 2, w.midY), "w", "no lean: left of the w|e middle is w")
 expect(at(we - 2, w.midY, toE), "e", "a likely e takes the w|e gap past its middle")
 expect(at(Layout.core(w).maxX + 0.5, w.midY, toE), "e", "a likely e takes w's outer 30%")
-expect(at(Layout.core(w).maxX - 0.5, w.midY, toE), "w", "w's core stays w, however likely e is")
+expect(at(Layout.core(w, reach: Layout.reach(for: toE)).maxX - 0.5, w.midY, toE), "w", "w's core stays w, however likely e is")
 
 // Off-centre taps replayed: where a finger lands when it misses, and the key it meant.
 struct Tap { let x: CGFloat, y: CGFloat; let likely: [String: CGFloat]; let want: String; let why: String }
@@ -90,6 +90,10 @@ let taps: [Tap] = [
     // Space, shift and delete never lose to the lean: a tap on space's top edge under a likely b is a space.
     Tap(x: rows[3][2].midX, y: rows[3][2].minY + 2, likely: ["b": 1, "n": 1, "v": 1], want: "space", why: "space's top edge, b/n/v likely"),
     Tap(x: rows[2][0].maxX - 2, y: rows[2][0].midY, likely: ["z": 1], want: "shift", why: "shift's right edge, z likely"),
+    // Sure of the next letter (q → u, nothing else): the reach rises to 40%, so 12pt into y is still u.
+    Tap(x: rows[0][5].maxX - 12, y: rows[0][6].midY, likely: ["u": 1], want: "u", why: "q|u (sure), 12pt into y"),
+    // Unsure (three letters as likely as each other): 12pt into w stays w.
+    Tap(x: w.maxX - 12, y: e.midY, likely: ["e": 1, "a": 1, "i": 1], want: "w", why: "unsure lean, 12pt into w"),
     // An unlikely letter typed on purpose: a tap in its middle still types it.
     Tap(x: w.midX, y: w.midY, likely: ["e": 1], want: "w", why: "w on purpose"),
 ]
@@ -113,6 +117,13 @@ for _ in 0..<200 {
         }
     }
 }
+// The reach: 30% of a neighbour, 40% only when the likeliest letter carries 90% of the odds.
+precondition(Layout.reach(for: lean(["e": 1, "a": 1, "i": 1])) == Layout.reach, "three-way tie: base reach")
+precondition(Layout.reach(for: lean(["u": 1])) == Layout.sureReach, "one letter certain: the sure reach")
+precondition(Layout.reach(for: lean([:])) == Layout.reach, "no lean: base reach")
+// Sure lean never takes a neighbour's 40% core either.
+let sure = lean(["e": 1])
+precondition(Layout.hit(CGPoint(x: Layout.core(w, reach: Layout.sureReach).maxX - 0.01, y: w.midY), rows: rows, likely: sure)! == (0, 1), "sure lean reached w's core")
 print("keyboard zones ok")
 SWIFT
 } > "$T"
