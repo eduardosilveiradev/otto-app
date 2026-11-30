@@ -68,6 +68,10 @@ final class Lexicon {
         sortedRanks = all.map(\.rank)
         // The long scans, a word's first two letters, read thousands of words: done here, off the main thread, not per key.
         for p in Set(sorted.flatMap { ["", String($0.prefix(1)), String($0.prefix(2))] }) { short[p] = scanNext(p) }
+        // The spell checker and the language recognizer load their data on first use, 10–50 ms each in the simulator:
+        // here, off the main thread, not on the first swipe.
+        for i in langs.indices { _ = spellsRight("ok", in: 1 << i) }
+        _ = languageOdds("warming up the recognizer")
     }
 
     /// How likely each letter key is to come next after `prefix`, the word typed so far, weighing the words that
