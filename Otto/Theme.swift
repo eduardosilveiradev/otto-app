@@ -128,9 +128,10 @@ extension Color {
 /// (a tinted capsule reads as an orange button).
 struct NeedsMark: View {
     var text = String(localized: "Needs you")
+    @ScaledMetric(relativeTo: .footnote) private var dot: CGFloat = 7
     var body: some View {
         HStack(spacing: 6) {
-            Circle().fill(Color.otto).frame(width: 7, height: 7)
+            Circle().fill(Color.otto).frame(width: dot, height: dot)
             Text(text.prefix(1).uppercased() + text.dropFirst()).font(size: 13, weight: .semibold, relativeTo: .footnote).foregroundStyle(Color.ottoInk)
         }
         .fixedSize()
@@ -165,13 +166,17 @@ struct CardHead<Trailing: View>: View {
     let kind: String
     @ViewBuilder var trailing: Trailing
     var body: some View {
-        HStack(spacing: 6) {
-            if let symbol { Image(systemName: symbol).font(size: 12, weight: .semibold, relativeTo: .footnote) }
-            Text(kind).font(size: 13, weight: .semibold, relativeTo: .footnote)
-            Spacer(minLength: 8)
-            trailing
+        // Side by side while they fit. At the largest text sizes where it stands goes under what it is: on one line
+        // it pushed the kind to an ellipsis.
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 6) { name; Spacer(minLength: 8); trailing }
+            VStack(alignment: .leading, spacing: 4) { HStack(spacing: 6) { name }; trailing }
         }
         .foregroundStyle(.secondary)
+    }
+    @ViewBuilder private var name: some View {
+        if let symbol { Image(systemName: symbol).font(size: 12, weight: .semibold, relativeTo: .footnote) }
+        Text(kind).font(size: 13, weight: .semibold, relativeTo: .footnote)
     }
 }
 

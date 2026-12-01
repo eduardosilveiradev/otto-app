@@ -586,14 +586,14 @@ struct ApprovalSheet: View {
     /// name small over it: the address is where it goes, and a display name is only what the sender chose to
     /// call it ("Marta <someone-else@…>" must not read as Marta).
     private func field(_ label: String, _ values: [String]) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 6) {
             Text(values.count > 3 ? "\(label) · \(values.count)" : label).font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 8) {
             ForEach(Array(values.enumerated()), id: \.offset) { _, v in
                 if let m = v.firstMatch(of: /^\s*(.+?)\s*<([^<>]+)>\s*$/) {
                     // fixedSize: in a list row a long address was cut to one line with an ellipsis instead of wrapping.
                     VStack(alignment: .leading, spacing: 0) {
-                        Text(verbatim: String(m.1)).font(.footnote).foregroundStyle(Color.quietInk).fixedSize(horizontal: false, vertical: true)
+                        Text(verbatim: String(m.1)).font(.subheadline).foregroundStyle(Color.quietInk).fixedSize(horizontal: false, vertical: true)
                         Text(verbatim: String(m.2)).fixedSize(horizontal: false, vertical: true)
                     }
                 } else { Text(verbatim: v).fixedSize(horizontal: false, vertical: true) }

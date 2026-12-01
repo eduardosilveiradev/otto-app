@@ -413,7 +413,7 @@ struct DetailsView: View {
         Section {
             if b.events.isEmpty { Text("Nothing on the calendar").foregroundStyle(.secondary) }
             ForEach(b.events) { e in
-                LabeledContent(e.title, value: e.start.formatted(date: .omitted, time: .shortened))
+                LabeledContent(e.title) { Text(e.start.formatted(date: .omitted, time: .shortened)).foregroundStyle(Color.quietInk) }
             }
         } header: { Text("Today") } footer: {
             Text("as of \(b.asOf.formatted(date: .omitted, time: .shortened))")
@@ -505,7 +505,7 @@ struct CardZoom: UIViewRepresentable {
             // show through as smudges.
             Color.clear.glassEffect(.regular, in: .rect)
                 // Heavy enough that the page is one even tone: at 0.6 and 0.55 the bubbles behind still read as grey patches.
-                .overlay(Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor.black.withAlphaComponent(0.95) : UIColor.systemGroupedBackground.withAlphaComponent(0.97) }))
+                .overlay(Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor.black.withAlphaComponent(0.98) : UIColor.systemGroupedBackground.withAlphaComponent(0.97) }))
                 .ignoresSafeArea()
         })
     }

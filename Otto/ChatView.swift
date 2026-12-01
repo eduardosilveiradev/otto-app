@@ -714,8 +714,8 @@ struct ChatView: View {
                     .transition(still ? .opacity : .move(edge: .top).combined(with: .opacity))
             }
         }
-        .animation(.snappy, value: calls.live?.id)
-        .animation(.snappy, value: gate.card?.key)
+        .animation(still ? .easeOut(duration: 0.2) : .snappy, value: calls.live?.id)
+        .animation(still ? .easeOut(duration: 0.2) : .snappy, value: gate.card?.key)
         .animation(still ? .easeOut(duration: 0.2) : .snappy, value: store.pins.isEmpty)
         // The thread fades out under the bar, as in Messages: the soft scroll edge alone blurs only up by the
         // status bar, so bubbles read sharp behind the face and the banners. Solid behind the bar's buttons and face,
@@ -725,6 +725,18 @@ struct ChatView: View {
         // Behind the buttons, so they keep their own touches.
         .background {
             ZStack {
+                // Letters blur before they fade, as under Messages' own bar: sharp at part strength, the line at
+                // the edge read as clipped. Under the fade, so the material's own tint stays behind the bar's colour.
+                VStack(spacing: 0) {
+                    Color.clear
+                    Rectangle().fill(.ultraThinMaterial)
+                        .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black.opacity(0.7), location: 0.45), .init(color: .clear, location: 1)],
+                                             startPoint: .top, endPoint: .bottom))
+                        .frame(height: 36)
+                }
+                .padding(.bottom, -20)
+                .ignoresSafeArea(edges: .top)
+                .allowsHitTesting(false)
                 VStack(spacing: 0) {
                     Color(.systemBackground)
                     LinearGradient(stops: [(1.0, 0.0), (0.9, 0.2), (0.6, 0.45), (0.25, 0.7), (0.0, 1.0)].map { .init(color: Color(.systemBackground).opacity($0.0), location: $0.1) },
@@ -838,7 +850,7 @@ struct ChatView: View {
                 // A tap opens whichever of Call Otto and Talk was last picked from the menu a hold brings up.
                 let talk = phonePick == "talk"
                 Button { if talk { TalkLauncher.shared.open = true } else { CallLauncher.shared.start() } } label: {
-                    Image(systemName: talk ? "waveform" : "phone").font(.system(size: 18))
+                    Image(systemName: talk ? "waveform" : "phone").font(.system(size: 18, weight: .medium))
                         .contentTransition(.symbolEffect(.replace))
                         .frame(width: 44, height: 44)
                         .glassEffect(.regular.interactive(), in: .circle)
@@ -1056,10 +1068,10 @@ struct Composer: View {
             .glassEffect(.regular, in: .rect(cornerRadius: 20, style: .continuous))
         }
         }
-        .animation(.snappy(duration: 0.22), value: mentionMatches.map(\.id))
-        .animation(.snappy(duration: 0.22), value: todos)
-        .animation(.snappy(duration: 0.22), value: todosOpen)
-        .animation(.snappy(duration: 0.22), value: capsule)
+        .animation(still ? nil : .snappy(duration: 0.22), value: mentionMatches.map(\.id))
+        .animation(still ? nil : .snappy(duration: 0.22), value: todos)
+        .animation(still ? nil : .snappy(duration: 0.22), value: todosOpen)
+        .animation(still ? nil : .snappy(duration: 0.22), value: capsule)
         }
         // Messages pulls the bar in toward the edges while the keyboard is up.
         .padding(.horizontal, focused ? 15 : 27)
@@ -1564,7 +1576,9 @@ private struct Row: View {
                             .font(size: 15, weight: .semibold, relativeTo: .subheadline).buttonBorderShape(.capsule)
                             .padding(.vertical, 6).contentShape(.rect).padding(.vertical, -6)
                         // White by hand: the bubble's own ink reaches in here, and in light that put black on the blue.
-                        if i == 0 && !unnamed { button.buttonStyle(.borderedProminent).tint(.blue).foregroundStyle(.white) } else { button.quietButton() }
+                        if i == 0 && !unnamed { button.buttonStyle(.borderedProminent).tint(.blue).foregroundStyle(.white) }
+                        // Unnamed, Send stays unfilled (it asks first) but takes blue as its ink: it was Discard's twin.
+                        else { button.quietButton(ink: i == 0 ? .actionInk : .primary) }
                     }
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: 8) { buttons }
@@ -1978,7 +1992,7 @@ private struct Row: View {
             Image(systemName: "arrowshape.turn.up.left.circle.fill")
                 .font(.system(size: 24)).foregroundStyle(.secondary)
                 .opacity(min(1, Double(swipe / Self.replyAt)))
-                .scaleEffect(armed ? 1.1 : 0.75)
+                .scaleEffect(still ? 1 : armed ? 1.1 : 0.75)
                 // Pops when the pull crosses the mark, with the haptic, rather than snapping.
                 .animation(.spring(response: 0.25, dampingFraction: 0.55), value: armed)
                 .offset(x: swipe - 32)
@@ -2290,7 +2304,7 @@ private struct VoiceRow: View {
                     .foregroundStyle(mine ? .outgoingBubble : .incomingBubble)
                     .frame(width: 26, height: 26)
                     .background(ink, in: .circle)
-                    .contentTransition(.symbolEffect(.replace))
+                    .contentTransition(still ? .opacity : .symbolEffect(.replace))
                     .opacity(waiting ? 0.4 : 1)
                     // A 44pt target around the 26pt disc; the bubble's padding has the room.
                     .padding(9).contentShape(.rect).padding(-9)
@@ -2306,7 +2320,7 @@ private struct VoiceRow: View {
                 HStack(spacing: 2) {
                     ForEach(bars.indices, id: \.self) { i in
                         Capsule().fill(ink.opacity(waiting ? (still ? 0.3 : 0.2 + 0.25 * (1 + sin(t * 4 - Double(i) * 0.45)) / 2)
-                                                   : Double(i) / Double(bars.count) < done ? 1 : 0.55))
+                                                   : Double(i) / Double(bars.count) < done ? 1 : mine ? 0.65 : 0.55))   // 0.65: white on slate needs it for 3:1
                             .frame(width: 2.5, height: 3 + bars[i] * 17)
                     }
                 }
@@ -2509,7 +2523,7 @@ struct BubbleShape: Shape {
         t.addCurve(to: CGPoint(x: x - 5, y: rect.maxY),
                     control1: CGPoint(x: x, y: rect.maxY - 7), control2: CGPoint(x: x - 2, y: rect.maxY - 2))
         t.addCurve(to: CGPoint(x: x + 20, y: rect.maxY),
-                    control1: CGPoint(x: x + 1, y: rect.maxY + 1), control2: CGPoint(x: x + 11, y: rect.maxY))
+                    control1: CGPoint(x: x + 1, y: rect.maxY), control2: CGPoint(x: x + 11, y: rect.maxY))
         t.addLine(to: CGPoint(x: x + 20, y: rect.maxY - 20))
         t.closeSubpath()
         if mine {
@@ -2691,7 +2705,8 @@ struct Typing: View {
     var body: some View {
         // Top-aligned so the mark stays on the first line when a long status wraps. A dropped connection is
         // Otto waiting, the same as on the Mac.
-        HStack(alignment: .top, spacing: 8) {
+        // No gap beside the mark when nothing is said next to it: the 8pt sat it 4pt left of centre.
+        HStack(alignment: .top, spacing: connected && status == nil && helpers.isEmpty && todos.isEmpty ? 0 : 8) {
             OttoThinkingSpinner(kind: Self.forced ?? (connected ? kind : .away), ring: .incomingBubble)
             // A status from before the drop would be stale; say what's actually happening.
             VStack(alignment: .leading, spacing: 8) {
@@ -3642,7 +3657,7 @@ extension ShapeStyle where Self == Color {
         Color(UIColor { t in
             let high = t.accessibilityContrast == .high
             return t.userInterfaceStyle == .dark
-                ? UIColor(red: 0.376, green: 0.396, blue: 0.420, alpha: 1).adjusted(by: high ? 0.08 : 0)
+                ? UIColor(red: 0.376, green: 0.396, blue: 0.420, alpha: 1).adjusted(by: high ? 0.06 : 0)   // 0.08 took white text on it to 4.4:1
                 : UIColor(red: 0.420, green: 0.443, blue: 0.471, alpha: 1).adjusted(by: high ? -0.08 : 0)
         })
     }
