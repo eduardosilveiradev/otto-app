@@ -236,7 +236,9 @@ private struct Secondary: View {
         Button(label, action: action)
             .font(size: 15, weight: .medium, relativeTo: .subheadline)
             .foregroundStyle(.secondary)
-            .frame(minHeight: 44)
+            // As tall as its words, 44pt to tap: up across the 6pt to the button and no further, the rest down.
+            // (At a full 44 it held the page's one button 92pt off the bottom edge.)
+            .padding(.top, 6).padding(.bottom, 18).contentShape(.rect).padding(.top, -6).padding(.bottom, -18)
     }
 }
 

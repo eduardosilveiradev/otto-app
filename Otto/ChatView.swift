@@ -333,8 +333,8 @@ struct ChatView: View {
         // The header's fade, mirrored behind the composer: bubbles dissolve over the 16pt above it
         // and are gone by the top of the field, instead of reading through the glass.
         .overlay(alignment: .bottom) {
-            LinearGradient(stops: [.init(color: Color(.systemBackground).opacity(0), location: 0),
-                                   .init(color: Color(.systemBackground), location: 16 / (ui.bottomInset + 16))],
+            LinearGradient(stops: [(0.0, 0.0), (0.15, 0.2), (0.5, 0.5), (0.85, 0.8), (1.0, 1.0)].map {
+                               .init(color: Color(.systemBackground).opacity($0.0), location: CGFloat($0.1) * 16 / (ui.bottomInset + 16)) },
                            startPoint: .top, endPoint: .bottom)
                 .frame(height: ui.bottomInset + 16)
                 .ignoresSafeArea(edges: .bottom)
@@ -814,7 +814,7 @@ struct ChatView: View {
                     // It grows out of the button's corner when news comes in elsewhere, and shrinks back when read.
                     .overlay(alignment: .topTrailing) {
                         if unreadElsewhere {
-                            Circle().fill(Color.ottoInk).frame(width: 8, height: 8).offset(x: -3, y: 3).allowsHitTesting(false)
+                            Circle().fill(Color.otto).frame(width: 8, height: 8).offset(x: -3, y: 3).allowsHitTesting(false)
                                 .transition(still ? .opacity : .scale(scale: 0.3, anchor: .topTrailing).combined(with: .opacity))
                         }
                     }
@@ -1945,6 +1945,8 @@ private struct Row: View {
             } else if let receipt, plainReceipt {
                 Text(receipt ? "Read" : "Delivered").font(size: 11, relativeTo: .caption2).foregroundStyle(.secondary)
                     .padding(.trailing, 2).padding(.top, -2)
+                    .contentTransition(.opacity)
+                    .animation(.snappy, value: receipt)
             } else if let receipt {
                 Group {
                     if receipt { Text("Read ").fontWeight(.semibold) + Text(message.date.formatted(date: .omitted, time: .shortened)) }
@@ -2498,14 +2500,17 @@ struct BubbleShape: Shape {
         let p = Path(roundedRect: rect, cornerRadius: 19, style: .continuous)   // measured: Messages' corner is a touch rounder than 18
         guard tail else { return p }
         // Drawn for the left side, mirrored for yours. Union, not addPath: opposite
+        // It leaves the bubble where its side is still straight (the corner's widest point) and comes back flat
+        // along the bottom edge. Starting and ending inside the corner left a waist above the tail and a 1.5pt
+        // notch under it, where the two outlines crossed.
         var t = Path()
         let x = rect.minX
-        t.move(to: CGPoint(x: x + 1, y: rect.maxY - 18))
+        t.move(to: CGPoint(x: x, y: rect.maxY - 20))
         t.addCurve(to: CGPoint(x: x - 5, y: rect.maxY),
-                    control1: CGPoint(x: x + 1, y: rect.maxY - 6), control2: CGPoint(x: x - 2, y: rect.maxY - 2))
-        t.addCurve(to: CGPoint(x: x + 14, y: rect.maxY - 3),
-                    control1: CGPoint(x: x + 1, y: rect.maxY + 1), control2: CGPoint(x: x + 9, y: rect.maxY - 1))
-        t.addLine(to: CGPoint(x: x + 14, y: rect.maxY - 18))
+                    control1: CGPoint(x: x, y: rect.maxY - 7), control2: CGPoint(x: x - 2, y: rect.maxY - 2))
+        t.addCurve(to: CGPoint(x: x + 20, y: rect.maxY),
+                    control1: CGPoint(x: x + 1, y: rect.maxY + 1), control2: CGPoint(x: x + 11, y: rect.maxY))
+        t.addLine(to: CGPoint(x: x + 20, y: rect.maxY - 20))
         t.closeSubpath()
         if mine {
             t = t.applying(CGAffineTransform(translationX: rect.maxX + rect.minX, y: 0).scaledBy(x: -1, y: 1))
