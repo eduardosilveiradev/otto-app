@@ -505,7 +505,7 @@ struct CardZoom: UIViewRepresentable {
             // show through as smudges.
             Color.clear.glassEffect(.regular, in: .rect)
                 // Heavy enough that the page is one even tone: at 0.6 and 0.55 the bubbles behind still read as grey patches.
-                .overlay(Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor.black.withAlphaComponent(0.85) : UIColor.systemGroupedBackground.withAlphaComponent(0.9) }))
+                .overlay(Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor.black.withAlphaComponent(0.92) : UIColor.systemGroupedBackground.withAlphaComponent(0.94) }))
                 .ignoresSafeArea()
         })
     }
@@ -532,8 +532,17 @@ struct CardZoom: UIViewRepresentable {
 
         private func sync() {
             if let wanted, card == nil, window != nil, let from = owner {
+                if let up = from.presentedViewController as? Host {
+                    // The card is already up, from the seat this one replaced (the header is rebuilt under it when the
+                    // conversations arrive): take it over. Left alone it stayed up with the header's face showing
+                    // through its glass, and nothing to close it.
+                    up.face = { [weak self] in self?.face($0) }
+                    up.gone = { [weak self] in self?.card = nil; self?.closed() }
+                    card = up
+                    DispatchQueue.main.async { self.face(false) }
+                }
                 // Something else is up already (a sheet): no card, and the header gets its face back.
-                if from.presentedViewController == nil { present(wanted, from: from) } else { DispatchQueue.main.async(execute: closed) }
+                else if from.presentedViewController == nil { present(wanted, from: from) } else { DispatchQueue.main.async(execute: closed) }
             }
             else if wanted == nil, let card, card.presentingViewController != nil, !card.isBeingDismissed {
                 // Mid-zoom in: it turns back once it lands.
