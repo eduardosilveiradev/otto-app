@@ -718,17 +718,18 @@ struct ChatView: View {
         .animation(.snappy, value: gate.card?.key)
         .animation(still ? .easeOut(duration: 0.2) : .snappy, value: store.pins.isEmpty)
         // The thread fades out under the bar, as in Messages: the soft scroll edge alone blurs only up by the
-        // status bar, so bubbles read sharp behind the face and the banners. Solid under the bar, then a 40pt
-        // fade below it, longer than a line of text so the line there fades instead of looking sliced.
+        // status bar, so bubbles read sharp behind the face and the banners. Solid under the bar, then a fade that
+        // starts 24pt up, behind the name, and eases off 40pt below it: a straight ramp from the bar's edge hid the
+        // top half of the line there and showed the bottom half, so it read as sliced.
         // A pull down on the bar's empty space opens search too: the top of a long thread is a long way up.
         // Behind the buttons, so they keep their own touches.
         .background {
             ZStack {
                 VStack(spacing: 0) {
                     Color(.systemBackground)
-                    LinearGradient(colors: [Color(.systemBackground), Color(.systemBackground).opacity(0)],
+                    LinearGradient(stops: [(1.0, 0.0), (0.9, 0.2), (0.6, 0.45), (0.25, 0.7), (0.0, 1.0)].map { .init(color: Color(.systemBackground).opacity($0.0), location: $0.1) },
                                    startPoint: .top, endPoint: .bottom)
-                        .frame(height: 40)
+                        .frame(height: 64)
                 }
                 .padding(.bottom, -40)
                 .ignoresSafeArea(edges: .top)
@@ -1812,7 +1813,9 @@ private struct Row: View {
                         Button("Share…") { sharing = url }
                     }
                 }
-                .padding(.horizontal, 14).padding(.vertical, message.draft != nil ? 14 : 9.5)
+                .padding(.horizontal, 14).padding(.top, message.draft != nil ? 14 : 9.5)
+                // A chip that ends the bubble gets the same 14 under it as beside it.
+                .padding(.bottom, message.draft != nil || message.otp != nil || !(message.recorded ?? []).isEmpty || !(message.scheduled ?? []).isEmpty ? 14 : 9.5)
                 .foregroundStyle(mine ? .white : .primary)
                 .background {
                     if message.draft != nil {

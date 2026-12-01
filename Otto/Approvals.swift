@@ -540,7 +540,7 @@ struct ApprovalSheet: View {
                 HStack(alignment: .firstTextBaseline) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(i.quantity > 1 ? "\(i.quantity) × \(i.name)" : i.name)
-                        if let d = i.detail { Text(d).font(.caption).foregroundStyle(.secondary) }
+                        if let d = i.detail { Text(d).font(.footnote).foregroundStyle(.secondary) }
                     }
                     Spacer(minLength: 8)
                     Text(p.money(i.unit * Double(i.quantity))).monospacedDigit()
@@ -587,7 +587,7 @@ struct ApprovalSheet: View {
     /// call it ("Marta <someone-else@…>" must not read as Marta).
     private func field(_ label: String, _ values: [String]) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(values.count > 3 ? "\(label) · \(values.count)" : label).font(.footnote).foregroundStyle(.secondary)
+            Text(values.count > 3 ? "\(label) · \(values.count)" : label).font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
             ForEach(Array(values.enumerated()), id: \.offset) { _, v in
                 if let m = v.firstMatch(of: /^\s*(.+?)\s*<([^<>]+)>\s*$/) {
                     // fixedSize: in a list row a long address was cut to one line with an ellipsis instead of wrapping.
