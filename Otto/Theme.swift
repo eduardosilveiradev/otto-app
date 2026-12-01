@@ -78,11 +78,15 @@ extension View {
 /// never a button's fill. Your side of the thread stays slate (`outgoingBubble`), and everything else is
 /// the system's greys, so charts and glyphs are drawn in the text colour.
 extension Color {
-    private static func pair(dark: UInt32, light: UInt32, darkAlpha: CGFloat = 1, lightAlpha: CGFloat = 1) -> Color {
-        func ui(_ hex: UInt32, _ a: CGFloat) -> UIColor {
-            UIColor(red: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255, blue: CGFloat(hex & 0xFF) / 255, alpha: a)
+    /// `step`: how far it moves from the background under Increase Contrast (lighter in dark, darker in light), as the bubbles do.
+    private static func pair(dark: UInt32, light: UInt32, darkAlpha: CGFloat = 1, lightAlpha: CGFloat = 1, step: CGFloat = 0) -> Color {
+        func ui(_ hex: UInt32, _ a: CGFloat, _ d: CGFloat) -> UIColor {
+            UIColor(red: CGFloat((hex >> 16) & 0xFF) / 255 + d, green: CGFloat((hex >> 8) & 0xFF) / 255 + d, blue: CGFloat(hex & 0xFF) / 255 + d, alpha: a)
         }
-        return Color(UIColor { $0.userInterfaceStyle == .dark ? ui(dark, darkAlpha) : ui(light, lightAlpha) })
+        return Color(UIColor {
+            let d = $0.accessibilityContrast == .high ? step : 0
+            return $0.userInterfaceStyle == .dark ? ui(dark, darkAlpha, d) : ui(light, lightAlpha, -d)
+        })
     }
 
     /// Tangerine as a fill: the "needs you" dot and badge.
@@ -91,8 +95,18 @@ extension Color {
     static let ottoInk = pair(dark: 0xFF9230, light: 0xAD5200)
     /// Blue as text on any surface: a link, an action under a card. (A filled button uses `.blue`.)
     static let actionInk = pair(dark: 0x409CFF, light: 0x0063D1)
+    /// Grey as words you read: a line of explanation, a transcript, the detail under a title. In dark it is the
+    /// system's secondary grey. In light that grey is 3.5:1 on white and under 3:1 on Otto's bubble, so this one is a
+    /// shade darker (5.7:1 on white, 4.7:1 on the bubble), and darker again under Increase Contrast. Labels and
+    /// stamps (a time, "Read", a section's name) stay the system's.
+    static let quietInk = Color(UIColor { t in
+        t.userInterfaceStyle == .dark ? .secondaryLabel
+            : t.accessibilityContrast == .high ? UIColor(red: 0.28, green: 0.28, blue: 0.29, alpha: 1) : UIColor(red: 0.4, green: 0.4, blue: 0.42, alpha: 1)
+    })
     /// Otto's cards in the thread, and a command block.
-    static let card = pair(dark: 0x1C1C1E, light: 0xF2F2F5)
+    static let card = pair(dark: 0x1C1C1E, light: 0xF2F2F5, step: 0.08)
+    /// A card's hairline: a real edge under Increase Contrast.
+    static let cardEdge = Color(UIColor { UIColor.label.withAlphaComponent($0.accessibilityContrast == .high ? 0.25 : 0.08) })
     /// Quoted text inside a card.
     static let well = pair(dark: 0x111113, light: 0xFFFFFF)
     /// A line Otto wrote down, inside its bubble: a code, a calendar event.
@@ -170,7 +184,7 @@ extension View {
     func ottoCard(width: CGFloat? = 288) -> some View {
         frame(maxWidth: width ?? .infinity, alignment: .leading)
             .background(Color.card, in: .rect(cornerRadius: 20, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
+            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Color.cardEdge, lineWidth: 0.5))
     }
 
     /// A neutral capsule button beside the blue one: grey fill, the text colour (or `ink`) on it.

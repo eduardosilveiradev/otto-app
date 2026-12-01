@@ -515,7 +515,7 @@ struct ApprovalSheet: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(p.money(p.total)).monospacedDigit().font(size: 34, weight: .semibold, relativeTo: .largeTitle)
                 Text(p.merchant).font(.headline)
-                if let site = p.site { Text(site).font(.subheadline).foregroundStyle(.secondary) }
+                if let site = p.site { Text(site).font(.subheadline).foregroundStyle(Color.quietInk) }
                 // The card is part of what Face ID approves, so it's with the amount, never under the fade.
                 // In the text colour: it's read before Face ID, so it gets full contrast, not the secondary grey.
                 Label(p.method, systemImage: "creditcard").font(.subheadline)
@@ -540,7 +540,7 @@ struct ApprovalSheet: View {
                 HStack(alignment: .firstTextBaseline) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(i.quantity > 1 ? "\(i.quantity) × \(i.name)" : i.name)
-                        if let d = i.detail { Text(d).font(.footnote).foregroundStyle(.secondary) }
+                        if let d = i.detail { Text(d).font(.footnote).foregroundStyle(Color.quietInk) }
                     }
                     Spacer(minLength: 8)
                     Text(p.money(i.unit * Double(i.quantity))).monospacedDigit()
@@ -593,7 +593,7 @@ struct ApprovalSheet: View {
                 if let m = v.firstMatch(of: /^\s*(.+?)\s*<([^<>]+)>\s*$/) {
                     // fixedSize: in a list row a long address was cut to one line with an ellipsis instead of wrapping.
                     VStack(alignment: .leading, spacing: 0) {
-                        Text(verbatim: String(m.1)).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        Text(verbatim: String(m.1)).font(.footnote).foregroundStyle(Color.quietInk).fixedSize(horizontal: false, vertical: true)
                         Text(verbatim: String(m.2)).fixedSize(horizontal: false, vertical: true)
                     }
                 } else { Text(verbatim: v).fixedSize(horizontal: false, vertical: true) }

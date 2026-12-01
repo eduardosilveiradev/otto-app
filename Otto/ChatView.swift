@@ -1545,7 +1545,7 @@ private struct Row: View {
                 } else if !message.buttons.isEmpty {
                     // A send with no name on it is said as that, before the button that sends it.
                     Text("Otto didn’t say who this goes to. Ask before you send.")
-                        .font(size: 14, relativeTo: .subheadline).foregroundStyle(.secondary).padding(.top, 6)
+                        .font(size: 14, relativeTo: .subheadline).foregroundStyle(Color.quietInk).padding(.top, 6)
                 }
                 Text(Self.linked(d.body))
                     .font(size: 15, relativeTo: .subheadline)
@@ -1822,7 +1822,7 @@ private struct Row: View {
                 .background {
                     if message.draft != nil {
                         RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.card)
-                            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
+                            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Color.cardEdge, lineWidth: 0.5))
                     } else {
                         BubbleShape(mine: mine, tail: tail).fill(mine ? Color.outgoingBubble : Color.incomingBubble)
                     }
@@ -1914,7 +1914,7 @@ private struct Row: View {
             }
             // What you said, under your voice note; Otto's sits inside its bubble.
             if mine, message.isVoice, !message.text.isEmpty {
-                Text(message.text).font(size: 13, relativeTo: .footnote).foregroundStyle(.secondary)
+                Text(message.text).font(size: 13, relativeTo: .footnote).foregroundStyle(Color.quietInk)
                     .multilineTextAlignment(.trailing).padding(.trailing, 4)
             }
 

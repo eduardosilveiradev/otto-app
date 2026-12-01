@@ -51,7 +51,7 @@ struct RecordedChip: View {
                     Text(card.title.replacingOccurrences(of: "-", with: "\u{2011}"))   // "E-MOTION" breaks at a space, not its hyphen
                         .font(size: 15, weight: .semibold, relativeTo: .subheadline).foregroundStyle(.primary).lineLimit(2)
                     Text(detailLine ?? card.heading)
-                        .font(size: 13, relativeTo: .footnote).foregroundStyle(.secondary).lineLimit(1)
+                        .font(size: 13, relativeTo: .footnote).foregroundStyle(Color.quietInk).lineLimit(1)
                 }
                 Spacer(minLength: 4)
                 Image(systemName: "chevron.right").font(size: 12, weight: .semibold, relativeTo: .caption).foregroundStyle(.tertiary)

@@ -424,7 +424,7 @@ struct DetailsView: View {
                 ForEach(b.inbox) { m in
                     VStack(alignment: .leading, spacing: 2) {
                         Text(m.subject).lineLimit(2)
-                        Text(m.from).font(.footnote).foregroundStyle(.secondary)
+                        Text(m.from).font(.footnote).foregroundStyle(Color.quietInk)
                     }
                 }
             } header: { Text("Inbox") } footer: {
@@ -450,7 +450,7 @@ struct DetailsView: View {
                                 if let due = l.due, !closed {
                                     let late = due < Calendar.current.startOfDay(for: .now)
                                     Text("\(late ? "was due" : "due") \(due.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()))")
-                                        .font(.footnote).foregroundStyle(late ? Color.redInk : .secondary)
+                                        .font(.footnote).foregroundStyle(late ? Color.redInk : Color.quietInk)
                                 }
                             }
                             Spacer()

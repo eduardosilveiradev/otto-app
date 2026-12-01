@@ -184,7 +184,7 @@ private struct Page<Hero: View, Content: View, Footer: View>: View {
                     VStack(spacing: 10) {
                         Text(title).font(size: 28, weight: .bold, relativeTo: .title).multilineTextAlignment(.center)
                             .accessibilityAddTraits(.isHeader)
-                        Text(line).font(size: 16, relativeTo: .callout).foregroundStyle(.secondary)
+                        Text(line).font(size: 16, relativeTo: .callout).foregroundStyle(Color.quietInk)
                             .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
                     }
                     if Content.self != EmptyView.self { content.padding(.top, 24) }
