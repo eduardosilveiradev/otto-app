@@ -192,7 +192,7 @@ struct DetailsView: View {
                 .listRowInsets(.vertical, 10)
                 }
                 // Messages' rows are glass over the blurred thread, not solid grey.
-                .listRowBackground(Rectangle().fill(Color(UIColor { $0.userInterfaceStyle == .dark ? .white.withAlphaComponent(0.07) : .white.withAlphaComponent(0.65) })))
+                .listRowBackground(Rectangle().fill(Color(UIColor { $0.userInterfaceStyle == .dark ? .white.withAlphaComponent(0.11) : .white.withAlphaComponent(0.65) })))
             }
             .listSectionSpacing(24)
             .refreshable { await store.refreshBrief(); await store.setSnooze(nil) }
@@ -504,7 +504,8 @@ struct CardZoom: UIViewRepresentable {
             // Liquid Glass over the thread, as Messages does, with a wash in both modes so the thread's bubbles don't
             // show through as smudges.
             Color.clear.glassEffect(.regular, in: .rect)
-                .overlay(Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor.black.withAlphaComponent(0.6) : UIColor.systemGroupedBackground.withAlphaComponent(0.55) }))
+                // Heavy enough that the page is one even tone: at 0.6 and 0.55 the bubbles behind still read as grey patches.
+                .overlay(Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor.black.withAlphaComponent(0.85) : UIColor.systemGroupedBackground.withAlphaComponent(0.9) }))
                 .ignoresSafeArea()
         })
     }
