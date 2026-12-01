@@ -1027,7 +1027,7 @@ struct Composer: View {
                             }
                             .tint(.secondary)
                             .accessibilityLabel("Record voice message")
-                            .transition(still ? .opacity : .scale(scale: 0.6).combined(with: .opacity))
+                            .transition(still ? .opacity.animation(.easeOut(duration: 0.15)) : .scale(scale: 0.6).combined(with: .opacity))
                             }
                         } else {
                             // A 32pt circle 4pt in from the field's right and bottom edges: concentric with its
@@ -1043,13 +1043,14 @@ struct Composer: View {
                             .buttonStyle(.press)
                             .padding(4)   // all round: a 40pt row, so one line centres it rather than the field
                             .accessibilityLabel("Send")
-                            .transition(still ? .opacity : .scale(scale: 0.6).combined(with: .opacity))
+                            .transition(still ? .opacity.animation(.easeOut(duration: 0.15)) : .scale(scale: 0.6).combined(with: .opacity))
                         }
                     }
                 }
             }
-            .animation(.snappy(duration: 0.22), value: canSend)
-            .animation(.snappy(duration: 0.22), value: recorder.started != nil)
+            // Reduce Motion: the field takes its new shape at once, and only the button fades (its transition has its own clock).
+            .animation(still ? nil : .snappy(duration: 0.22), value: canSend)
+            .animation(still ? nil : .snappy(duration: 0.22), value: recorder.started != nil)
             .frame(minHeight: 40)
             .background(Color.outgoingBubble.opacity(flash ? 0.9 : 0), in: .rect(cornerRadius: 20, style: .continuous))
             .glassEffect(.regular, in: .rect(cornerRadius: 20, style: .continuous))
@@ -1066,7 +1067,8 @@ struct Composer: View {
         // The dock stops at the home indicator (34pt), so without the keyboard the bar sinks 10pt past it.
         .padding(.bottom, focused ? 12 : 0)
         .offset(y: focused ? 0 : 10)
-        .animation(.snappy, value: focused)
+        // On the keyboard's own curve: it moves with the keyboard, and .snappy's bounce beside it showed.
+        .animation(ComposerUI.keyboard, value: focused)
         .padding(.top, 6)   // this 6 and the offset's 10: the empty strip KeyboardDock.loadView passes to the thread (keyboard down)
         .padding(.bottom, 4)
         // Folded away, not removed, while the thread is searched: a draft stays as it was. Not clipped:
@@ -1241,7 +1243,7 @@ struct Composer: View {
             store.sendPhoto(a.image, caption: i == photos.count - 1 ? text : "", replyTo: i == 0 ? reply : nil)
         }
         if photos.isEmpty { thread.send(text) }
-        withAnimation(.snappy) { attachments = [] }
+        withAnimation(still ? nil : .snappy) { attachments = [] }
         draft = ""
         flash = true
         withAnimation(.easeOut(duration: 0.2)) { flash = false }
