@@ -721,22 +721,11 @@ struct ChatView: View {
         // status bar, so bubbles read sharp behind the face and the banners. Solid behind the bar's buttons and face,
         // then a short fade that starts 16pt up, behind the name, and eases off 8pt below the bar. The 40pt straight
         // ramp it replaces washed out a whole line of the thread and hid the top half of the line at its edge.
+        // (A material under the fade, to blur the letters as they go, was tried: on black it shows as a grey band.)
         // A pull down on the bar's empty space opens search too: the top of a long thread is a long way up.
         // Behind the buttons, so they keep their own touches.
         .background {
             ZStack {
-                // Letters blur before they fade, as under Messages' own bar: sharp at part strength, the line at
-                // the edge read as clipped. Under the fade, so the material's own tint stays behind the bar's colour.
-                VStack(spacing: 0) {
-                    Color.clear
-                    Rectangle().fill(.ultraThinMaterial)
-                        .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black.opacity(0.7), location: 0.45), .init(color: .clear, location: 1)],
-                                             startPoint: .top, endPoint: .bottom))
-                        .frame(height: 36)
-                }
-                .padding(.bottom, -20)
-                .ignoresSafeArea(edges: .top)
-                .allowsHitTesting(false)
                 VStack(spacing: 0) {
                     Color(.systemBackground)
                     LinearGradient(stops: [(1.0, 0.0), (0.9, 0.2), (0.6, 0.45), (0.25, 0.7), (0.0, 1.0)].map { .init(color: Color(.systemBackground).opacity($0.0), location: $0.1) },
