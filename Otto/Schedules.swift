@@ -81,7 +81,7 @@ struct ScheduleChip: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(trigger.gist).font(size: 15, weight: .semibold, relativeTo: .subheadline).foregroundStyle(.primary).lineLimit(2)
                     Text(scheduleLine(type: trigger.type, schedule: trigger.schedule, repeating: trigger.repeating, next: trigger.next))
-                        .font(size: 13, relativeTo: .footnote).foregroundStyle(.secondary).lineLimit(1)
+                        .font(size: 13, relativeTo: .footnote).foregroundStyle(Color.quietInk).lineLimit(1)
                 }
                 Spacer(minLength: 4)
                 Image(systemName: "chevron.right").font(size: 12, weight: .semibold, relativeTo: .caption).foregroundStyle(.tertiary)

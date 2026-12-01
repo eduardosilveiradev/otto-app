@@ -195,6 +195,7 @@ struct DetailsView: View {
                 .listRowBackground(Rectangle().fill(Color(UIColor { $0.userInterfaceStyle == .dark ? .white.withAlphaComponent(0.11) : .white })))
             }
             .listSectionSpacing(24)
+            .contentMargins(.top, 8, for: .scrollContent)   // the face a short way under the bar, not 66pt down
             .refreshable { await store.refreshBrief(); await store.setSnooze(nil) }
             .task {
                 async let s: Void = store.setSnooze(nil)

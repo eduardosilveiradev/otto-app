@@ -294,17 +294,17 @@ extension View {
 }
 
 extension View {
-    /// Behind a sheet's bottom bar: the sheet's grey, faded in over the 24pt above it, so rows scrolled under
-    /// dissolve instead of reading through the buttons (the thread composer's treatment).
+    /// Behind a sheet's bottom bar: the sheet's grey, eased in over the 36pt above it, so rows scrolled under
+    /// dissolve instead of reading through the buttons (the thread's treatment; a short straight ramp cut a line in half).
     func bottomBarFade() -> some View {
         background {
             VStack(spacing: 0) {
-                LinearGradient(colors: [Color(.systemGroupedBackground).opacity(0), Color(.systemGroupedBackground)],
+                LinearGradient(stops: [(0.0, 0.0), (0.1, 0.18), (0.32, 0.38), (0.6, 0.55), (0.85, 0.72), (0.97, 0.88), (1.0, 1.0)].map { .init(color: Color(.systemGroupedBackground).opacity($0.0), location: $0.1) },
                                startPoint: .top, endPoint: .bottom)
-                    .frame(height: 24)
+                    .frame(height: 36)
                 Color(.systemGroupedBackground)
             }
-            .padding(.top, -24)
+            .padding(.top, -36)
             .ignoresSafeArea(edges: .bottom)
             .allowsHitTesting(false)
         }

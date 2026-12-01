@@ -513,7 +513,7 @@ struct ApprovalSheet: View {
     @ViewBuilder private func paymentRows(_ p: ApprovalRequest.Payment) -> some View {
         Section {
             VStack(alignment: .leading, spacing: 4) {
-                Text(p.money(p.total)).monospacedDigit().font(size: 34, weight: .semibold, relativeTo: .largeTitle)
+                Text(p.money(p.total)).font(size: 34, weight: .semibold, relativeTo: .largeTitle)   // proportional: a tabular 1 leaves a gap at this size
                 Text(p.merchant).font(.headline)
                 if let site = p.site { Text(site).font(.subheadline).foregroundStyle(Color.quietInk) }
                 // The card is part of what Face ID approves, so it's with the amount, never under the fade.

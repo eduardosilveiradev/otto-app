@@ -238,9 +238,11 @@ struct ChatView: View {
     private var burst: Bool { thread.messages.count - counted.rows > 1 }
 
     /// The space above a bubble. A group's always clears the name above it.
-    private func gap(group: Bool, runStarts: Bool, stamped: Bool, sameAuthor: Bool) -> CGFloat {
+    /// `captioned`: the bubble above has a line under it ("Not delivered", "Sending…"). The next one keeps its
+    /// distance, or the line reads as the next bubble's.
+    private func gap(group: Bool, runStarts: Bool, stamped: Bool, sameAuthor: Bool, captioned: Bool = false) -> CGFloat {
         if group { return runStarts ? 10 : 4 }
-        return stamped ? 0 : sameAuthor ? 4 : 10
+        return stamped ? 0 : sameAuthor && !captioned ? 4 : 10
     }
 
     /// "Read" once the server says Otto has taken the message in; until then it may be sitting
@@ -457,7 +459,8 @@ struct ChatView: View {
                                 plainReceipt: pipsOn,
                                 inset: isGroup && m.from != .me ? 41 : 89)
                             }
-                                .padding(.top, gap(group: isGroup && m.from != .me, runStarts: runStarts, stamped: newBlock || prev?.from == .terminal, sameAuthor: prev?.author == m.author))
+                                .padding(.top, gap(group: isGroup && m.from != .me, runStarts: runStarts, stamped: newBlock || prev?.from == .terminal, sameAuthor: prev?.author == m.author,
+                                              captioned: prev?.failed == true || prev?.pending == true))
                                 .id(m.id)
                                 .onScrollVisibilityChange(threshold: 0.01) { visible in
                                     guard m.id == newestOtto?.id else { return }
@@ -719,8 +722,9 @@ struct ChatView: View {
         .animation(still ? .easeOut(duration: 0.2) : .snappy, value: store.pins.isEmpty)
         // The thread fades out under the bar, as in Messages: the soft scroll edge alone blurs only up by the
         // status bar, so bubbles read sharp behind the face and the banners. Solid behind the bar's buttons and face,
-        // then a short fade that starts 16pt up, behind the name, and eases off 8pt below the bar. The 40pt straight
-        // ramp it replaces washed out a whole line of the thread and hid the top half of the line at its edge.
+        // then a fade that starts 24pt up, behind the name, and is gone 12pt below the bar, eased at both ends so a
+        // line dissolves into the bar instead of being cut. The 40pt straight ramp it replaces sat wholly below the
+        // bar: it washed out a whole line of the thread and hid the top half of the line at its edge.
         // (A material under the fade, to blur the letters as they go, was tried: on black it shows as a grey band.)
         // A pull down on the bar's empty space opens search too: the top of a long thread is a long way up.
         // Behind the buttons, so they keep their own touches.
@@ -728,11 +732,11 @@ struct ChatView: View {
             ZStack {
                 VStack(spacing: 0) {
                     Color(.systemBackground)
-                    LinearGradient(stops: [(1.0, 0.0), (0.9, 0.2), (0.6, 0.45), (0.25, 0.7), (0.0, 1.0)].map { .init(color: Color(.systemBackground).opacity($0.0), location: $0.1) },
+                    LinearGradient(stops: [(1.0, 0.0), (0.97, 0.12), (0.85, 0.28), (0.6, 0.45), (0.32, 0.62), (0.1, 0.82), (0.0, 1.0)].map { .init(color: Color(.systemBackground).opacity($0.0), location: $0.1) },
                                    startPoint: .top, endPoint: .bottom)
-                        .frame(height: 24)
+                        .frame(height: 36)
                 }
-                .padding(.bottom, -8)
+                .padding(.bottom, -12)
                 .ignoresSafeArea(edges: .top)
                 .allowsHitTesting(false)
                 Color.clear.contentShape(.rect)
@@ -1438,7 +1442,7 @@ private struct TerminalLine: View {
     @Environment(\.dynamicTypeSize) private var type
     var body: some View {
         (Text(Image(systemName: "terminal")) + Text(" " + message.date.formatted(date: .omitted, time: .shortened)).fontWeight(.semibold)
-            + Text(" \u{201C}\(message.text)\u{201D}"))
+            + Text(" \u{201C}\(message.text)\u{201D}").foregroundStyle(Color.quietInk))
             .font(size: 11, relativeTo: .caption2)
             .foregroundStyle(.secondary)
             // One line, until the text is so large that one line would hold only the time.
@@ -1583,10 +1587,10 @@ private struct Row: View {
                 Button("Cancel", role: .cancel) {}
             } message: { _ in Text("Otto didn’t say who this draft goes to. Ask Otto first, or send it as it is.") }
         } else if message.isVoice || message.audio != nil {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 8) {
                 VoiceRow(message: message, mine: mine)
-                // What Otto said, so it reads as the message: full-strength text, only smaller.
-                if !mine, !message.text.isEmpty { Text(Self.linked(message.text)).font(size: 13, relativeTo: .footnote) }
+                // What Otto said, so it reads as the message: full-strength text, a step smaller (at 13 it read as a footnote).
+                if !mine, !message.text.isEmpty { Text(Self.linked(message.text)).font(size: 15, relativeTo: .subheadline) }
             }
         } else {
             Text(text)
@@ -1947,7 +1951,7 @@ private struct Row: View {
                     .padding(.trailing, 4)
             } else if let receipt, plainReceipt {
                 Text(receipt ? "Read" : "Delivered").font(size: 11, relativeTo: .caption2).foregroundStyle(.secondary)
-                    .padding(.trailing, 2).padding(.top, -2)
+                    .padding(.trailing, 4).padding(.top, -2)   // 4: the same right edge as "Not delivered" and "Sending…"
                     .contentTransition(.opacity)
                     .animation(.snappy, value: receipt)
             } else if let receipt {
