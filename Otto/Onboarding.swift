@@ -221,7 +221,7 @@ private struct Primary: View {
                 if busy { ProgressView().tint(.white) }
             }
             .font(size: 17, weight: .semibold, relativeTo: .headline)
-            .frame(maxWidth: .infinity).frame(minHeight: 36)
+            .frame(maxWidth: .infinity)
         }
         // The one button that moves on is the system's blue; orange never fills a button.
         .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).controlSize(.large)

@@ -422,14 +422,14 @@ struct ApprovalSheet: View {
                 if paid {
                     Button { store.closeApproval(request.id) } label: { Text("Done").frame(maxWidth: .infinity) }
                         .buttonStyle(.borderedProminent).controlSize(.large)
-                        .padding(.horizontal, 20).padding(.vertical, 12)
+                        .padding(.horizontal, 16).padding(.vertical, 12)
                 } else if let tried = unconfirmed {
                     // The first answer may have landed: only the same one can be sent again, never the other.
                     Button { Task { await decide(tried.approve, scope: tried.scope) } } label: {
                         Text(tried.approve ? "Try again: \(approveLabel(tried.scope))" : "Try again: Decline").frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent).controlSize(.large)
-                    .padding(.horizontal, 20).padding(.vertical, 12)
+                    .padding(.horizontal, 16).padding(.vertical, 12)
                 } else {
                 VStack(spacing: 10) {
                 // The Mac holds it for half an hour; Later doesn't stop that clock.
@@ -499,7 +499,7 @@ struct ApprovalSheet: View {
                 .animation(.easeOut(duration: 0.2), value: scope)   // the line under the picker fades in; nothing slides
                 // Back in reach, the line that said it wasn't goes: the answer can be given now.
                 .onChange(of: store.connected) { _, on in if on, failed == Self.outOfReach { failed = nil } }
-                .padding(.horizontal, 20).padding(.vertical, 12)
+                .padding(.horizontal, 16).padding(.vertical, 12)
                 }
                 }
                 .bottomBarFade()

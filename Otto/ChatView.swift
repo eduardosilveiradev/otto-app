@@ -1036,7 +1036,7 @@ struct Composer: View {
                                     .font(.system(size: 16, weight: .bold))
                                     .foregroundStyle(.white)
                                     .frame(width: 32, height: 32)
-                                    .background(Color(red: 0.525, green: 0.553, blue: 0.592), in: .circle)
+                                    .background(Color.blue, in: .circle)   // it commits, so it's blue: a grey arrow read as one that can't send
                                     .padding(6).contentShape(.rect).padding(-6)   // 44pt to tap, laid out at 32
                             }
                             .buttonStyle(.press)
@@ -1560,7 +1560,8 @@ private struct Row: View {
                         let button = Button(Self.buttonTitle(b.label)) { if unnamed && i == 0 { blindSend = b } else { press(b) } }
                             .font(size: 15, weight: .semibold, relativeTo: .subheadline).buttonBorderShape(.capsule)
                             .padding(.vertical, 6).contentShape(.rect).padding(.vertical, -6)
-                        if i == 0 && !unnamed { button.buttonStyle(.borderedProminent).tint(.blue) } else { button.quietButton() }
+                        // White by hand: the bubble's own ink reaches in here, and in light that put black on the blue.
+                        if i == 0 && !unnamed { button.buttonStyle(.borderedProminent).tint(.blue).foregroundStyle(.white) } else { button.quietButton() }
                     }
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: 8) { buttons }
