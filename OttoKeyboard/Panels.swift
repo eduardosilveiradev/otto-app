@@ -308,22 +308,15 @@ private struct Caret: View {
     }
 }
 
-/// Otto's tangerine face, small enough for a bar.
+/// Otto's face, small enough for a bar: the app's renderer's own resting frame, shipped as otto-face.png (the same
+/// file as the widget's). The keyboard can't run the renderer, and without Full Access can't read the app's files.
 struct OttoMark: View {
     var size: CGFloat
     var thinking = false
     @State private var bob = false
     var body: some View {
-        ZStack {
-            Circle().fill(LinearGradient(colors: [Color(red: 1, green: 0.74, blue: 0.4), Color(red: 1, green: 0.58, blue: 0.2)],
-                                         startPoint: .top, endPoint: .bottom))
-            HStack(spacing: size * 0.18) {
-                Capsule().fill(Color(white: 0.12)).frame(width: size * 0.11, height: size * 0.22)
-                Capsule().fill(Color(white: 0.12)).frame(width: size * 0.11, height: size * 0.22)
-            }
-            .offset(y: -size * 0.04)
-        }
-        .frame(width: size, height: size)
+        Image(uiImage: UIImage(named: "otto-face") ?? UIImage()).resizable().interpolation(.high)
+            .frame(width: size, height: size)
         .offset(y: bob ? -2 : 0)
         .onChange(of: thinking, initial: true) {
             withAnimation(thinking ? .easeInOut(duration: 0.45).repeatForever() : .default) { bob = thinking }

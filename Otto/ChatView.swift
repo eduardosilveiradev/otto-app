@@ -120,9 +120,10 @@ struct ChatView: View {
     private func sentFromHere(_ old: Message.ID?, _ new: Message.ID?) -> Bool { thread.messages.last { $0.id == new }?.pending == true }
     /// The message a tapped quote jumped to, lit up for a moment.
     @State private var flashed: Message.ID?
-    /// Beats for the header's face: a reply landed, a job merged (see Beats).
+    /// Beats for the header's face: a reply landed, a job merged, a send that didn't go (see Beats).
     @State private var hops = 0
     @State private var joys = 0
+    @State private var fails = 0
     /// A row is being swiped to reply: the thread holds still under it, like Messages.
     @State private var swiping = false
     /// At the very bottom (within 4pt), and whether the reader was when the swipe began.
@@ -316,7 +317,7 @@ struct ChatView: View {
             await live.seen(date)
         }
         .modifier(ThreadSeen(pips: store.pips, thread: thread) { await jumpToMatch() })
-        .modifier(Beats(thread: thread, jobs: store.jobs, hops: $hops, joys: $joys))
+        .modifier(Beats(thread: thread, jobs: store.jobs, hops: $hops, joys: $joys, fails: $fails))
         .modifier(PinsPresenter(sheet: $pinSheet, messages: thread.isOtto ? messages : [], jump: jump))
         .task(id: store.connected) { if thread.isOtto { await gate.run(store.backend) } }
         .sheet(isPresented: $showGate) { GateSheet(watch: gate) }
@@ -762,13 +763,13 @@ struct ChatView: View {
             .liftedTitle()
         } else if pipsOn {
             Button { showDetails = true } label: {
-                HeaderTitle(name: "Otto", status: offline) { FaceView(look: ottoLook, size: 68, live: true, joys: joys).frame(width: 68, height: 68).hop(hops: hops, joys: joys, size: 68, roomAbove: false).launchSeat().background(cardZoom) }
+                HeaderTitle(name: "Otto", status: offline) { FaceView(look: ottoLook, size: 68, live: true, joys: hops + joys, listening: listening, fails: fails).frame(width: 68, height: 68).hop(hops: hops, joys: joys, size: 68, roomAbove: false).launchSeat().background(cardZoom) }
             }
             .buttonStyle(.press)
             .liftedTitle()
         } else {
             Button { showDetails = true } label: {
-                HeaderTitle(name: "Otto", status: offline) { OttoAvatar(size: 60, thinking: store.ottoTyping, asleep: store.asleep, hops: hops, joys: joys, roomAbove: false).launchSeat().background(cardZoom) }
+                HeaderTitle(name: "Otto", status: offline) { OttoAvatar(size: 60, listening: listening, hops: hops, joys: joys, fails: fails, roomAbove: false, look: .otto.with(store.ottoFace)).launchSeat().background(cardZoom) }
             }
             .buttonStyle(.press)
         }
@@ -776,7 +777,7 @@ struct ChatView: View {
 
     /// The contact card, zoomed out of the face it sits behind, wearing the face the header shows.
     private var cardZoom: CardZoom {
-        CardZoom(open: showDetails, look: pipsOn ? ottoLook : .otto.with(store.asleep ? .asleep : store.ottoTyping ? .working : .rest), store: store) { on in
+        CardZoom(open: showDetails, look: pipsOn ? ottoLook : .otto.with(store.ottoFace), store: store) { on in
             // Out quickly as the card's face comes in over it; back in under the closing card, arriving as its face lands.
             withAnimation(on ? .easeIn(duration: 0.3) : .easeOut(duration: 0.12)) { cardUp = !on }
         } closed: {
@@ -791,9 +792,11 @@ struct ChatView: View {
 
     private var ottoLook: FaceLook {
         let base = row?.otto?.look ?? .otto
-        if store.asleep { return base.with(.asleep) }
-        return store.ottoTyping ? base.with(.working) : base
+        return store.ottoFace == .rest ? base : base.with(store.ottoFace)
     }
+
+    /// You're talking to Otto: a voice note recording, a talk or a call open. A resting face listens.
+    private var listening: Bool { ui.recording || TalkLauncher.shared.open || CallLauncher.shared.open }
 
     /// Another conversation than the one on screen has messages not read yet.
     private var unreadElsewhere: Bool { store.pips.rows.contains { $0.id != store.pips.current && $0.unread > 0 } }
@@ -2038,13 +2041,17 @@ private struct Row: View {
 
 /// A reply landing and a job merging, as beats for the header's face and a tap you feel. A reply buzzes once,
 /// softly; a catch-up that lands several at once, the first history, or a second bubble right behind the
-/// first are no news.
+/// first are no news. A send of yours that doesn't go through is a moment's failed look, no hop and no buzz.
 private struct Beats: ViewModifier {
     let thread: any ChatThread
     let jobs: JobStore
     @Binding var hops: Int
     @Binding var joys: Int
+    @Binding var fails: Int
     @State private var lastHop = Date.distantPast
+    /// On screen a second: what the saved thread already held when it loaded (an old failed send) is no news. Not
+    /// `animated`, which waits for the first catch-up, and that never comes while the Mac is out of reach.
+    @State private var settled = false
 
     func body(content: Content) -> some View {
         content
@@ -2058,6 +2065,10 @@ private struct Beats: ViewModifier {
             .onChange(of: jobs.byID) { old, new in
                 if new.contains(where: { id, job in job.state == "merged" && old[id].map { $0.state != "merged" } == true }) { joys += 1 }
             }
+            .onChange(of: thread.messages.count { $0.from == .me && $0.failed == true }) { old, new in
+                if settled, new > old { fails += 1 }
+            }
+            .task { try? await Task.sleep(for: .seconds(1)); settled = true }
             .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.6), trigger: hops)
             .sensoryFeedback(.success, trigger: joys)
     }
@@ -2701,7 +2712,7 @@ struct Typing: View {
         // Otto waiting, the same as on the Mac.
         // No gap beside the mark when nothing is said next to it: the 8pt sat it 4pt left of centre.
         HStack(alignment: .top, spacing: connected && status == nil && helpers.isEmpty && todos.isEmpty ? 0 : 8) {
-            OttoThinkingSpinner(kind: Self.forced ?? (connected ? kind : .away), ring: .incomingBubble)
+            OttoThinkingSpinner(kind: Self.forced ?? (connected ? kind : .away), asleep: !connected, ring: .incomingBubble)
             // A status from before the drop would be stale; say what's actually happening.
             VStack(alignment: .leading, spacing: 8) {
                 if let status = connected ? status : "Reconnecting…" {

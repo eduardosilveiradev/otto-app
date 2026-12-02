@@ -338,7 +338,7 @@ struct LaunchOverlay: View {
                 .accessibilityHidden(true)
             }
             // Otto's face, as the header draws it; it blinks once it has landed.
-            FaceView(look: .otto.with(store.asleep ? .asleep : store.ottoTyping ? .working : .rest), size: size, live: true,
+            FaceView(look: .otto.with(store.ottoFace), size: size, live: true,
                      blinks: !still && t >= T.blink ? 1 : 0)
                 .frame(width: size, height: size)
                 .scaleEffect(face.sx / size, anchor: .topLeading)
