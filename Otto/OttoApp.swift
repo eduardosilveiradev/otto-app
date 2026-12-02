@@ -117,8 +117,9 @@ struct OttoApp: App {
 private enum PipRootSwitch {
     #if DEBUG
     static let faces = PipFixture.on && PipFixture.screen == "faces"
+    static let lab = PipFixture.on && PipFixture.screen == "faceLab"
     #else
-    static let faces = false
+    static let faces = false, lab = false
     #endif
 }
 
@@ -143,6 +144,10 @@ private struct MainRoot: View {
             if PipRootSwitch.faces {
                 #if DEBUG
                 FaceGrid()
+                #endif
+            } else if PipRootSwitch.lab {
+                #if DEBUG
+                FaceLab()
                 #endif
             } else if store.pips.active {
                 PipRoot(store: store)

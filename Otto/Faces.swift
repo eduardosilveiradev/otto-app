@@ -5,8 +5,8 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 // Pip faces, drawn from solid, colour and pose by the shader in Face.metal, never from shipped art.
-// Small faces are rendered once to cached frames and animated by Core Animation, so a long list costs
-// the main thread nothing. Large ones render live, for the eye transitions. Motion values come from
+// Small faces are rendered once to cached frames, so a long list costs the main thread nothing while they hold
+// still, and are drawn live only for the length of a move. Large ones render live throughout. Motion values come from
 // design/multi-otto/style.css, the tween from faces/src/live.js.
 
 enum FaceState: String, Codable, CaseIterable, Sendable {
@@ -65,24 +65,32 @@ struct FaceUniforms {
     var er = SIMD2<Float>(), eo = SIMD2<Float>()
     var b: Float = 0, morph: Float = 0, res: Float = 0, bend: Float = 1
 
-    init(_ look: FaceLook, b: Float = 0) {
+    /// `across`: the pose's mirror image about the solid's own (Otto's other corner when it thinks).
+    init(_ look: FaceLook, b: Float = 0, across: Bool = false) {
         let g = look.solid.geometry
-        let s = Self.state(look.state)
+        let s = Self.state(look.state, otto: look.solid == .sphere)
         let nudge = look.solid == .roundedCube ? s.nudge * 0.4 : s.nudge   // a flat face foreshortens the eyes
         shape = g.shape; shape2 = g.shape
         albedo = SIMD3(pow(look.rgb.x, 2.2), pow(look.rgb.y, 2.2), pow(look.rgb.z, 2.2))
         pose = SIMD3(g.pitch, g.yaw, g.roll) + nudge
         e0 = s.e0; e1 = s.e1; er = s.er; arc = s.arc; eo = g.eyes
+        if across {
+            (e0, e1) = (SIMD4(-e1.x, e1.y, -e1.z, e1.w), SIMD4(-e0.x, e0.y, -e0.z, e0.w))
+            er = SIMD2(er.y, er.x); eo.x = -eo.x; pose.y = 2 * g.yaw - pose.y; pose.z = 2 * g.roll - pose.z
+        }
         self.b = b
     }
 
     /// face.js FACE_STATES, in the same old 100-unit face box.
-    private static func state(_ s: FaceState) -> (e0: SIMD4<Float>, e1: SIMD4<Float>, er: SIMD2<Float>, arc: Int32, nudge: SIMD3<Float>) {
+    private static func state(_ s: FaceState, otto: Bool) -> (e0: SIMD4<Float>, e1: SIMD4<Float>, er: SIMD2<Float>, arc: Int32, nudge: SIMD3<Float>) {
         func eye(_ x: Float, _ y: Float, _ tilt: Float, _ half: Float) -> SIMD4<Float> {
             SIMD4((x - 50) / 50, (54 - y) / 50, tilt * .pi / 180, half)
         }
         switch s {
         case .rest: return (eye(37, 51, 0, 0.09), eye(63, 51, 0, 0.09), [0.1, 0.1], 0, [0, 0, 0])
+        // Otto at work (Think): looking up into its left corner to work something out, the eyes 8 across and 10 up, the
+        // head 14° up and 11° to its left (the Mac's numbers, otto-desktop #142). The pips keep the pose below.
+        case .working where otto: return (eye(29, 41, 0, 0.085), eye(55, 41, 0, 0.085), [0.1, 0.1], 0, [0.24, 0.2, 0])
         case .working: return (eye(39, 45, -8, 0.08), eye(63, 45, -8, 0.08), [0.1, 0.1], 0, [0.1, 0.1, 0])
         case .needs: return (eye(36, 51, 0, 0.17), eye(64, 51, 0, 0.17), [0.12, 0.12], 0, [-0.1, 0, 0])
         case .asleep: return (eye(37, 52, 0, 0.14), eye(63, 52, 0, 0.14), [0.05, 0.05], -1, [0.14, 0, -0.1])
@@ -123,7 +131,7 @@ enum FaceGPU {
     }
 
     /// One frame as a premultiplied image. Private texture and a blit: the simulator has no shared textures.
-    static func image(_ look: FaceLook, b: Float, px: Int, samples: Int32 = 5) -> CGImage? {
+    static func image(_ look: FaceLook, b: Float, px: Int, samples: Int32 = 5, across: Bool = false) -> CGImage? {
         guard let device, let queue else { return nil }
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: px, height: px, mipmapped: false)
         d.usage = .renderTarget; d.storageMode = .private
@@ -131,7 +139,7 @@ enum FaceGPU {
         guard let texture = device.makeTexture(descriptor: d),
               let readback = device.makeBuffer(length: length, options: .storageModeShared),
               let buffer = queue.makeCommandBuffer() else { return nil }
-        var u = FaceUniforms(look, b: b)
+        var u = FaceUniforms(look, b: b, across: across)
         u.n = samples; u.res = Float(px)
         encode(u, into: texture, on: buffer)
         guard let blit = buffer.makeBlitCommandEncoder() else { return nil }
@@ -153,20 +161,21 @@ enum FaceGPU {
     }
 }
 
-/// Everything a cached face shows: its still, the three blink frames when it blinks, and the
-/// silhouette a group picture cuts around it.
+/// Everything a cached face shows: its still, the three blink frames when it blinks, the
+/// silhouette a group picture cuts around it, and for Otto at work, its other corner's still.
 final class FaceFrames: @unchecked Sendable {   // immutable after init
     let rest: CGImage
     let blink: [CGImage]
     let halo: CGImage?
-    init(rest: CGImage, blink: [CGImage], halo: CGImage?) { self.rest = rest; self.blink = blink; self.halo = halo }
+    let across: CGImage?
+    init(rest: CGImage, blink: [CGImage], halo: CGImage?, across: CGImage?) { self.rest = rest; self.blink = blink; self.halo = halo; self.across = across }
 }
 
 enum FaceCache {
     private static let memory = NSCache<NSString, FaceFrames>()
     private static let work = DispatchQueue(label: "otto.faces", qos: .userInitiated)
     /// Bump when the shader or a pose changes, so old renders on disk aren't used.
-    private static let version = 2   // 2: drops the blank faces version 1 could save
+    private static let version = 3   // 2: drops the blank faces version 1 could save; 3: Otto's thinking pose
     private static let folder: URL = {
         try? FileManager.default.removeItem(at: URL.cachesDirectory.appending(path: "faces-\(version - 1)"))
         let dir = URL.cachesDirectory.appending(path: "faces-\(version)")
@@ -189,12 +198,12 @@ enum FaceCache {
 
     private static func render(_ look: FaceLook, px: Int) -> FaceFrames? {
         let k = key(look, px)
-        func frame(_ name: String, b: Float) -> CGImage? {
+        func frame(_ name: String, b: Float, across: Bool = false) -> CGImage? {
             let url = folder.appending(path: "\(k)-\(name).png")
             if let src = CGImageSourceCreateWithURL(url as CFURL, nil),
                let img = CGImageSourceCreateImageAtIndex(src, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary) { return img }
             // Cut off at full quality: a lighter render for this run, and the full one next launch.
-            guard let img = FaceGPU.image(look, b: b, px: px) else { return FaceGPU.image(look, b: b, px: px, samples: 2) }
+            guard let img = FaceGPU.image(look, b: b, px: px, across: across) else { return FaceGPU.image(look, b: b, px: px, samples: 2, across: across) }
             if let out = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) {
                 CGImageDestinationAddImage(out, img, nil)
                 CGImageDestinationFinalize(out)
@@ -204,7 +213,8 @@ enum FaceCache {
         guard let rest = frame("rest", b: 0) else { return nil }
         // render.html's three blink frames.
         let blink = look.state.blinks ? [frame("b1", b: 0.5), frame("b2", b: 0.85), frame("b3", b: 1)].compactMap { $0 } : []
-        let frames = FaceFrames(rest: rest, blink: blink, halo: halo(rest, px: px))
+        let across = look.state == .working && look.solid == .sphere ? frame("x", b: 0, across: true) : nil
+        let frames = FaceFrames(rest: rest, blink: blink, halo: halo(rest, px: px), across: across)
         memory.setObject(frames, forKey: k as NSString)
         return frames
     }
@@ -261,7 +271,7 @@ enum Idle {
     static func seed(_ look: FaceLook) -> UInt64 { UInt64(bitPattern: Int64(look.with(.rest).hashValue)) }
 
     /// 0..<1, the same for the same seed, slot and salt (splitmix64).
-    private static func unit(_ seed: UInt64, _ k: Int, _ salt: UInt64) -> Double {
+    fileprivate static func unit(_ seed: UInt64, _ k: Int, _ salt: UInt64) -> Double {
         var z = seed &+ UInt64(bitPattern: Int64(k)) &* 0x9E37_79B9_7F4A_7C15 &+ salt &* 0xBF58_476D_1CE4_E5B9
         z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
         z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
@@ -319,9 +329,68 @@ enum Idle {
     #endif
 }
 
+/// Otto at work, looking away to work something out: eyes up in one corner with the head tipped up and turned, held
+/// 0.8 to 1.8 s, then across to the other corner with the head following (now and then stopping straight up on the way),
+/// and in some holds a short narrowing of the eyes as if concentrating. The Mac's numbers (otto-desktop #142). Read off
+/// the clock and seeded like Idle, so every face of Otto's on screen looks the same way at the same moment, and a long
+/// piece of work never plays the same stretch twice.
+enum Think {
+    struct Visit: Equatable {
+        /// When the eyes set off for this corner.
+        let at: Double
+        /// To the other corner from the pose's own (FaceUniforms' `across`).
+        let across: Bool
+        /// Seconds held straight up on the way (2 slides in 16), or none.
+        let up: Double?
+        /// Seconds into the hold that the eyes narrow (3 holds in 10), or none.
+        let narrow: Double?
+    }
+    /// Seconds from one corner to the other, and to straight up.
+    static let travel = 0.48, rise = 0.32
+    /// The narrowing: in, held, out (420 ms), to about half shut.
+    static let narrowing = (close: 0.12, hold: 0.18, open: 0.12, amount: Float(0.45))
+    /// Visits come in runs of 16, an even number so the corners keep alternating from run to run, two of them by way of
+    /// straight up, and fill 30.6 s exactly: each hold is drawn from 0.8–1.8 s and the run's holds are scaled to fit.
+    private static let run = 30.6, count = 16
+
+    private static func visits(_ r: Int, seed: UInt64) -> [Visit] {
+        let u = { (i: Int, salt: UInt64) in Idle.unit(seed, r * count + i, salt) }
+        let stop = Int(u(0, 23) * Double(count)), stop2 = (stop + 1 + Int(u(1, 23) * Double(count - 1))) % count
+        let ups = (0..<count).map { $0 == stop || $0 == stop2 ? 0.5 + 0.5 * u($0, 24) : nil }
+        let holds = (0..<count).map { 0.8 + u($0, 20) }
+        let moving = (0..<count).map { travel + (ups[$0].map { rise + $0 } ?? 0) }.reduce(0, +)
+        let scale = (run - moving) / holds.reduce(0, +)
+        var at = Double(r) * run, out: [Visit] = []
+        for (i, h) in holds.enumerated() {
+            let hold = h * scale, n = narrowing.close + narrowing.hold + narrowing.open
+            // At least 250 ms into the hold, and over at least 100 ms before it ends.
+            let narrow = u(i, 22) < 0.3 && hold > 0.25 + n + 0.1 ? 0.25 + (hold - 0.35 - n) * u(i, 21) : nil
+            out.append(Visit(at: at, across: i % 2 == 1, up: ups[i], narrow: narrow))
+            at += travel + (ups[i].map { rise + $0 } ?? 0) + hold
+        }
+        return out
+    }
+
+    /// The visit under way at `t`. The runs either side are asked too: at a run's edge, `t / run` can round either way.
+    static func now(_ t: Double, seed: UInt64) -> Visit {
+        let r = Int(t / run)
+        return (max(0, r - 1)...r + 1).flatMap { visits($0, seed: seed) }.last { $0.at <= t } ?? visits(0, seed: seed)[0]
+    }
+
+    /// The next visit after `t`.
+    static func next(after t: Double, seed: UInt64) -> Visit {
+        var r = max(0, Int(t / run) - 1)
+        while true {
+            if let v = visits(r, seed: seed).first(where: { $0.at > t }) { return v }
+            r += 1
+        }
+    }
+}
+
 // MARK: - The live layer
 
-/// A large face drawn as it animates: blinks, and capsule eyes closing to a flat line that bends into an arc.
+/// A face drawn as it animates (a large one always, a small one for the length of a move): every change on a spring,
+/// blinks, and capsule eyes closing to a flat line that bends into an arc.
 @MainActor final class LiveFaceLayer: CAMetalLayer {
     private struct Pose { var u: FaceUniforms; var close: Float = 0 }
     private var from: Pose?, to: Pose?
@@ -338,11 +407,27 @@ enum Idle {
     private var passing = false
     /// You're talking to it (a voice note, a talk, a call): a resting face listens.
     private var listening = false
-    /// The move under way, when it's idle life's: a spring. Nil is the 340 ms tween every change of state makes.
-    private var spring: Spring?
+    /// The move under way, on a spring: a change of pose lands with a little overshoot (`change`); idle life's own moves
+    /// don't. `v0` is the speed it set off with, kept from a move it cut into; `settle`, when it's still.
+    private var spring = LiveFaceLayer.change, v0 = 0.0, settle: CFTimeInterval = 0
+    /// Every change of pose: there in about 300 ms, about 5% past, and back. (A spring of duration d and bounce 0.3 first
+    /// reaches its target at 0.52 d.)
+    static let change = Spring(duration: 0.58, bounce: 0.3)
     /// Idle life's lids: both eyes narrowing (the squash) or closing to flat lines (the squint), then open again.
     private var lid: (at: CFTimeInterval, amount: Float, close: Double, hold: Double, open: Double)?
-    private static let tweenTime: CFTimeInterval = 0.34, blinkTime: CFTimeInterval = 0.24
+    private static let blinkTime: CFTimeInterval = 0.24
+    /// Otto thinking in its other corner (Think) now, so a cached face settles on that corner's frame.
+    private(set) var across = false
+    /// Something is still moving or waiting to.
+    var moving: Bool { link != nil || back != nil || passing }
+    /// Everything has settled and nothing is waiting to move: a cached face goes back to its frames (FaceUIView).
+    var onRest: (() -> Void)?
+    /// Up for a cached face's move (FaceUIView.lift). `onShown` runs once its first frame is on screen, so the cached
+    /// frame under it can go; `onRest`, once its last one is. With `inStep` the first frame shows with the views'
+    /// instead (a change of pose, where the cached frame under it has already changed).
+    var handsOver = false, inStep = false
+    var onShown: (() -> Void)?
+    private var presented = false
     /// Under Reduce Motion a change cross-fades instead of moving: called just before the new face is drawn.
     var fade: () -> Void = {}
     var calm = false
@@ -386,8 +471,16 @@ enum Idle {
         self.listening = listening
         guard to != nil else { from = home; to = home; draw(); return }
         if passing { return }   // the beat plays out, then comes back to this
-        back?.cancel()   // a real change of state wins over a passing look
+        back?.cancel(); back = nil   // a real change of state wins over a passing look
+        across = false
         tween(to: home)
+    }
+
+    /// Standing still in `look` (in its other corner when `across`), as a cached face shows it: where a move it's drawn
+    /// live for starts from.
+    func place(_ look: FaceLook, across: Bool) {
+        lastLook = look; listening = false; self.across = across
+        from = Pose(u: FaceUniforms(look, across: across)); to = from
     }
 
     /// The face as it is when nothing passes over it. Listening is made of the renderer's own parameters, no new
@@ -433,6 +526,40 @@ enum Idle {
         }
     }
 
+    /// Otto at work (Think): eyes and head across to the visit's corner on a spring, by way of straight up (halfway
+    /// between the corners) when the visit stops there, and the eyes narrowing a moment in the hold when it has one.
+    func think(_ v: Think.Visit) {
+        guard let look = lastLook, look.state == .working, !passing else { return }
+        let corner = FaceUniforms(look, across: v.across)
+        across = v.across
+        back?.cancel(); back = nil
+        // There at the Mac's 480 and 320 ms (a bounce-0.25 spring first reaches its target at 0.58 of its duration).
+        let slide = Spring(duration: Think.travel / 0.58, bounce: 0.25)
+        if v.up != nil {
+            var mid = corner, other = FaceUniforms(look, across: !v.across)
+            mid.e0 = (corner.e0 + other.e0) / 2; mid.e1 = (corner.e1 + other.e1) / 2; mid.er = (corner.er + other.er) / 2
+            mid.pose = (corner.pose + other.pose) / 2; mid.eo = (corner.eo + other.eo) / 2
+            tween(to: Pose(u: mid), spring: Spring(duration: Think.rise / 0.58, bounce: 0.25))
+        } else {
+            tween(to: Pose(u: corner), spring: slide)
+        }
+        guard v.up != nil || v.narrow != nil else { return }
+        back = Task { [weak self] in
+            if let up = v.up {
+                try? await Task.sleep(for: .seconds(Think.rise + up))
+                guard !Task.isCancelled, let self else { return }
+                self.tween(to: Pose(u: corner), spring: slide)
+            }
+            if let n = v.narrow {
+                try? await Task.sleep(for: .seconds(Think.travel + n))
+                guard !Task.isCancelled, let self else { return }
+                let w = Think.narrowing
+                self.lid = (CACurrentMediaTime(), w.amount, w.close, w.hold, w.open); self.run()
+            }
+            if !Task.isCancelled { self?.back = nil }
+        }
+    }
+
     /// To `u` on a spring, held, then (by way of `then`, when there is one) back home.
     private func hold(_ u: FaceUniforms, spring: Double, for hold: Double, then next: (FaceUniforms, Double, Double)? = nil, back: Double) {
         tween(to: Pose(u: u), spring: Spring(duration: spring, bounce: 0))
@@ -445,27 +572,42 @@ enum Idle {
                 try? await Task.sleep(for: .seconds(next.1 + next.2))
             }
             guard !Task.isCancelled, let self else { return }
-            self.tween(to: self.home, spring: Spring(duration: back, bounce: 0))
+            self.tween(to: self.home, spring: Spring(duration: back, bounce: 0)); self.back = nil
         }
     }
 
-    /// From what's on screen now to `target`, so an interrupted move carries on rather than jumping.
-    private func tween(to target: Pose, spring: Spring? = nil) {
-        var carried = pose(at: CACurrentMediaTime()).0
+    /// From what's on screen now to `target`, so a move cut into carries on rather than jumping, at the speed it had
+    /// along the new way.
+    private func tween(to target: Pose, spring: Spring = LiveFaceLayer.change) {
+        let now = CACurrentMediaTime()
+        var carried = pose(at: now).0
         carried.u.shape = carried.u.morph > 0.5 ? carried.u.shape2 : carried.u.shape
+        var v0 = 0.0
+        if let from, let to, now - started < settle {
+            let was = Self.flat(to.u) - Self.flat(from.u), way = Self.flat(target.u) - Self.flat(carried.u), d = (way * way).sum()
+            let speed = self.spring.velocity(target: 1.0, initialVelocity: self.v0, time: now - started)
+            if d > 1e-4 { v0 = min(8, max(-8, speed * Double((was * way).sum() / d))) }
+        }
         from = carried
         to = target
-        self.spring = spring
+        self.spring = spring; self.v0 = v0
+        settle = spring.settlingDuration(target: 1.0, initialVelocity: v0, epsilon: 0.002)
         if calm { fade() }
-        started = calm ? -1e9 : CACurrentMediaTime()
+        started = calm ? -1e9 : now
         run()
         if calm { draw() }
+    }
+
+    /// What a move carries, as one vector: the head's pose, the eyes' offset, places, half lengths and radii.
+    private static func flat(_ u: FaceUniforms) -> SIMD16<Float> {
+        SIMD16(u.pose.x, u.pose.y, u.pose.z, u.eo.x, u.eo.y, u.e0.x, u.e0.y, u.e0.w, u.e1.x, u.e1.y, u.e1.w, u.er.x, u.er.y, 0, 0, 0)
     }
 
     /// A look held for `hold` seconds, then back to the face's own. `passing`: a beat that a change of state waits for.
     private func glimpse(_ u: FaceUniforms, hold: Double, passing: Bool = false) {
         tween(to: Pose(u: u))
         self.passing = passing
+        across = false
         back?.cancel()
         var wait = hold
         #if DEBUG
@@ -475,7 +617,7 @@ enum Idle {
             try? await Task.sleep(for: .seconds(wait))
             guard !Task.isCancelled, let self, self.lastLook != nil else { return }
             self.passing = false
-            self.tween(to: self.home)
+            self.tween(to: self.home); self.back = nil
         }
     }
 
@@ -492,10 +634,11 @@ enum Idle {
         glimpse(u, hold: .random(in: 0.8...1.4))
     }
 
-    /// A beat of joy: the eyes close into smiles and the chin lifts, then it's itself again.
+    /// A beat of joy: the eyes close into smiles and the chin lifts, then it's itself again. At you, even when it lands
+    /// while the face is still at work, up in a corner.
     func cheer() {
         guard let look = lastLook, look.state != .asleep, look.state != .failed else { return }
-        var u = FaceUniforms(look)
+        var u = FaceUniforms(look.state == .working ? look.with(.rest) : look)
         let happy = FaceUniforms(look.with(.gpt))
         u.e0 = happy.e0; u.e1 = happy.e1; u.er = happy.er; u.arc = happy.arc
         u.pose.x -= 0.06
@@ -550,9 +693,9 @@ enum Idle {
     private func pose(at now: CFTimeInterval) -> (Pose, busy: Bool) {
         guard let from, let to else { return (Pose(u: FaceUniforms(.otto)), false) }
         func lerp<V: SIMD>(_ a: V, _ b: V, _ k: Float) -> V where V.Scalar == Float { a + (b - a) * k }
-        let t = now - started, p: Float, k: Float
-        if let spring { p = t >= spring.settlingDuration ? 1 : Float(min(1, spring.value(target: 1.0, time: t))); k = p }
-        else { p = Float(min(1, t / Self.tweenTime)); k = 1 - pow(1 - p, 3) }
+        // k runs a little past 1 and back as a change lands; p is held to 0–1, for what mustn't overshoot.
+        let t = now - started
+        let k = t >= settle ? 1 : Float(spring.value(target: 1.0, initialVelocity: v0, time: t)), p = min(1, max(0, k))
         let blink = Float((now - blinkAt) / Self.blinkTime)
         var lids: Float = 0, lidding = false
         if let lid {
@@ -561,14 +704,14 @@ enum Idle {
             lids = lid.amount * (t < lid.close ? s(t / lid.close) : t < lid.close + lid.hold ? 1 : lidding ? s(1 - (t - lid.close - lid.hold) / lid.open) : 0)
         }
         var v = to.u
-        v.albedo = lerp(from.u.albedo, to.u.albedo, k); v.eo = lerp(from.u.eo, to.u.eo, k); v.pose = lerp(from.u.pose, to.u.pose, k)
+        v.albedo = lerp(from.u.albedo, to.u.albedo, p); v.eo = lerp(from.u.eo, to.u.eo, k); v.pose = lerp(from.u.pose, to.u.pose, k)
         v.shape = from.u.shape; v.shape2 = to.u.shape
-        v.morph = from.u.shape == to.u.shape ? 0 : k
+        v.morph = from.u.shape == to.u.shape ? 0 : p
         var close: Float
         if from.u.arc == to.u.arc {
             v.e0 = lerp(from.u.e0, to.u.e0, k); v.e1 = lerp(from.u.e1, to.u.e1, k); v.er = lerp(from.u.er, to.u.er, k); v.arc = to.u.arc
-            close = from.close * (1 - k)
-            v.bend = from.u.bend + (1 - from.u.bend) * k
+            close = from.close * (1 - p)
+            v.bend = from.u.bend + (1 - from.u.bend) * p
         } else {
             // The eye goes through a flat line: a capsule closes into it, an arc straightens into it.
             let s = p * p * (3 - 2 * p), out = s < 0.5, q = out ? s * 2 : s * 2 - 1
@@ -595,7 +738,7 @@ enum Idle {
         let blinking = blink >= 0 && blink < 1
         v.b = max(close, v.arc == 0 ? max(drowse, blinking ? sin(.pi * blink) : 0, lids) : 0)
         if drowse > 0 { v.pose += SIMD3(0.08, 0, -0.06) }   // drowsy: the head droops a little, toward asleep's tilt
-        return (Pose(u: v, close: close), p < 1 || blinking || lidding)
+        return (Pose(u: v, close: close), t < settle || blinking || lidding)
     }
 
     private func draw() {
@@ -605,10 +748,17 @@ enum Idle {
               let buffer = FaceGPU.queue?.makeCommandBuffer() else { return }
         let (p, busy) = pose(at: CACurrentMediaTime())
         var u = p.u
-        u.n = busy ? motionSamples : 4
+        u.n = busy && !handsOver ? motionSamples : 4   // a small face is cheap at full quality, and shows every jag without it
         u.res = Float(drawableSize.width)
         FaceGPU.encode(u, into: drawable.texture, on: buffer)
-        buffer.present(drawable)
+        // A cached face drawn live for a move: it's laid over its frame, and that frame goes once the first live one is
+        // on screen and comes back once the last one is, the same picture both times, so nothing waits on the GPU. Only
+        // a change of pose shows its first frame in step with the views.
+        let first = !presented
+        presented = true
+        presentsWithTransaction = handsOver && first && inStep
+        let shownLater = handsOver && first && !inStep, restLater = handsOver && !busy
+        if !presentsWithTransaction { buffer.present(drawable) }
         inFlight = true
         let start = CACurrentMediaTime()
         buffer.addCompletedHandler { [weak self] _ in
@@ -618,17 +768,27 @@ enum Idle {
                     self.inFlight = false
                     if busy, CACurrentMediaTime() - start > 0.024 { self.motionSamples = 1 }
                     if self.redraw { self.draw() }
+                    // About two frames on, that frame is on screen: the cached frame under it can go, or come back.
+                    guard shownLater || restLater else { return }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.034) { [weak self] in
+                        MainActor.assumeIsolated {
+                            guard let self else { return }
+                            if shownLater { self.onShown?() }
+                            if restLater, !self.moving { self.onRest?() }
+                        }
+                    }
                 }
             }
         }
         buffer.commit()
+        if presentsWithTransaction { buffer.waitUntilScheduled(); drawable.present(); onShown?() }
         if !busy { link?.invalidate(); link = nil }
     }
 }
 
 // MARK: - The view
 
-/// A face at any size, with the mockup's motion. Cached frames unless `live`.
+/// A face at any size, with the mockup's motion. Cached frames unless `live`, drawn live while they move.
 final class FaceUIView: UIView {
     private let driftLayer = CALayer(), wiggleLayer = CALayer(), bodyLayer = CALayer(), imageLayer = CALayer(), ringLayer = CALayer(), ringMask = CALayer(), badgeLayer = CALayer()
     private var liveLayer: LiveFaceLayer?
@@ -674,9 +834,13 @@ final class FaceUIView: UIView {
     func configure(look: FaceLook, size: CGFloat, live: Bool, drift: Bool, ringed: Bool, listening: Bool = false) {
         ringLayer.isHidden = !ringed
         guard shown?.look != look || shown?.size != size || shown?.live != live || shown?.drift != drift || shown?.listening != listening else { return }
-        let sameFace = shown?.live == true && live && shown?.size == size
-        // Reduce Motion: a cached face's new frames cross-fade in (a live one fades its own, LiveFaceLayer.fade).
-        if calm, !live, shown?.look != nil, shown?.look != look { crossFade() }
+        let was = shown, sameFace = was?.live == true && live && was?.size == size
+        // A cached face's change of pose is drawn live, from the pose it shows (move). In Low Power Mode and under Reduce
+        // Motion its new frames cross-fade in instead (a live face fades its own, LiveFaceLayer.fade).
+        // Only the same face in a new pose moves (not another pip's, nor a recoloured one: those just change).
+        let moves = lively && !live && was?.live == false && was?.size == size && visible && was?.look.with(look.state) == look
+        if !lively, !live, was?.look != nil, was?.look != look { crossFade() }
+        if !moves { drop() }
         shown = (look, size, live, drift, listening)
         let box = CGRect(x: 0, y: 0, width: size, height: size)
         CATransaction.begin(); CATransaction.setDisableActions(true)
@@ -684,7 +848,11 @@ final class FaceUIView: UIView {
         bodyLayer.bounds = box
         bodyLayer.anchorPoint = CGPoint(x: 0.5, y: look.state == .asleep ? 0.98 : 0.5)   // breathes from where it sits
         bodyLayer.position = CGPoint(x: size / 2, y: size * bodyLayer.anchorPoint.y)
-        if live { startLive(look, size: size, sameFace: sameFace) } else { stopLive(); loadFrames(look, size: size) }
+        if live { startLive(look, size: size, sameFace: sameFace) } else {
+            stopLive()
+            if moves, let was, was.look != look { move(from: was.look) { $0.show(look) } }
+            loadFrames(look, size: size)
+        }
         buildBadge()
         CATransaction.commit()
         restart()
@@ -698,7 +866,7 @@ final class FaceUIView: UIView {
             return l
         }()
         imageLayer.isHidden = true
-        l.calm = calm
+        l.calm = !lively
         l.lively = lively
         l.seen = { [weak self] in self?.visible ?? false }
         l.fade = { [weak self] in self?.crossFade() }
@@ -722,10 +890,80 @@ final class FaceUIView: UIView {
     }
 
     private func stopLive() {
+        guard liveLayer != nil else { return }
         liveLayer?.onScreen(false)
         liveLayer?.removeFromSuperlayer()
         liveLayer = nil
         imageLayer.isHidden = false
+    }
+
+    /// A cached face's live layer, up only for the length of a move.
+    private var mover: LiveFaceLayer?
+
+    /// Something moves the face. A live face draws it; a cached one is drawn live for the move, from the pose its frame
+    /// shows (`from`, or the one it's in), and goes back to its frames once it settles (land), or at once when nothing
+    /// moved after all. Only while it can be seen, and not in Low Power Mode or under Reduce Motion.
+    private func move(from look: FaceLook? = nil, _ f: (LiveFaceLayer) -> Void) {
+        if let liveLayer { f(liveLayer); return }
+        guard lively, visible, let s = shown, !s.live else { return }
+        let l = mover ?? lift(look ?? s.look, inStep: look != nil)
+        f(l)
+        if !l.moving, !thinks { land() }
+    }
+
+    /// A cached face handed to a live layer standing in `look`, as its frame shows it, laid over that frame until its
+    /// first frame is on screen. `inStep`: a change of pose, whose cached frame has already changed under it, so the
+    /// first live frame shows with the views and the frame goes at once.
+    private func lift(_ look: FaceLook, inStep: Bool) -> LiveFaceLayer {
+        let l = LiveFaceLayer(), size = shown?.size ?? 0
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        l.handsOver = true; l.inStep = inStep
+        l.lively = false   // no blinks of its own: it's only up for a move
+        l.seen = { [weak self] in self?.visible ?? false }
+        l.frame = CGRect(x: 0, y: 0, width: size, height: size)
+        l.contentsScale = scale
+        l.drawableSize = CGSize(width: size * scale, height: size * scale)
+        l.place(look, across: across)
+        bodyLayer.addSublayer(l)
+        mover = l
+        l.onShown = { [weak self, weak l] in
+            guard let self, let l, self.mover === l else { return }
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            self.imageLayer.isHidden = true
+            CATransaction.commit()
+            self.imageLayer.removeAnimation(forKey: "blink")
+        }
+        l.onScreen(true)
+        // Thinking, it stays up between corners: a settled live layer draws nothing, and lifting costs a new layer.
+        l.onRest = { [weak self, weak l] in if let self, self.mover === l, !self.thinks { self.land() } }
+        return l
+    }
+
+    /// The move has settled: the cached frame of where it ended, in the frame the live one stops. With the frames still
+    /// rendering, it waits for them (apply).
+    private func land() {
+        guard let l = mover, let f = frames else { return }
+        across = l.across && f.across != nil
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        imageLayer.contents = across ? f.across : f.rest
+        imageLayer.isHidden = false
+        l.onRest = nil; l.onShown = nil; l.onScreen(false); l.removeFromSuperlayer()
+        CATransaction.commit()
+        mover = nil
+        animateBlink()
+    }
+
+    /// The move stops where it is: back to the frames, no landing.
+    private func drop() {
+        guard let l = mover else { return }
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        l.onRest = nil; l.onShown = nil; l.onScreen(false); l.removeFromSuperlayer()
+        imageLayer.isHidden = false
+        across = false
+        if let f = frames { imageLayer.contents = f.rest }
+        CATransaction.commit()
+        mover = nil
     }
 
     /// Low Power Mode on or off; posted on any thread.
@@ -748,11 +986,13 @@ final class FaceUIView: UIView {
 
     private func apply(_ f: FaceFrames) {
         frames = f
+        across = false
         CATransaction.begin(); CATransaction.setDisableActions(true)
         imageLayer.contents = f.rest
         ringMask.contents = f.halo
         CATransaction.commit()
         animateBlink()
+        if let m = mover, !m.moving { land() }
     }
 
     private func paint() {
@@ -762,7 +1002,7 @@ final class FaceUIView: UIView {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window != nil { restart() } else { idle?.cancel() }
+        if window != nil { restart() } else { idle?.cancel(); drop() }
         liveLayer?.onScreen(window != nil)
     }
 
@@ -772,13 +1012,14 @@ final class FaceUIView: UIView {
 
     @objc private func restart() {
         guard let shown else { return }
+        if !lively { drop() }
         // Not the hop: a reply lands as the face goes from working to rest, often in a later update than the hop's.
         driftLayer.removeAllAnimations(); bodyLayer.removeAllAnimations(); wiggleLayer.removeAnimation(forKey: "wiggle")
         animateBlink()
         startIdle()
         let drowsy = LiveFaceLayer.drowsy && shown.look.state == .rest
         if let l = liveLayer {
-            l.calm = calm
+            l.calm = !lively   // Low Power Mode and Reduce Motion: a change cross-fades
             l.drowse = drowsy ? 0.55 : 0   // a look, not motion: under Reduce Motion too
             if l.lively != lively { l.lively = lively; l.onScreen(window != nil) }
         }
@@ -790,7 +1031,8 @@ final class FaceUIView: UIView {
             let a = CABasicAnimation(keyPath: "transform.scale")
             a.toValue = 1.016; a.duration = drowsy ? 2.6 : 1.9; a.autoreverses = true
             bodyLayer.add(looped(a, phase), forKey: "breathe")
-        case .working: bodyLayer.add(alternating("transform.translation.y", to: -shown.size * 0.03, 0.7, phase), forKey: "bob")
+        // Otto thinking moves from corner to corner instead (Think); in Low Power Mode it bobs, as before.
+        case .working where !thinks: bodyLayer.add(alternating("transform.translation.y", to: -shown.size * 0.03, 0.7, phase), forKey: "bob")
         case .asleep:
             let a = CABasicAnimation(keyPath: "transform.scale")
             a.toValue = 1.035; a.duration = 1.7; a.autoreverses = true
@@ -808,7 +1050,8 @@ final class FaceUIView: UIView {
 
     private func animateBlink() {
         imageLayer.removeAnimation(forKey: "blink")
-        guard let f = frames, f.blink.count == 3, lively, shown?.live == false else { return }
+        // Not while thinking: the loop would hold the first corner's still over the other's.
+        guard let f = frames, f.blink.count == 3, lively, shown?.live == false, !thinks else { return }
         let a = CAKeyframeAnimation(keyPath: "contents")
         a.values = [f.rest, f.blink[0], f.blink[1], f.blink[2], f.blink[1], f.blink[0], f.rest]
         a.keyTimes = [0, 0.94, 0.95, 0.96, 0.97, 0.98, 0.99, 1]
@@ -827,19 +1070,41 @@ final class FaceUIView: UIView {
     /// A new joy is a beat: the eyes close into smiles. (The hop that goes with it is SwiftUI's, `.hop`.)
     func beat(joys: Int) {
         defer { beats = joys }
-        if let last = beats, joys != last { liveLayer?.cheer() }
+        if let last = beats, joys != last { move { $0.cheer() } }
     }
 
     // MARK: Idle life
 
     private var idle: Task<Void, Never>?
+    /// Otto at work, moving between its corners (Think): Otto only, and not under Reduce Motion or in Low Power Mode.
+    private var thinks: Bool { lively && shown?.look.solid == .sphere && shown?.look.state == .working }
+    /// Which corner a cached face's frames show now.
+    private var across = false
 
-    /// Otto's idle life (Idle) while it rests: off for a pip, in any other pose, while listening, at night, under
-    /// Reduce Motion and in Low Power Mode, and skipped while it can't be seen (the app behind, the face faded out).
+    /// Otto's idle life (Idle) while it rests, and its thinking (Think) while it works: off for a pip, in any other pose,
+    /// while listening at rest, at night at rest, under Reduce Motion and in Low Power Mode, and skipped while it can't
+    /// be seen (the app behind, the face faded out).
     private func startIdle() {
         idle?.cancel(); idle = nil
-        guard let s = shown, s.look.solid == .sphere, s.look.state == .rest, !s.listening, lively, window != nil else { return }
+        guard let s = shown, s.look.solid == .sphere, lively, window != nil else { return }
         let seed = Idle.seed(s.look)
+        if thinks {
+            // Into the corner the clock is on, without replaying that visit's stop or narrowing.
+            let v = Think.now(CACurrentMediaTime(), seed: seed)
+            think(Think.Visit(at: v.at, across: v.across, up: nil, narrow: nil))
+            idle = Task { [weak self] in
+                var t = CACurrentMediaTime()
+                while !Task.isCancelled {
+                    let v = Think.next(after: t, seed: seed)
+                    t = v.at
+                    try? await Task.sleep(for: .seconds(max(0, v.at - CACurrentMediaTime())))
+                    guard !Task.isCancelled, let self else { return }
+                    if self.visible { self.think(v) }
+                }
+            }
+            return
+        }
+        guard s.look.state == .rest, !s.listening else { return }
         idle = Task { [weak self] in
             var t = CACurrentMediaTime()
             while !Task.isCancelled {
@@ -852,65 +1117,34 @@ final class FaceUIView: UIView {
         }
     }
 
-    /// One idle move. A live face draws it (LiveFaceLayer.idle); a small one, a cached frame, does what view transforms
-    /// and its blink frames can: it leans for a look, squashes, and squints, and leaves out the wink and the eye sizes.
-    private func play(_ move: Idle.Move) {
+    /// One idle move, drawn live at every size (LiveFaceLayer.idle); the squash squashes the body too.
+    private func play(_ m: Idle.Move) {
         guard let s = shown else { return }
-        liveLayer?.idle(move)
-        switch move {
-        case .look(let first, let second):
-            guard liveLayer == nil else { return }
-            var x: [CGFloat] = [0], y: [CGFloat] = [0], r: [CGFloat] = [0], times = [0.0], clock = 0.0
-            for l in [first] + (second.map { [$0] } ?? []) {
-                let yaw = CGFloat(max(-0.5, min(0.5, l.yaw))), pitch = CGFloat(max(-0.5, min(0.5, l.pitch)))
-                for t in [l.out, l.hold] {
-                    clock += t; times.append(clock)
-                    x.append(-yaw * 0.25 * s.size); y.append(-pitch * 0.3 * s.size); r.append(-yaw * 0.3)
-                }
-            }
-            clock += first.out; times.append(clock); x.append(0); y.append(0); r.append(0)
-            // Out and back on a strong ease-out, the nearest a keyframe gets to the live face's spring; held in between.
-            let ease = CAMediaTimingFunction(controlPoints: 0.2, 0, 0, 1), still = CAMediaTimingFunction(name: .linear)
-            for (key, values) in [("transform.translation.x", x), ("transform.translation.y", y), ("transform.rotation.z", r)] {
-                let a = CAKeyframeAnimation(keyPath: key)
-                a.values = values
-                a.keyTimes = times.map { NSNumber(value: $0 / clock) }
-                a.timingFunctions = (1..<values.count).map { $0 % 2 == 1 ? ease : still }
-                a.duration = clock; a.isAdditive = true
-                bodyLayer.add(a, forKey: "idle-" + key)
-            }
-        case .squash:
-            // 8% wider and shorter, standing where it sat, and back past it a little before it settles.
-            let d = Idle.squashTime, times: [NSNumber] = [0, 0.22, 0.55, 0.8, 1]
-            for (key, values) in [("transform.scale.x", [0, 0.08, -0.025, 0.008, 0]), ("transform.scale.y", [0, -0.08, 0.025, -0.008, 0]),
-                                  ("transform.translation.y", [0, 0.04, -0.0125, 0.004, 0].map { $0 * s.size })] {
-                let a = CAKeyframeAnimation(keyPath: key)
-                a.values = values; a.keyTimes = times; a.duration = d; a.isAdditive = true
-                a.timingFunctions = [CAMediaTimingFunction(name: .easeOut), CAMediaTimingFunction(name: .easeInEaseOut),
-                                     CAMediaTimingFunction(name: .easeInEaseOut), CAMediaTimingFunction(name: .easeInEaseOut)]
-                bodyLayer.add(a, forKey: "squash-" + key)
-            }
-            if liveLayer == nil { lids(frame: 0, from: 0.15, to: 0.7, of: d) }   // the eyes narrow: half shut
-        case .squint(let hold):
-            if liveLayer == nil { let d = Idle.close + hold + Idle.open; lids(frame: 2, from: Idle.close / d, to: (Idle.close + hold) / d, of: d) }
-        case .wink, .eyes: break
+        move { $0.idle(m) }
+        guard case .squash = m else { return }
+        // 8% wider and shorter, standing where it sat, and back past it a little before it settles.
+        let d = Idle.squashTime, times: [NSNumber] = [0, 0.22, 0.55, 0.8, 1]
+        for (key, values) in [("transform.scale.x", [0, 0.08, -0.025, 0.008, 0]), ("transform.scale.y", [0, -0.08, 0.025, -0.008, 0]),
+                              ("transform.translation.y", [0, 0.04, -0.0125, 0.004, 0].map { $0 * s.size })] {
+            let a = CAKeyframeAnimation(keyPath: key)
+            a.values = values; a.keyTimes = times; a.duration = d; a.isAdditive = true
+            a.timingFunctions = [CAMediaTimingFunction(name: .easeOut), CAMediaTimingFunction(name: .easeInEaseOut),
+                                 CAMediaTimingFunction(name: .easeInEaseOut), CAMediaTimingFunction(name: .easeInEaseOut)]
+            bodyLayer.add(a, forKey: "squash-" + key)
         }
     }
 
-    /// A cached face's lids: one of its blink frames (0 half shut, 2 closed) between two moments of a move.
-    private func lids(frame: Int, from: Double, to: Double, of duration: Double) {
-        guard let f = frames, f.blink.count == 3 else { return }
-        let a = CAKeyframeAnimation(keyPath: "contents")
-        a.values = [f.rest, f.blink[frame], f.rest]
-        a.keyTimes = [0, NSNumber(value: from), NSNumber(value: to), 1]
-        a.calculationMode = .discrete; a.duration = duration
-        imageLayer.add(a, forKey: "lids")
+    /// One visit of Otto's thinking (Think), drawn live at every size. A cached face already in that corner with no
+    /// narrowing to do stays on its frame.
+    private func think(_ v: Think.Visit) {
+        if liveLayer == nil, mover == nil, v.across == across, v.up == nil, v.narrow == nil { return }
+        move { $0.think(v) }
     }
 
-    /// A new count is something that didn't go through: the failed look, briefly. Live faces only.
+    /// A new count is something that didn't go through: the failed look, briefly.
     func frown(_ n: Int) {
         defer { frowns = n }
-        if let last = frowns, n != last { liveLayer?.frown() }
+        if let last = frowns, n != last { move { $0.frown() } }
     }
     private var frowns: Int?
 
@@ -933,10 +1167,34 @@ final class FaceUIView: UIView {
 
     // MARK: Badges (style.css, in the face's 100-unit box)
 
+    /// The pose the badge was built for: when it changes, the old badge goes and the new one comes, never popping.
+    private var badged: FaceState?
+
     private func buildBadge() {
         guard let shown else { return }
-        badgeLayer.sublayers?.forEach { $0.removeFromSuperlayer() }
+        let state = shown.look.state, changed = badged != nil && badged != state && window != nil
+        badged = state
         let u = shown.size / 100
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        if changed, let old = badgeLayer.sublayers, !old.isEmpty {
+            let gone = CALayer()
+            gone.bounds = badgeLayer.bounds; gone.anchorPoint = badgeLayer.anchorPoint; gone.position = badgeLayer.position
+            old.forEach { gone.addSublayer($0) }
+            wiggleLayer.addSublayer(gone)
+            gone.opacity = 0
+            gone.add(badgeFade(in: false), forKey: "fade")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { gone.removeFromSuperlayer() }
+        } else { badgeLayer.sublayers?.forEach { $0.removeFromSuperlayer() } }
+        // Each badge grows and shrinks about its own middle, in the 100-unit box.
+        let mid = switch state {
+        case .working: CGPoint(x: 80, y: 5)
+        case .needs: CGPoint(x: 86, y: 15)
+        case .gpt: CGPoint(x: 86, y: 86)
+        default: CGPoint(x: 82, y: 12)   // the z
+        }
+        badgeLayer.anchorPoint = CGPoint(x: mid.x / 100, y: mid.y / 100)
+        badgeLayer.position = CGPoint(x: mid.x * u, y: mid.y * u)
+        CATransaction.commit()
         func scaled(_ p: CGPath) -> CGPath { var t = CGAffineTransform(scaleX: u, y: u); return p.copy(using: &t) ?? p }
         func shape(_ p: CGPath, fill: UIColor?, stroke: UIColor? = nil, width: CGFloat = 0) -> CAShapeLayer {
             let s = CAShapeLayer()
@@ -983,6 +1241,20 @@ final class FaceUIView: UIView {
             }
         default: break
         }
+        if changed, badgeLayer.sublayers?.isEmpty == false { badgeLayer.add(badgeFade(in: true), forKey: "fade") }
+    }
+
+    /// A badge coming or going over 180 ms: faded, and scaled from or to 70% unless in Low Power Mode or under Reduce
+    /// Motion, where it only fades.
+    private func badgeFade(in coming: Bool) -> CAAnimation {
+        let fade = CABasicAnimation(keyPath: "opacity"), grow = CABasicAnimation(keyPath: "transform.scale")
+        fade.fromValue = coming ? 0 : 1; fade.toValue = coming ? 1 : 0
+        grow.fromValue = coming ? 0.7 : 1; grow.toValue = coming ? 1 : 0.7
+        let g = CAAnimationGroup()
+        g.animations = lively ? [fade, grow] : [fade]
+        g.duration = 0.18
+        g.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0, 0, 1)
+        return g
     }
 
     /// style.css @keyframes dots.
@@ -1046,7 +1318,7 @@ struct FaceView: UIViewRepresentable {
     var blinks = 0
     /// You're talking to it: a resting face listens (eyes taller, head cocked). Live faces only.
     var listening = false
-    /// Bump when something didn't go through (a send): the failed look, briefly. Live faces only.
+    /// Bump when something didn't go through (a send): the failed look, briefly.
     var fails = 0
 
     func makeUIView(context: Context) -> FaceUIView { FaceUIView() }
@@ -1162,7 +1434,9 @@ struct TypingDots: UIViewRepresentable {
 /// The one runnable check for idle life: an hour of Idle's schedule for a few looks. Moves never overlap and start 5
 /// to 11 s apart, a move is on about one moment in six, every kind turns up, ordinary turns stay within 15° to 25° and
 /// deep ones within 40° to 55°, and a face that starts watching late gets the same moves as one that watched all
-/// along. Run with `-idleCheck`; it asserts and prints "idle check ok".
+/// along. Then an hour of Think's: corners alternate, holds vary around 1.3 s, stops and narrowings stay in their
+/// share and place, and late faces agree there too.
+/// Run with `-idleCheck`; it asserts and prints "idle check ok".
 enum IdleCheck {
     static func run() {
         let d = Float.pi / 180
@@ -1194,6 +1468,27 @@ enum IdleCheck {
             assert(kinds == ["look", "deep", "down", "squash", "squint", "wink", "wide", "small"], "missing kinds: \(kinds)")
             let late = Idle.next(after: moves[200].at - 0.01, seed: seed)
             assert(late.at == moves[200].at && late.move == moves[200].move, "a late face disagrees")
+
+            // Thinking: the corners alternate, holds stay near 0.8–1.8 s and vary (never a metronome), no stretch of
+            // work repeats, one slide in eight stops straight up for 0.5–1 s, and the eyes narrow in about three holds
+            // in ten, never in a hold's first 250 ms or last 100 ms; a face that starts late agrees.
+            var visits: [Think.Visit] = []
+            t = 0
+            while t < 3600 { let v = Think.next(after: t, seed: seed); visits.append(v); t = v.at }
+            let holds = zip(visits, visits.dropFirst()).map { $1.at - $0.at - Think.travel - ($0.up.map { Think.rise + $0 } ?? 0) }
+            assert(zip(visits, visits.dropFirst()).allSatisfy { $0.across != $1.across }, "the same corner twice")
+            assert(holds.allSatisfy { $0 > 0.6 && $0 < 2.3 }, "holds of \(holds.min()!) to \(holds.max()!) s")
+            let mean = holds.reduce(0, +) / Double(holds.count)
+            let spread = (holds.map { ($0 - mean) * ($0 - mean) }.reduce(0, +) / Double(holds.count)).squareRoot()
+            assert(mean > 1.1 && mean < 1.5 && spread > 0.2, "holds \(mean) s ± \(spread)")
+            assert(Set(stride(from: 0, through: holds.count - 16, by: 16).map { Array(holds[$0..<$0 + 16]) }).count == holds.count / 16, "a run repeats")
+            let ups = visits.compactMap(\.up), w = Think.narrowing
+            assert(abs(Double(ups.count) / Double(visits.count) - 0.125) < 0.01 && ups.allSatisfy { $0 >= 0.5 && $0 <= 1 }, "\(ups.count) stops up")
+            assert(zip(visits, holds).allSatisfy { v, h in v.narrow.map { $0 >= 0.25 && $0 + w.close + w.hold + w.open + 0.1 <= h + 1e-9 } ?? true }, "a narrowing out of its hold")
+            let narrowing = Double(visits.count { $0.narrow != nil }) / Double(visits.count)
+            assert(narrowing > 0.2 && narrowing < 0.4, "narrows in \(narrowing) of holds")
+            let v = visits[300]
+            assert(Think.next(after: v.at - 0.01, seed: seed) == v && Think.now(v.at + 0.3, seed: seed) == v, "a late face disagrees on thinking")
         }
         print("idle check ok")
     }
