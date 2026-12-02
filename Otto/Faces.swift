@@ -506,7 +506,7 @@ enum Idle {
     /// Asleep too: a send fails when the Mac has been out of reach a minute, which is when the face sleeps.
     func frown() {
         guard let look = lastLook else { return }
-        glimpse(FaceUniforms(look.with(.failed)), hold: 1.4, passing: true)
+        glimpse(FaceUniforms(look.with(.failed)), hold: 1.5, passing: true)
     }
 
     /// Draws one settled frame, and keeps a blink (now and then a glance) coming while it's on screen.

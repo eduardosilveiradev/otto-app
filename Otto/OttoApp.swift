@@ -354,8 +354,11 @@ final class OttoStore {
     /// Otto sleeps while the server is unreachable.
     var asleep = false
     /// Otto's face wherever it shows: asleep while the Mac can't be reached, needing you while an approval waits
-    /// (put off with Later too), working while a reply is on its way.
-    var ottoFace: FaceState { asleep ? .asleep : !approvals.isEmpty ? .needs : ottoTyping ? .working : .rest }
+    /// (put off with Later too, but not one already answered and only kept up for its receipt), working while a
+    /// reply is on its way.
+    var ottoFace: FaceState {
+        asleep ? .asleep : approvals.contains { !keptApprovals.contains($0.id) } ? .needs : ottoTyping ? .working : .rest
+    }
     /// This phone has no network at all: then that's what's wrong, not the Mac.
     var noNetwork = false
     @ObservationIgnored private let network: NWPathMonitor = { let m = NWPathMonitor(); m.start(queue: .global(qos: .utility)); return m }()
