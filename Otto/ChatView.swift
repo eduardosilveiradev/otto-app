@@ -1921,7 +1921,7 @@ private struct Row: View {
             }
             // What you said, under your voice note; Otto's sits inside its bubble.
             if mine, message.isVoice, !message.text.isEmpty {
-                Text(message.text).font(size: 13, relativeTo: .footnote).foregroundStyle(Color.quietInk)
+                Text(message.text).font(size: 15, relativeTo: .subheadline).foregroundStyle(Color.quietInk)
                     .multilineTextAlignment(.trailing).padding(.trailing, 4)
             }
 
@@ -2507,16 +2507,17 @@ struct BubbleShape: Shape {
         let p = Path(roundedRect: rect, cornerRadius: 19, style: .continuous)   // measured: Messages' corner is a touch rounder than 18
         guard tail else { return p }
         // Drawn for the left side, mirrored for yours. Union, not addPath: opposite
-        // It leaves the bubble where its side is still straight (the corner's widest point) and comes back flat
-        // along the bottom edge. Starting and ending inside the corner left a waist above the tail and a 1.5pt
-        // notch under it, where the two outlines crossed.
+        // It leaves the bubble where its side is still straight (the corner's widest point), and its underside
+        // curls up a point or two before it settles, level, into the bottom edge. Starting and ending inside the
+        // corner left a waist above the tail and a 1.5pt notch under it, where the two outlines crossed; dead flat,
+        // the underside read as a foot.
         var t = Path()
         let x = rect.minX
         t.move(to: CGPoint(x: x, y: rect.maxY - 20))
-        t.addCurve(to: CGPoint(x: x - 5, y: rect.maxY),
+        t.addCurve(to: CGPoint(x: x - 5, y: rect.maxY - 1),
                     control1: CGPoint(x: x, y: rect.maxY - 7), control2: CGPoint(x: x - 2, y: rect.maxY - 2))
         t.addCurve(to: CGPoint(x: x + 20, y: rect.maxY),
-                    control1: CGPoint(x: x + 1, y: rect.maxY), control2: CGPoint(x: x + 11, y: rect.maxY))
+                    control1: CGPoint(x: x + 3, y: rect.maxY - 3), control2: CGPoint(x: x + 11, y: rect.maxY))
         t.addLine(to: CGPoint(x: x + 20, y: rect.maxY - 20))
         t.closeSubpath()
         if mine {

@@ -42,6 +42,8 @@ struct RecordedChip: View {
     }
     @State private var open = false
     @Environment(OttoStore.self) private var store
+    /// At accessibility sizes the lines run on: capped, larger text bought less of the words and more ellipses.
+    @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
         Button { open = true } label: {
@@ -49,9 +51,9 @@ struct RecordedChip: View {
                 GlyphDisc(symbol: card.icon)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(card.title.replacingOccurrences(of: "-", with: "\u{2011}"))   // "E-MOTION" breaks at a space, not its hyphen
-                        .font(size: 15, weight: .semibold, relativeTo: .subheadline).foregroundStyle(.primary).lineLimit(2)
+                        .font(size: 15, weight: .semibold, relativeTo: .subheadline).foregroundStyle(.primary).lineLimit(type.isAccessibilitySize ? nil : 2)
                     Text(detailLine ?? card.heading)
-                        .font(size: 13, relativeTo: .footnote).foregroundStyle(Color.quietInk).lineLimit(1)
+                        .font(size: 13, relativeTo: .footnote).foregroundStyle(Color.quietInk).lineLimit(type.isAccessibilitySize ? nil : 1)
                 }
                 Spacer(minLength: 4)
                 Image(systemName: "chevron.right").font(size: 12, weight: .semibold, relativeTo: .caption).foregroundStyle(.tertiary)
