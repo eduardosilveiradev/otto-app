@@ -726,9 +726,10 @@ final class OttoStore {
                 m(.me, "can you tell the landlord tuesday morning works for the boiler") { $0.replyTo = "long-1" },
                 m(.otto, "draft to Luca:\nHi Luca, Tuesday morning works for the boiler service. I’ll be home from 9. Thanks!") {
                     $0.buttons = [ActionButton(label: "send ✓", data: "send"), ActionButton(label: "discard", data: "discard")] },
-                m(.me, "remind me to call the plumber when I’m home, and is tuesday free for the dentist") { $0.isVoice = true },
+                m(.me, "remind me to call the plumber when I’m home, and is tuesday free for the dentist") {
+                    $0.isVoice = true; $0.audio = RemoteFile(id: "demo-voice-me", name: "note.wav", kind: "audio") },
                 m(.otto, "plumber reminder set for when you’re home. tuesday after 16:00 is free.") {
-                    $0.isVoice = true; $0.audio = RemoteFile(id: "demo-voice", name: "reply.m4a", kind: "audio") },
+                    $0.isVoice = true; $0.audio = RemoteFile(id: "demo-voice", name: "reply.wav", kind: "audio") },
                 m(.me, "") { $0.image = photo; $0.reaction = "❤️" },
                 m(.otto, "that’s the good shelf. the menu’s here: https://www.example.com/menu") { $0.reaction = "👍" },
                 m(.terminal, "check why the dashboard build fails…"),
@@ -796,9 +797,10 @@ final class OttoStore {
                 // Named, as the Mac should always send it; `-draftBare` is one that isn't, for the line that says so.
                 Message(from: .otto, text: "\(ProcessInfo.processInfo.arguments.contains("-draftBare") ? "draft" : "draft to Luca (email)"):\n\"Hi, Tuesday morning works for the boiler service. I’ll be home from 9. Thanks!\"",
                         buttons: [ActionButton(label: "send ✓", data: "send"), ActionButton(label: "discard", data: "discard")]),
-                Message(id: UUID(uuidString: "0D0D0D0D-0000-4000-8000-000000000001")!, from: .me, text: "remind me to call the plumber when I’m home, and is tuesday free for the dentist", isVoice: true, read: true),
+                Message(id: UUID(uuidString: "0D0D0D0D-0000-4000-8000-000000000001")!, from: .me, text: "remind me to call the plumber when I’m home, and is tuesday free for the dentist", isVoice: true, read: true,
+                        audio: RemoteFile(id: "demo-voice-me", name: "note.wav", kind: "audio")),
                 Message(from: .otto, text: "plumber reminder set for when you’re home. tuesday after 16:00 is free.", isVoice: true,
-                        audio: RemoteFile(id: "demo-voice", name: "reply.m4a", kind: "audio")),
+                        audio: RemoteFile(id: "demo-voice", name: "reply.wav", kind: "audio")),
                 Message(from: .me, text: "whats a good place for dinner near the office thats not pizza", read: true),
             ]
         }
@@ -817,7 +819,7 @@ final class OttoStore {
                 Message(from: .otto, text: String(repeating: "Here’s the long version, every step spelled out so nothing gets lost between now and Tuesday. ", count: 14), date: t),
                 Message(from: .me, text: "", date: t, image: photo, reaction: "❤️", read: true),
                 Message(from: .otto, text: "plumber reminder set for when you’re home.", date: t, isVoice: true,
-                        audio: RemoteFile(id: "demo-voice", name: "reply.m4a", kind: "audio")),
+                        audio: RemoteFile(id: "demo-voice", name: "reply.wav", kind: "audio")),
                 Message(from: .otto, text: "the menu’s here: https://www.apple.com/newsroom/", date: t, reaction: "👍"),
                 Message(from: .me, text: "ok", date: t, read: true),
                 Message(from: .me, text: "and can you book the 19:30 table for two?", date: t, read: true),

@@ -192,9 +192,10 @@ struct DetailsView: View {
                 .listRowInsets(.vertical, 10)
                 }
                 // Messages' rows are glass over the blurred thread, not solid grey.
-                .listRowBackground(Rectangle().fill(Color(UIColor { $0.userInterfaceStyle == .dark ? .white.withAlphaComponent(0.07) : .white.withAlphaComponent(0.65) })))
+                .listRowBackground(Rectangle().fill(Color(UIColor { $0.userInterfaceStyle == .dark ? .white.withAlphaComponent(0.11) : .white })))
             }
             .listSectionSpacing(24)
+            .contentMargins(.top, 8, for: .scrollContent)   // the face a short way under the bar, not 66pt down
             .refreshable { await store.refreshBrief(); await store.setSnooze(nil) }
             .task {
                 async let s: Void = store.setSnooze(nil)
@@ -413,7 +414,7 @@ struct DetailsView: View {
         Section {
             if b.events.isEmpty { Text("Nothing on the calendar").foregroundStyle(.secondary) }
             ForEach(b.events) { e in
-                LabeledContent(e.title, value: e.start.formatted(date: .omitted, time: .shortened))
+                LabeledContent(e.title) { Text(e.start.formatted(date: .omitted, time: .shortened)).foregroundStyle(Color.quietInk) }
             }
         } header: { Text("Today") } footer: {
             Text("as of \(b.asOf.formatted(date: .omitted, time: .shortened))")
@@ -424,7 +425,7 @@ struct DetailsView: View {
                 ForEach(b.inbox) { m in
                     VStack(alignment: .leading, spacing: 2) {
                         Text(m.subject).lineLimit(2)
-                        Text(m.from).font(.footnote).foregroundStyle(.secondary)
+                        Text(m.from).font(.footnote).foregroundStyle(Color.quietInk)
                     }
                 }
             } header: { Text("Inbox") } footer: {
@@ -450,7 +451,7 @@ struct DetailsView: View {
                                 if let due = l.due, !closed {
                                     let late = due < Calendar.current.startOfDay(for: .now)
                                     Text("\(late ? "was due" : "due") \(due.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()))")
-                                        .font(.footnote).foregroundStyle(late ? Color.redInk : .secondary)
+                                        .font(.footnote).foregroundStyle(late ? Color.redInk : Color.quietInk)
                                 }
                             }
                             Spacer()
@@ -504,7 +505,8 @@ struct CardZoom: UIViewRepresentable {
             // Liquid Glass over the thread, as Messages does, with a wash in both modes so the thread's bubbles don't
             // show through as smudges.
             Color.clear.glassEffect(.regular, in: .rect)
-                .overlay(Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor.black.withAlphaComponent(0.6) : UIColor.systemGroupedBackground.withAlphaComponent(0.55) }))
+                // Heavy enough that the page is one even tone: at 0.6 and 0.55 the bubbles behind still read as grey patches.
+                .overlay(Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor.black.withAlphaComponent(0.98) : UIColor.systemGroupedBackground.withAlphaComponent(0.97) }))
                 .ignoresSafeArea()
         })
     }
@@ -531,8 +533,17 @@ struct CardZoom: UIViewRepresentable {
 
         private func sync() {
             if let wanted, card == nil, window != nil, let from = owner {
+                if let up = from.presentedViewController as? Host {
+                    // The card is already up, from the seat this one replaced (the header is rebuilt under it when the
+                    // conversations arrive): take it over. Left alone it stayed up with the header's face showing
+                    // through its glass, and nothing to close it.
+                    up.face = { [weak self] in self?.face($0) }
+                    up.gone = { [weak self] in self?.card = nil; self?.closed() }
+                    card = up
+                    DispatchQueue.main.async { self.face(false) }
+                }
                 // Something else is up already (a sheet): no card, and the header gets its face back.
-                if from.presentedViewController == nil { present(wanted, from: from) } else { DispatchQueue.main.async(execute: closed) }
+                else if from.presentedViewController == nil { present(wanted, from: from) } else { DispatchQueue.main.async(execute: closed) }
             }
             else if wanted == nil, let card, card.presentingViewController != nil, !card.isBeingDismissed {
                 // Mid-zoom in: it turns back once it lands.

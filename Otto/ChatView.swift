@@ -238,9 +238,11 @@ struct ChatView: View {
     private var burst: Bool { thread.messages.count - counted.rows > 1 }
 
     /// The space above a bubble. A group's always clears the name above it.
-    private func gap(group: Bool, runStarts: Bool, stamped: Bool, sameAuthor: Bool) -> CGFloat {
+    /// `captioned`: the bubble above has a line under it ("Not delivered", "Sending…"). The next one keeps its
+    /// distance, or the line reads as the next bubble's.
+    private func gap(group: Bool, runStarts: Bool, stamped: Bool, sameAuthor: Bool, captioned: Bool = false) -> CGFloat {
         if group { return runStarts ? 10 : 4 }
-        return stamped ? 0 : sameAuthor ? 4 : 10
+        return stamped ? 0 : sameAuthor && !captioned ? 4 : 10
     }
 
     /// "Read" once the server says Otto has taken the message in; until then it may be sitting
@@ -333,8 +335,8 @@ struct ChatView: View {
         // The header's fade, mirrored behind the composer: bubbles dissolve over the 16pt above it
         // and are gone by the top of the field, instead of reading through the glass.
         .overlay(alignment: .bottom) {
-            LinearGradient(stops: [.init(color: Color(.systemBackground).opacity(0), location: 0),
-                                   .init(color: Color(.systemBackground), location: 16 / (ui.bottomInset + 16))],
+            LinearGradient(stops: [(0.0, 0.0), (0.15, 0.2), (0.5, 0.5), (0.85, 0.8), (1.0, 1.0)].map {
+                               .init(color: Color(.systemBackground).opacity($0.0), location: CGFloat($0.1) * 16 / (ui.bottomInset + 16)) },
                            startPoint: .top, endPoint: .bottom)
                 .frame(height: ui.bottomInset + 16)
                 .ignoresSafeArea(edges: .bottom)
@@ -457,7 +459,8 @@ struct ChatView: View {
                                 plainReceipt: pipsOn,
                                 inset: isGroup && m.from != .me ? 41 : 89)
                             }
-                                .padding(.top, gap(group: isGroup && m.from != .me, runStarts: runStarts, stamped: newBlock || prev?.from == .terminal, sameAuthor: prev?.author == m.author))
+                                .padding(.top, gap(group: isGroup && m.from != .me, runStarts: runStarts, stamped: newBlock || prev?.from == .terminal, sameAuthor: prev?.author == m.author,
+                                              captioned: prev?.failed == true || prev?.pending == true))
                                 .id(m.id)
                                 .onScrollVisibilityChange(threshold: 0.01) { visible in
                                     guard m.id == newestOtto?.id else { return }
@@ -714,23 +717,26 @@ struct ChatView: View {
                     .transition(still ? .opacity : .move(edge: .top).combined(with: .opacity))
             }
         }
-        .animation(.snappy, value: calls.live?.id)
-        .animation(.snappy, value: gate.card?.key)
+        .animation(still ? .easeOut(duration: 0.2) : .snappy, value: calls.live?.id)
+        .animation(still ? .easeOut(duration: 0.2) : .snappy, value: gate.card?.key)
         .animation(still ? .easeOut(duration: 0.2) : .snappy, value: store.pins.isEmpty)
         // The thread fades out under the bar, as in Messages: the soft scroll edge alone blurs only up by the
-        // status bar, so bubbles read sharp behind the face and the banners. Solid under the bar, then a 40pt
-        // fade below it, longer than a line of text so the line there fades instead of looking sliced.
+        // status bar, so bubbles read sharp behind the face and the banners. Solid behind the bar's buttons and face,
+        // then a fade that starts 24pt up, behind the name, and is gone 12pt below the bar, eased at both ends so a
+        // line dissolves into the bar instead of being cut. The 40pt straight ramp it replaces sat wholly below the
+        // bar: it washed out a whole line of the thread and hid the top half of the line at its edge.
+        // (A material under the fade, to blur the letters as they go, was tried: on black it shows as a grey band.)
         // A pull down on the bar's empty space opens search too: the top of a long thread is a long way up.
         // Behind the buttons, so they keep their own touches.
         .background {
             ZStack {
                 VStack(spacing: 0) {
                     Color(.systemBackground)
-                    LinearGradient(colors: [Color(.systemBackground), Color(.systemBackground).opacity(0)],
+                    LinearGradient(stops: [(1.0, 0.0), (0.97, 0.12), (0.85, 0.28), (0.6, 0.45), (0.32, 0.62), (0.1, 0.82), (0.0, 1.0)].map { .init(color: Color(.systemBackground).opacity($0.0), location: $0.1) },
                                    startPoint: .top, endPoint: .bottom)
-                        .frame(height: 40)
+                        .frame(height: 36)
                 }
-                .padding(.bottom, -40)
+                .padding(.bottom, -12)
                 .ignoresSafeArea(edges: .top)
                 .allowsHitTesting(false)
                 Color.clear.contentShape(.rect)
@@ -813,7 +819,7 @@ struct ChatView: View {
                     // It grows out of the button's corner when news comes in elsewhere, and shrinks back when read.
                     .overlay(alignment: .topTrailing) {
                         if unreadElsewhere {
-                            Circle().fill(Color.ottoInk).frame(width: 8, height: 8).offset(x: -3, y: 3).allowsHitTesting(false)
+                            Circle().fill(Color.otto).frame(width: 8, height: 8).offset(x: -3, y: 3).allowsHitTesting(false)
                                 .transition(still ? .opacity : .scale(scale: 0.3, anchor: .topTrailing).combined(with: .opacity))
                         }
                     }
@@ -837,7 +843,7 @@ struct ChatView: View {
                 // A tap opens whichever of Call Otto and Talk was last picked from the menu a hold brings up.
                 let talk = phonePick == "talk"
                 Button { if talk { TalkLauncher.shared.open = true } else { CallLauncher.shared.start() } } label: {
-                    Image(systemName: talk ? "waveform" : "phone").font(.system(size: 18))
+                    Image(systemName: talk ? "waveform" : "phone").font(.system(size: 18, weight: .medium))
                         .contentTransition(.symbolEffect(.replace))
                         .frame(width: 44, height: 44)
                         .glassEffect(.regular.interactive(), in: .circle)
@@ -1026,7 +1032,7 @@ struct Composer: View {
                             }
                             .tint(.secondary)
                             .accessibilityLabel("Record voice message")
-                            .transition(still ? .opacity : .scale(scale: 0.6).combined(with: .opacity))
+                            .transition(still ? .opacity.animation(.easeOut(duration: 0.15)) : .scale(scale: 0.6).combined(with: .opacity))
                             }
                         } else {
                             // A 32pt circle 4pt in from the field's right and bottom edges: concentric with its
@@ -1036,28 +1042,29 @@ struct Composer: View {
                                     .font(.system(size: 16, weight: .bold))
                                     .foregroundStyle(.white)
                                     .frame(width: 32, height: 32)
-                                    .background(Color(red: 0.525, green: 0.553, blue: 0.592), in: .circle)
+                                    .background(Color.blue, in: .circle)   // it commits, so it's blue: a grey arrow read as one that can't send
                                     .padding(6).contentShape(.rect).padding(-6)   // 44pt to tap, laid out at 32
                             }
                             .buttonStyle(.press)
                             .padding(4)   // all round: a 40pt row, so one line centres it rather than the field
                             .accessibilityLabel("Send")
-                            .transition(still ? .opacity : .scale(scale: 0.6).combined(with: .opacity))
+                            .transition(still ? .opacity.animation(.easeOut(duration: 0.15)) : .scale(scale: 0.6).combined(with: .opacity))
                         }
                     }
                 }
             }
-            .animation(.snappy(duration: 0.22), value: canSend)
-            .animation(.snappy(duration: 0.22), value: recorder.started != nil)
+            // Reduce Motion: the field takes its new shape at once, and only the button fades (its transition has its own clock).
+            .animation(still ? nil : .snappy(duration: 0.22), value: canSend)
+            .animation(still ? nil : .snappy(duration: 0.22), value: recorder.started != nil)
             .frame(minHeight: 40)
             .background(Color.outgoingBubble.opacity(flash ? 0.9 : 0), in: .rect(cornerRadius: 20, style: .continuous))
             .glassEffect(.regular, in: .rect(cornerRadius: 20, style: .continuous))
         }
         }
-        .animation(.snappy(duration: 0.22), value: mentionMatches.map(\.id))
-        .animation(.snappy(duration: 0.22), value: todos)
-        .animation(.snappy(duration: 0.22), value: todosOpen)
-        .animation(.snappy(duration: 0.22), value: capsule)
+        .animation(still ? nil : .snappy(duration: 0.22), value: mentionMatches.map(\.id))
+        .animation(still ? nil : .snappy(duration: 0.22), value: todos)
+        .animation(still ? nil : .snappy(duration: 0.22), value: todosOpen)
+        .animation(still ? nil : .snappy(duration: 0.22), value: capsule)
         }
         // Messages pulls the bar in toward the edges while the keyboard is up.
         .padding(.horizontal, focused ? 15 : 27)
@@ -1065,7 +1072,8 @@ struct Composer: View {
         // The dock stops at the home indicator (34pt), so without the keyboard the bar sinks 10pt past it.
         .padding(.bottom, focused ? 12 : 0)
         .offset(y: focused ? 0 : 10)
-        .animation(.snappy, value: focused)
+        // On the keyboard's own curve: it moves with the keyboard, and .snappy's bounce beside it showed.
+        .animation(ComposerUI.keyboard, value: focused)
         .padding(.top, 6)   // this 6 and the offset's 10: the empty strip KeyboardDock.loadView passes to the thread (keyboard down)
         .padding(.bottom, 4)
         // Folded away, not removed, while the thread is searched: a draft stays as it was. Not clipped:
@@ -1240,7 +1248,7 @@ struct Composer: View {
             store.sendPhoto(a.image, caption: i == photos.count - 1 ? text : "", replyTo: i == 0 ? reply : nil)
         }
         if photos.isEmpty { thread.send(text) }
-        withAnimation(.snappy) { attachments = [] }
+        withAnimation(still ? nil : .snappy) { attachments = [] }
         draft = ""
         flash = true
         withAnimation(.easeOut(duration: 0.2)) { flash = false }
@@ -1434,7 +1442,7 @@ private struct TerminalLine: View {
     @Environment(\.dynamicTypeSize) private var type
     var body: some View {
         (Text(Image(systemName: "terminal")) + Text(" " + message.date.formatted(date: .omitted, time: .shortened)).fontWeight(.semibold)
-            + Text(" \u{201C}\(message.text)\u{201D}"))
+            + Text(" \u{201C}\(message.text)\u{201D}").foregroundStyle(Color.quietInk))
             .font(size: 11, relativeTo: .caption2)
             .foregroundStyle(.secondary)
             // One line, until the text is so large that one line would hold only the time.
@@ -1542,7 +1550,7 @@ private struct Row: View {
                 } else if !message.buttons.isEmpty {
                     // A send with no name on it is said as that, before the button that sends it.
                     Text("Otto didn’t say who this goes to. Ask before you send.")
-                        .font(size: 14, relativeTo: .subheadline).foregroundStyle(.secondary).padding(.top, 6)
+                        .font(size: 14, relativeTo: .subheadline).foregroundStyle(Color.quietInk).padding(.top, 6)
                 }
                 Text(Self.linked(d.body))
                     .font(size: 15, relativeTo: .subheadline)
@@ -1560,7 +1568,10 @@ private struct Row: View {
                         let button = Button(Self.buttonTitle(b.label)) { if unnamed && i == 0 { blindSend = b } else { press(b) } }
                             .font(size: 15, weight: .semibold, relativeTo: .subheadline).buttonBorderShape(.capsule)
                             .padding(.vertical, 6).contentShape(.rect).padding(.vertical, -6)
-                        if i == 0 && !unnamed { button.buttonStyle(.borderedProminent).tint(.blue) } else { button.quietButton() }
+                        // White by hand: the bubble's own ink reaches in here, and in light that put black on the blue.
+                        if i == 0 && !unnamed { button.buttonStyle(.borderedProminent).tint(.blue).foregroundStyle(.white) }
+                        // Unnamed, Send stays unfilled (it asks first) but takes blue as its ink: it was Discard's twin.
+                        else { button.quietButton(ink: i == 0 ? .actionInk : .primary) }
                     }
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: 8) { buttons }
@@ -1576,10 +1587,10 @@ private struct Row: View {
                 Button("Cancel", role: .cancel) {}
             } message: { _ in Text("Otto didn’t say who this draft goes to. Ask Otto first, or send it as it is.") }
         } else if message.isVoice || message.audio != nil {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 8) {
                 VoiceRow(message: message, mine: mine)
-                // What Otto said, so it reads as the message: full-strength text, only smaller.
-                if !mine, !message.text.isEmpty { Text(Self.linked(message.text)).font(size: 13, relativeTo: .footnote) }
+                // What Otto said, so it reads as the message: full-strength text, a step smaller (at 13 it read as a footnote).
+                if !mine, !message.text.isEmpty { Text(Self.linked(message.text)).font(size: 15, relativeTo: .subheadline) }
             }
         } else {
             Text(text)
@@ -1811,12 +1822,14 @@ private struct Row: View {
                         Button("Share…") { sharing = url }
                     }
                 }
-                .padding(.horizontal, 14).padding(.vertical, message.draft != nil ? 14 : 9.5)
+                .padding(.horizontal, 14).padding(.top, message.draft != nil ? 14 : 9.5)
+                // A chip that ends the bubble gets the same 14 under it as beside it.
+                .padding(.bottom, message.draft != nil || message.otp != nil || !(message.recorded ?? []).isEmpty || !(message.scheduled ?? []).isEmpty ? 14 : 9.5)
                 .foregroundStyle(mine ? .white : .primary)
                 .background {
                     if message.draft != nil {
                         RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.card)
-                            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
+                            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Color.cardEdge, lineWidth: 0.5))
                     } else {
                         BubbleShape(mine: mine, tail: tail).fill(mine ? Color.outgoingBubble : Color.incomingBubble)
                     }
@@ -1908,7 +1921,7 @@ private struct Row: View {
             }
             // What you said, under your voice note; Otto's sits inside its bubble.
             if mine, message.isVoice, !message.text.isEmpty {
-                Text(message.text).font(size: 13, relativeTo: .footnote).foregroundStyle(.secondary)
+                Text(message.text).font(size: 15, relativeTo: .subheadline).foregroundStyle(Color.quietInk)
                     .multilineTextAlignment(.trailing).padding(.trailing, 4)
             }
 
@@ -1938,7 +1951,9 @@ private struct Row: View {
                     .padding(.trailing, 4)
             } else if let receipt, plainReceipt {
                 Text(receipt ? "Read" : "Delivered").font(size: 11, relativeTo: .caption2).foregroundStyle(.secondary)
-                    .padding(.trailing, 2).padding(.top, -2)
+                    .padding(.trailing, 4).padding(.top, -2)   // 4: the same right edge as "Not delivered" and "Sending…"
+                    .contentTransition(.opacity)
+                    .animation(.snappy, value: receipt)
             } else if let receipt {
                 Group {
                     if receipt { Text("Read ").fontWeight(.semibold) + Text(message.date.formatted(date: .omitted, time: .shortened)) }
@@ -1970,7 +1985,7 @@ private struct Row: View {
             Image(systemName: "arrowshape.turn.up.left.circle.fill")
                 .font(.system(size: 24)).foregroundStyle(.secondary)
                 .opacity(min(1, Double(swipe / Self.replyAt)))
-                .scaleEffect(armed ? 1.1 : 0.75)
+                .scaleEffect(still ? 1 : armed ? 1.1 : 0.75)
                 // Pops when the pull crosses the mark, with the haptic, rather than snapping.
                 .animation(.spring(response: 0.25, dampingFraction: 0.55), value: armed)
                 .offset(x: swipe - 32)
@@ -2282,7 +2297,7 @@ private struct VoiceRow: View {
                     .foregroundStyle(mine ? .outgoingBubble : .incomingBubble)
                     .frame(width: 26, height: 26)
                     .background(ink, in: .circle)
-                    .contentTransition(.symbolEffect(.replace))
+                    .contentTransition(still ? .opacity : .symbolEffect(.replace))
                     .opacity(waiting ? 0.4 : 1)
                     // A 44pt target around the 26pt disc; the bubble's padding has the room.
                     .padding(9).contentShape(.rect).padding(-9)
@@ -2298,7 +2313,7 @@ private struct VoiceRow: View {
                 HStack(spacing: 2) {
                     ForEach(bars.indices, id: \.self) { i in
                         Capsule().fill(ink.opacity(waiting ? (still ? 0.3 : 0.2 + 0.25 * (1 + sin(t * 4 - Double(i) * 0.45)) / 2)
-                                                   : Double(i) / Double(bars.count) < done ? 1 : 0.55))
+                                                   : Double(i) / Double(bars.count) < done ? 1 : mine ? 0.65 : 0.55))   // 0.65: white on slate needs it for 3:1
                             .frame(width: 2.5, height: 3 + bars[i] * 17)
                     }
                 }
@@ -2492,14 +2507,18 @@ struct BubbleShape: Shape {
         let p = Path(roundedRect: rect, cornerRadius: 19, style: .continuous)   // measured: Messages' corner is a touch rounder than 18
         guard tail else { return p }
         // Drawn for the left side, mirrored for yours. Union, not addPath: opposite
+        // It leaves the bubble where its side is still straight (the corner's widest point), and its underside
+        // curls up a point or two before it settles, level, into the bottom edge. Starting and ending inside the
+        // corner left a waist above the tail and a 1.5pt notch under it, where the two outlines crossed; dead flat,
+        // the underside read as a foot.
         var t = Path()
         let x = rect.minX
-        t.move(to: CGPoint(x: x + 1, y: rect.maxY - 18))
-        t.addCurve(to: CGPoint(x: x - 5, y: rect.maxY),
-                    control1: CGPoint(x: x + 1, y: rect.maxY - 6), control2: CGPoint(x: x - 2, y: rect.maxY - 2))
-        t.addCurve(to: CGPoint(x: x + 14, y: rect.maxY - 3),
-                    control1: CGPoint(x: x + 1, y: rect.maxY + 1), control2: CGPoint(x: x + 9, y: rect.maxY - 1))
-        t.addLine(to: CGPoint(x: x + 14, y: rect.maxY - 18))
+        t.move(to: CGPoint(x: x, y: rect.maxY - 20))
+        t.addCurve(to: CGPoint(x: x - 5, y: rect.maxY - 1),
+                    control1: CGPoint(x: x, y: rect.maxY - 7), control2: CGPoint(x: x - 2, y: rect.maxY - 2))
+        t.addCurve(to: CGPoint(x: x + 20, y: rect.maxY),
+                    control1: CGPoint(x: x + 3, y: rect.maxY - 3), control2: CGPoint(x: x + 11, y: rect.maxY))
+        t.addLine(to: CGPoint(x: x + 20, y: rect.maxY - 20))
         t.closeSubpath()
         if mine {
             t = t.applying(CGAffineTransform(translationX: rect.maxX + rect.minX, y: 0).scaledBy(x: -1, y: 1))
@@ -2680,7 +2699,8 @@ struct Typing: View {
     var body: some View {
         // Top-aligned so the mark stays on the first line when a long status wraps. A dropped connection is
         // Otto waiting, the same as on the Mac.
-        HStack(alignment: .top, spacing: 8) {
+        // No gap beside the mark when nothing is said next to it: the 8pt sat it 4pt left of centre.
+        HStack(alignment: .top, spacing: connected && status == nil && helpers.isEmpty && todos.isEmpty ? 0 : 8) {
             OttoThinkingSpinner(kind: Self.forced ?? (connected ? kind : .away), ring: .incomingBubble)
             // A status from before the drop would be stale; say what's actually happening.
             VStack(alignment: .leading, spacing: 8) {
@@ -3631,7 +3651,7 @@ extension ShapeStyle where Self == Color {
         Color(UIColor { t in
             let high = t.accessibilityContrast == .high
             return t.userInterfaceStyle == .dark
-                ? UIColor(red: 0.376, green: 0.396, blue: 0.420, alpha: 1).adjusted(by: high ? 0.08 : 0)
+                ? UIColor(red: 0.376, green: 0.396, blue: 0.420, alpha: 1).adjusted(by: high ? 0.06 : 0)   // 0.08 took white text on it to 4.4:1
                 : UIColor(red: 0.420, green: 0.443, blue: 0.471, alpha: 1).adjusted(by: high ? -0.08 : 0)
         })
     }

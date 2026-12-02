@@ -378,6 +378,8 @@ struct ApprovalSheet: View {
     /// Paid: the decision has gone to the Mac, and the receipt prints before the sheet closes.
     /// `-receiptDemo`: straight to the receipt, for recordings (Face ID can't be tapped in the simulator).
     @State private var paid = ProcessInfo.processInfo.arguments.contains("-receiptDemo")
+    /// How much of the bar's fade shows: none while nothing lies under the bar, all of it once 36pt does.
+    @State private var fade = 0.0
 
     var body: some View {
         NavigationStack {
@@ -404,6 +406,14 @@ struct ApprovalSheet: View {
                     Section { Text(failed).foregroundStyle(Color.redInk).font(.footnote) }
                 }
             }
+            // What's left to scroll is what sits under the bar. A sheet that fits, or one scrolled to its end, has
+            // none, so its last row isn't faded; one with more below fades it as it goes under the buttons. Less the
+            // list's own blank margin under its last section (17pt, measured), so the fade starts when the row does.
+            // ponytail: 17 measured at the default text size; where the system's margin differs, a few points early or late.
+            // Clamped here, so the sheet redraws only over those last 36pt, not on every frame of a scroll.
+            .onScrollGeometryChange(for: Double.self) { g in
+                min(max((g.contentSize.height + g.contentInsets.bottom - g.containerSize.height - g.contentOffset.y - 17) / 36, 0), 1)
+            } action: { _, f in fade = f }
             // "Approved", not "Paid": the Mac has the go-ahead; the payment itself is Otto's to report in the chat.
             // The amount the way the sheet writes it ("€17.00"), not the server's "17.00 EUR".
             .navigationTitle(paid ? "Approved" : request.payment.map { "Pay \($0.money($0.total))" } ?? request.title)
@@ -422,14 +432,14 @@ struct ApprovalSheet: View {
                 if paid {
                     Button { store.closeApproval(request.id) } label: { Text("Done").frame(maxWidth: .infinity) }
                         .buttonStyle(.borderedProminent).controlSize(.large)
-                        .padding(.horizontal, 20).padding(.vertical, 12)
+                        .padding(.horizontal, 16).padding(.vertical, 12)
                 } else if let tried = unconfirmed {
                     // The first answer may have landed: only the same one can be sent again, never the other.
                     Button { Task { await decide(tried.approve, scope: tried.scope) } } label: {
                         Text(tried.approve ? "Try again: \(approveLabel(tried.scope))" : "Try again: Decline").frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent).controlSize(.large)
-                    .padding(.horizontal, 20).padding(.vertical, 12)
+                    .padding(.horizontal, 16).padding(.vertical, 12)
                 } else {
                 VStack(spacing: 10) {
                 // The Mac holds it for half an hour; Later doesn't stop that clock.
@@ -499,10 +509,10 @@ struct ApprovalSheet: View {
                 .animation(.easeOut(duration: 0.2), value: scope)   // the line under the picker fades in; nothing slides
                 // Back in reach, the line that said it wasn't goes: the answer can be given now.
                 .onChange(of: store.connected) { _, on in if on, failed == Self.outOfReach { failed = nil } }
-                .padding(.horizontal, 20).padding(.vertical, 12)
+                .padding(.horizontal, 16).padding(.vertical, 12)
                 }
                 }
-                .bottomBarFade()
+                .bottomBarFade(fade)
             }
         }
         .interactiveDismissDisabled()
@@ -513,15 +523,15 @@ struct ApprovalSheet: View {
     @ViewBuilder private func paymentRows(_ p: ApprovalRequest.Payment) -> some View {
         Section {
             VStack(alignment: .leading, spacing: 4) {
-                Text(p.money(p.total)).monospacedDigit().font(size: 34, weight: .semibold, relativeTo: .largeTitle)
+                Text(p.money(p.total)).font(size: 34, weight: .semibold, relativeTo: .largeTitle)   // proportional: a tabular 1 leaves a gap at this size
                 Text(p.merchant).font(.headline)
-                if let site = p.site { Text(site).font(.subheadline).foregroundStyle(.secondary) }
+                if let site = p.site { Text(site).font(.subheadline).foregroundStyle(Color.quietInk) }
                 // The card is part of what Face ID approves, so it's with the amount, never under the fade.
                 // In the text colour: it's read before Face ID, so it gets full contrast, not the secondary grey.
                 Label(p.method, systemImage: "creditcard").font(.subheadline)
                     .labelStyle(PlainIcon()).padding(.top, 6)
             }
-            .padding(.vertical, 4)
+            .padding(.bottom, 8)   // the 34pt amount brings its own room above it
             .accessibilityElement(children: .combine)
         }
 
@@ -540,7 +550,7 @@ struct ApprovalSheet: View {
                 HStack(alignment: .firstTextBaseline) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(i.quantity > 1 ? "\(i.quantity) × \(i.name)" : i.name)
-                        if let d = i.detail { Text(d).font(.caption).foregroundStyle(.secondary) }
+                        if let d = i.detail { Text(d).font(.footnote).foregroundStyle(Color.quietInk) }
                     }
                     Spacer(minLength: 8)
                     Text(p.money(i.unit * Double(i.quantity))).monospacedDigit()
@@ -587,15 +597,17 @@ struct ApprovalSheet: View {
     /// call it ("Marta <someone-else@…>" must not read as Marta).
     private func field(_ label: String, _ values: [String]) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(values.count > 3 ? "\(label) · \(values.count)" : label).font(.footnote).foregroundStyle(.secondary)
+            Text(values.count > 3 ? "\(label) · \(values.count)" : label).font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 8) {
             ForEach(Array(values.enumerated()), id: \.offset) { _, v in
                 if let m = v.firstMatch(of: /^\s*(.+?)\s*<([^<>]+)>\s*$/) {
                     // fixedSize: in a list row a long address was cut to one line with an ellipsis instead of wrapping.
                     VStack(alignment: .leading, spacing: 0) {
-                        Text(verbatim: String(m.1)).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        Text(verbatim: String(m.1)).font(.subheadline).foregroundStyle(Color.quietInk).fixedSize(horizontal: false, vertical: true)
                         Text(verbatim: String(m.2)).fixedSize(horizontal: false, vertical: true)
                     }
                 } else { Text(verbatim: v).fixedSize(horizontal: false, vertical: true) }
+            }
             }
         }
         .padding(.vertical, 2)
