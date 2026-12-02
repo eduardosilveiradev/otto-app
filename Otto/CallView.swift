@@ -204,7 +204,7 @@ struct CallView: View {
             VStack(spacing: 0) {
                 Spacer()
                 TimelineView(.animation) { _ in
-                    OttoAvatar(size: 180, thinking: call.phase == .connecting)
+                    OttoAvatar(size: 180, thinking: call.phase == .connecting, listening: call.phase == .live)
                         .scaleEffect(still ? 1 : 1 + CGFloat(min(1, call.level * 4)) * 0.08)   // remote levels are quiet; boost
                         .animation(.easeOut(duration: 0.12), value: call.level)
                 }

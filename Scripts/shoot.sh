@@ -145,12 +145,12 @@ shot chat pins-list 6 "The pins sheet: 20, newest first" $O -demoThread -pins ma
 shot chat pins-list-worst 6 "The pins sheet: long text, a photo, a PDF and a card the thread no longer has" $O -demoThread -pins worst -pinsOpen all
 shot chat pins-detail 6 "A pin the thread no longer has, from the Mac's copy (here a long unbroken one)" $O -demoThread -pins worst -pinsOpen one
 shot chat thinking-todos 6 "Typing bubble with a to-do list" $O -demoThread -thinking -todos
-shot chat spinner-think 6 "Thinking mark, think (Wobble): a plain Thinking step" $O -demoThread -thinking -thinkingStatus Thinking
-shot chat spinner-look 6 "Thinking mark, look (Mull): reading a file" $O -demoThread -thinking -thinkingStatus "Reading ChatView.swift"
-shot chat spinner-away 6 "Thinking mark, away (Pip): waiting on the web" $O -demoThread -thinking -thinkingStatus "Searching the web for tangerine"
-shot chat spinner-do 6 "Thinking mark, do (Hop): running a command" $O -demoThread -thinking -thinkingStatus "Running tests"
-shot chat spinner-idle 6 "Thinking mark held on idle: the still face" $O -demoThread -thinking -spinnerKind idle
-shot chat spinner-done 6 "Thinking mark held on done: settled, after its squash and blink" $O -demoThread -thinking -spinnerKind done
+shot chat spinner-think 6 "Thinking mark: Otto's working face beside a plain Thinking step" $O -demoThread -thinking -thinkingStatus Thinking
+shot chat spinner-look 6 "Thinking mark: Otto's working face, reading a file (the kind only changes what VoiceOver says)" $O -demoThread -thinking -thinkingStatus "Reading ChatView.swift"
+shot chat spinner-away 6 "Thinking mark: Otto's working face, waiting on the web" $O -demoThread -thinking -thinkingStatus "Searching the web for tangerine"
+shot chat spinner-do 6 "Thinking mark: Otto's working face, running a command" $O -demoThread -thinking -thinkingStatus "Running tests"
+shot chat spinner-idle 6 "Thinking mark held on idle: Otto's resting face" $O -demoThread -thinking -spinnerKind idle
+shot chat spinner-done 6 "Thinking mark held on done: Otto's resting face" $O -demoThread -thinking -spinnerKind done
 shot chat todos-none 6 "No open to-dos: nothing over the composer" $O -demoThread
 shot chat todos-two 6 "Two open to-dos while Otto is idle: the pill over the composer" $O -demoThread -openTodos
 shot chat todos-one 6 "A single open to-do" $O -demoThread -openTodos one

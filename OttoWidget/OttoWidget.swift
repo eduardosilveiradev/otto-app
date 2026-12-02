@@ -630,14 +630,14 @@ struct WalkieDoor: View {
     }
 }
 
-/// Otto's face, drawn: a tangerine disc and two capsule eyes, in the header face's proportions.
+/// Otto's face: the app's renderer's own resting frame (Faces.swift, FaceGPU.image(.otto, b: 0, px: 192)), shipped
+/// as otto-face.png. A widget can't run the renderer: it draws in the background, where iOS refuses GPU work.
 struct OttoFace: View {
     let size: CGFloat
     var body: some View {
-        Circle().fill(Color.tangerine)
-            // A tinted or clear Home Screen draws the disc in its accent and the eyes in its other tone, so they stay apart.
-            .widgetAccentable()
-            .overlay { OttoEyes(size: size, colour: Color(white: 0.125)) }
+        Image(uiImage: UIImage(named: "otto-face") ?? UIImage()).resizable().interpolation(.high)
+            // A tinted or clear Home Screen: the face in its tint, the eyes still darker than the rest.
+            .widgetAccentedRenderingMode(.accentedDesaturated)
             .frame(width: size, height: size)
             .accessibilityHidden(true)
     }

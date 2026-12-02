@@ -239,7 +239,7 @@ struct DictationListeningView: View {
     var body: some View {
         VStack(spacing: 22) {
             Spacer()
-            OttoAvatar(size: 96, thinking: d.phase == .working)
+            OttoAvatar(size: 96, thinking: d.phase == .working, listening: d.phase == .listening)
             Text(d.phase == .working ? "Cleaning it up…" : "Listening").font(.title2.weight(.semibold))
             HStack(spacing: 4) {
                 ForEach(0..<14, id: \.self) { i in

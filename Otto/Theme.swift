@@ -1,15 +1,20 @@
 import SwiftUI
 
 /// Otto's contact photo everywhere he appears: the same 3D orange face as the conversations list and
-/// the thread's header. Typing shows as working, sleeping as asleep; the face draws its own blink and Zs,
-/// and holds still under Reduce Motion.
+/// the thread's header. Typing shows as working, sleeping as asleep, talking to it as listening; a reply landing
+/// is a happy beat and a send that fails a moment's failed look. The face draws its own blink and Zs, and
+/// cross-fades instead of moving under Reduce Motion.
 struct OttoAvatar: View {
     var size: CGFloat = 44
     var thinking = false
     var asleep = false
-    /// Bumped from outside for a hop (a reply landed) or a beat of joy (a job merged).
+    /// You're talking to it: a voice note recording, dictation, a talk or a call.
+    var listening = false
+    /// Bumped from outside for a hop (a reply landed) or a beat of joy (a job merged); both smile.
     var hops = 0
     var joys = 0
+    /// Bumped when a send didn't go through.
+    var fails = 0
     /// On its own, not inside a button: a tap makes it hop and smile, with a light tap back.
     var pokeable = false
     /// Off where there's no room above it (the header, right under the status bar): the beat pops in place instead of hopping.
@@ -20,7 +25,8 @@ struct OttoAvatar: View {
 
     var body: some View {
         // Small faces play cached frames; large ones render live, for the eye transitions.
-        FaceView(look: look ?? .otto.with(asleep ? .asleep : thinking ? .working : .rest), size: size, live: size > 32, joys: joys + pokes)
+        FaceView(look: look ?? .otto.with(asleep ? .asleep : thinking ? .working : .rest), size: size, live: size > 32, joys: hops + joys + pokes,
+                 listening: listening, fails: fails)
             .frame(width: size, height: size)
             .hop(hops: hops, joys: joys + pokes, size: size, roomAbove: roomAbove)
             .contentShape(.circle)
