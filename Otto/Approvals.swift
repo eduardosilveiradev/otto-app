@@ -407,10 +407,12 @@ struct ApprovalSheet: View {
                 }
             }
             // What's left to scroll is what sits under the bar. A sheet that fits, or one scrolled to its end, has
-            // none, so its last row isn't faded; one with more below fades it as it goes under the buttons.
+            // none, so its last row isn't faded; one with more below fades it as it goes under the buttons. Less the
+            // list's own blank margin under its last section (17pt, measured), so the fade starts when the row does.
+            // ponytail: 17 measured at the default text size; where the system's margin differs, a few points early or late.
             // Clamped here, so the sheet redraws only over those last 36pt, not on every frame of a scroll.
             .onScrollGeometryChange(for: Double.self) { g in
-                min(max((g.contentSize.height + g.contentInsets.bottom - g.containerSize.height - g.contentOffset.y) / 36, 0), 1)
+                min(max((g.contentSize.height + g.contentInsets.bottom - g.containerSize.height - g.contentOffset.y - 17) / 36, 0), 1)
             } action: { _, f in fade = f }
             // "Approved", not "Paid": the Mac has the go-ahead; the payment itself is Otto's to report in the chat.
             // The amount the way the sheet writes it ("€17.00"), not the server's "17.00 EUR".
