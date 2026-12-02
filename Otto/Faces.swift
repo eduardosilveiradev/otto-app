@@ -422,8 +422,11 @@ enum Think {
     var moving: Bool { link != nil || back != nil || passing }
     /// Everything has settled and nothing is waiting to move: a cached face goes back to its frames (FaceUIView).
     var onRest: (() -> Void)?
-    /// Up for a cached face's move (FaceUIView.lift): its first and last frames show with the views'.
-    var handsOver = false
+    /// Up for a cached face's move (FaceUIView.lift). `onShown` runs once its first frame is on screen, so the cached
+    /// frame under it can go; `onRest`, once its last one is. With `inStep` the first frame shows with the views'
+    /// instead (a change of pose, where the cached frame under it has already changed).
+    var handsOver = false, inStep = false
+    var onShown: (() -> Void)?
     private var presented = false
     /// Under Reduce Motion a change cross-fades instead of moving: called just before the new face is drawn.
     var fade: () -> Void = {}
@@ -748,10 +751,13 @@ enum Think {
         u.n = busy && !handsOver ? motionSamples : 4   // a small face is cheap at full quality, and shows every jag without it
         u.res = Float(drawableSize.width)
         FaceGPU.encode(u, into: drawable.texture, on: buffer)
-        // A cached face drawn live for a move presents its first and last frames in step with its views, so the hand-over
-        // either way is one frame; the ones between go as usual, off the main thread's back.
-        presentsWithTransaction = handsOver && (!busy || !presented)
+        // A cached face drawn live for a move: it's laid over its frame, and that frame goes once the first live one is
+        // on screen and comes back once the last one is, the same picture both times, so nothing waits on the GPU. Only
+        // a change of pose shows its first frame in step with the views.
+        let first = !presented
         presented = true
+        presentsWithTransaction = handsOver && first && inStep
+        let shownLater = handsOver && first && !inStep, restLater = handsOver && !busy
         if !presentsWithTransaction { buffer.present(drawable) }
         inFlight = true
         let start = CACurrentMediaTime()
@@ -762,15 +768,21 @@ enum Think {
                     self.inFlight = false
                     if busy, CACurrentMediaTime() - start > 0.024 { self.motionSamples = 1 }
                     if self.redraw { self.draw() }
+                    // About two frames on, that frame is on screen: the cached frame under it can go, or come back.
+                    guard shownLater || restLater else { return }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.034) { [weak self] in
+                        MainActor.assumeIsolated {
+                            guard let self else { return }
+                            if shownLater { self.onShown?() }
+                            if restLater, !self.moving { self.onRest?() }
+                        }
+                    }
                 }
             }
         }
         buffer.commit()
-        if presentsWithTransaction { buffer.waitUntilScheduled(); drawable.present() }
-        if !busy {
-            link?.invalidate(); link = nil
-            if back == nil, !passing { onRest?() }
-        }
+        if presentsWithTransaction { buffer.waitUntilScheduled(); drawable.present(); onShown?() }
+        if !busy { link?.invalidate(); link = nil }
     }
 }
 
@@ -825,7 +837,8 @@ final class FaceUIView: UIView {
         let was = shown, sameFace = was?.live == true && live && was?.size == size
         // A cached face's change of pose is drawn live, from the pose it shows (move). In Low Power Mode and under Reduce
         // Motion its new frames cross-fade in instead (a live face fades its own, LiveFaceLayer.fade).
-        let moves = lively && !live && was?.live == false && was?.size == size && visible
+        // Only the same face in a new pose moves (not another pip's, nor a recoloured one: those just change).
+        let moves = lively && !live && was?.live == false && was?.size == size && visible && was?.look.with(look.state) == look
         if !lively, !live, was?.look != nil, was?.look != look { crossFade() }
         if !moves { drop() }
         shown = (look, size, live, drift, listening)
@@ -837,8 +850,7 @@ final class FaceUIView: UIView {
         bodyLayer.position = CGPoint(x: size / 2, y: size * bodyLayer.anchorPoint.y)
         if live { startLive(look, size: size, sameFace: sameFace) } else {
             stopLive()
-            // The same face in a new pose (not another pip's, nor a recoloured one: those just change).
-            if moves, let was, was.look != look, was.look.with(look.state) == look { move(from: was.look) { $0.show(look) } }
+            if moves, let was, was.look != look { move(from: was.look) { $0.show(look) } }
             loadFrames(look, size: size)
         }
         buildBadge()
@@ -894,18 +906,19 @@ final class FaceUIView: UIView {
     private func move(from look: FaceLook? = nil, _ f: (LiveFaceLayer) -> Void) {
         if let liveLayer { f(liveLayer); return }
         guard lively, visible, let s = shown, !s.live else { return }
-        let l = mover ?? lift(look ?? s.look)
+        let l = mover ?? lift(look ?? s.look, inStep: look != nil)
         f(l)
         if !l.moving, !thinks { land() }
     }
 
-    /// A cached face handed to a live layer standing in `look`, as its frame shows it. The live layer presents with the
-    /// views, so its first frame and the frame's hiding land together.
-    private func lift(_ look: FaceLook) -> LiveFaceLayer {
+    /// A cached face handed to a live layer standing in `look`, as its frame shows it, laid over that frame until its
+    /// first frame is on screen. `inStep`: a change of pose, whose cached frame has already changed under it, so the
+    /// first live frame shows with the views and the frame goes at once.
+    private func lift(_ look: FaceLook, inStep: Bool) -> LiveFaceLayer {
         let l = LiveFaceLayer(), size = shown?.size ?? 0
         CATransaction.begin(); CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        l.handsOver = true
+        l.handsOver = true; l.inStep = inStep
         l.lively = false   // no blinks of its own: it's only up for a move
         l.seen = { [weak self] in self?.visible ?? false }
         l.frame = CGRect(x: 0, y: 0, width: size, height: size)
@@ -913,12 +926,17 @@ final class FaceUIView: UIView {
         l.drawableSize = CGSize(width: size * scale, height: size * scale)
         l.place(look, across: across)
         bodyLayer.addSublayer(l)
+        mover = l
+        l.onShown = { [weak self, weak l] in
+            guard let self, let l, self.mover === l else { return }
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            self.imageLayer.isHidden = true
+            CATransaction.commit()
+            self.imageLayer.removeAnimation(forKey: "blink")
+        }
         l.onScreen(true)
         // Thinking, it stays up between corners: a settled live layer draws nothing, and lifting costs a new layer.
-        l.onRest = { [weak self] in if self?.thinks == false { self?.land() } }
-        imageLayer.isHidden = true
-        imageLayer.removeAnimation(forKey: "blink")
-        mover = l
+        l.onRest = { [weak self, weak l] in if let self, self.mover === l, !self.thinks { self.land() } }
         return l
     }
 
@@ -930,7 +948,7 @@ final class FaceUIView: UIView {
         CATransaction.begin(); CATransaction.setDisableActions(true)
         imageLayer.contents = across ? f.across : f.rest
         imageLayer.isHidden = false
-        l.onRest = nil; l.onScreen(false); l.removeFromSuperlayer()
+        l.onRest = nil; l.onShown = nil; l.onScreen(false); l.removeFromSuperlayer()
         CATransaction.commit()
         mover = nil
         animateBlink()
@@ -940,7 +958,7 @@ final class FaceUIView: UIView {
     private func drop() {
         guard let l = mover else { return }
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        l.onRest = nil; l.onScreen(false); l.removeFromSuperlayer()
+        l.onRest = nil; l.onShown = nil; l.onScreen(false); l.removeFromSuperlayer()
         imageLayer.isHidden = false
         across = false
         if let f = frames { imageLayer.contents = f.rest }
@@ -1071,7 +1089,9 @@ final class FaceUIView: UIView {
         guard let s = shown, s.look.solid == .sphere, lively, window != nil else { return }
         let seed = Idle.seed(s.look)
         if thinks {
-            think(Think.now(CACurrentMediaTime(), seed: seed))
+            // Into the corner the clock is on, without replaying that visit's stop or narrowing.
+            let v = Think.now(CACurrentMediaTime(), seed: seed)
+            think(Think.Visit(at: v.at, across: v.across, up: nil, narrow: nil))
             idle = Task { [weak self] in
                 var t = CACurrentMediaTime()
                 while !Task.isCancelled {
