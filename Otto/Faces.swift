@@ -233,8 +233,10 @@ enum FaceCache {
 
 /// Otto's idle life at rest, so it never sits still. Now and then one small move from a weighted set: most often a
 /// look (the head turns 15° to 25° to a side or up and the eyes go with it, held, then back; sometimes a second look
-/// first), then a squash (8% wider and shorter, back with a little overshoot, the eyes narrowing), and rarely a deep
-/// look almost in profile (40° to 55°), a look down as if reading, a contented squint, a wink, or eyes wide or small.
+/// first), then a squash (8% wider and shorter, back with a little overshoot), and rarely a deep look (30° to 38° to a
+/// side, or 28° to 32° down), a look down as if reading, a wink, or eyes wide. The eyes always stay long: no turn takes
+/// either eye under 80% of its resting height on screen (past 38° to the side the far eye slips round the sphere, past
+/// 20° up both flatten), and nothing shrinks them.
 /// Ordinary resting in between: one move in each 8 s slot, starting somewhere in its first 3 s, so a move is on about
 /// one moment in six and never on a beat. Read off the clock and seeded by the look, so every face of Otto's on
 /// screen (the header's, the card's, a small one in a list) makes the same move at the same moment.
@@ -249,18 +251,16 @@ enum Idle {
     enum Move: Equatable {
         case look(Look, then: Look?)
         case squash
-        /// Both eyes short flat lines, a moment longer than a blink.
-        case squint(hold: Double)
         /// One eye a flat line for a beat.
         case wink(left: Bool, hold: Double)
-        /// Both eyes clearly larger (over 1) or smaller dots (under 1) for a beat.
+        /// Both eyes clearly larger for a beat, still long.
         case eyes(scale: Float, hold: Double)
 
         var duration: Double {
             switch self {
             case .look(let a, let b): a.out + a.hold + (b.map { $0.out + $0.hold } ?? 0) + a.out
             case .squash: Idle.squashTime
-            case .squint(let hold), .wink(_, let hold): Idle.close + hold + Idle.open
+            case .wink(_, let hold): Idle.close + hold + Idle.open
             case .eyes(_, let hold): 0.3 + hold + 0.25
             }
         }
@@ -289,19 +289,15 @@ enum Idle {
         }
         let move: Move
         switch u(2) {
-        case ..<0.42:   // an ordinary look, to a side or up; one in four goes on across to the other side
+        case ..<0.55:   // an ordinary look, to a side or up; one in four goes on across to the other side
             let first = u(4) < 0.8 ? look(side * deg(15 + 10 * u(5)), 0, 6) : look(0, deg(12 + 8 * u(5)), 6)
             move = .look(first, then: u(8) < 0.25 ? look((first.yaw > 0 ? -1 : 1) * deg(15 + 10 * u(9)), 0, 10) : nil)
-        case ..<0.57: move = .squash
-        case ..<0.65:   // deep, almost in profile; now and then far up or down instead
-            let w = u(4)
-            move = .look(w < 0.7 ? look(side * deg(40 + 15 * u(5)), 0, out: 0.45, 6)
-                         : look(0, (w < 0.85 ? 1 : -1) * deg(30 + 10 * u(5)), out: 0.45, 6), then: nil)
-        case ..<0.73: move = .look(look(side * deg(6 * u(5)), -deg(18 + 8 * u(6)), 7), then: nil)   // down, as if reading
-        case ..<0.81: move = .squint(hold: 0.7 + 0.5 * u(5))
-        case ..<0.89: move = .wink(left: side < 0, hold: 0.35 + 0.2 * u(5))
-        case ..<0.95: move = .eyes(scale: 1.35, hold: 0.5 + 0.4 * u(5))
-        default: move = .eyes(scale: 0.55, hold: 0.5 + 0.4 * u(5))
+        case ..<0.70: move = .squash
+        case ..<0.78:   // deep, well round to a side; now and then far down instead
+            move = .look(u(4) < 0.7 ? look(side * deg(30 + 8 * u(5)), 0, out: 0.45, 6) : look(0, -deg(28 + 4 * u(5)), out: 0.45, 6), then: nil)
+        case ..<0.86: move = .look(look(side * deg(6 * u(5)), -deg(18 + 8 * u(6)), 7), then: nil)   // down, as if reading
+        case ..<0.94: move = .wink(left: side < 0, hold: 0.35 + 0.2 * u(5))
+        default: move = .eyes(scale: 1.35, hold: 0.5 + 0.4 * u(5))
         }
         return (at, move)
     }
@@ -320,9 +316,9 @@ enum Idle {
     private static let tour = UserDefaults.standard.bool(forKey: "idleTour")
     private static func toured(after t: Double) -> (at: Double, move: Move) {
         let l = { (yaw: Double, pitch: Double) in Look(yaw: deg(yaw), pitch: deg(pitch), out: 0.42, hold: 1.0) }
-        let all: [Move] = [.look(l(-20, 0), then: nil), .squash, .look(l(50, 0), then: nil), .look(l(0, -22), then: nil),
-                           .squint(hold: 0.9), .wink(left: true, hold: 0.45), .eyes(scale: 1.35, hold: 0.7),
-                           .eyes(scale: 0.55, hold: 0.7), .look(l(0, 18), then: l(22, 0)), .look(l(0, 35), then: nil)]
+        let all: [Move] = [.look(l(-20, 0), then: nil), .squash, .look(l(-38, 0), then: nil), .look(l(0, -22), then: nil),
+                           .wink(left: true, hold: 0.45), .eyes(scale: 1.35, hold: 0.7), .look(l(0, 18), then: l(22, 0)),
+                           .look(l(0, -32), then: nil)]
         let k = Int(t / 4) + 1
         return (Double(k) * 4, all[k % all.count])
     }
@@ -413,7 +409,7 @@ enum Think {
     /// Every change of pose: there in about 300 ms, about 5% past, and back. (A spring of duration d and bounce 0.3 first
     /// reaches its target at 0.52 d.)
     static let change = Spring(duration: 0.58, bounce: 0.3)
-    /// Idle life's lids: both eyes narrowing (the squash) or closing to flat lines (the squint), then open again.
+    /// Both eyes narrowing for a moment while Otto thinks (Think), then open again.
     private var lid: (at: CFTimeInterval, amount: Float, close: Double, hold: Double, open: Double)?
     private static let blinkTime: CFTimeInterval = 0.24
     /// Otto thinking in its other corner (Think) now, so a cached face settles on that corner's frame.
@@ -435,8 +431,11 @@ enum Think {
     var lively = true
     /// Whether anyone can see it right now (the app in front, nothing fading it out); idle life waits for that.
     var seen: () -> Bool = { true }
-    /// Quiet hours: the lids rest this far down (0–1) between blinks.
-    var drowse: Float = 0 { didSet { if drowse != oldValue { draw() } } }
+    /// Quiet hours: a calmer resting face, never a half-shut stare (home). Coming or going while it rests, it travels
+    /// there; a look under way comes back to it by itself.
+    var drowse = false {
+        didSet { if drowse != oldValue, lastLook?.state == .rest, to != nil, !passing, back == nil { tween(to: home) } }
+    }
 
     /// Quiet hours, when a resting face is drowsy. ponytail: a fixed 23:00–07:00 local window; the server's own
     /// (access.json `quietHours`) isn't on the app's wire, so read it from there once it is.
@@ -492,6 +491,13 @@ enum Think {
             u.e0 = SIMD4(-0.26, 0.1, 0, 0.12); u.e1 = SIMD4(0.26, 0.1, 0, 0.12); u.er = SIMD2(0.11, 0.11)
             u.pose += SIMD3(-0.04, 0.1, 0.3)
         }
+        // Drowsy: the same long eyes, 3 units lower and 8% narrower (radius into length, so just as tall), and the head
+        // tilted a little toward asleep's. A pose like any other, so every move to or from it travels.
+        if drowse, look.state == .rest {
+            u.pose.z -= 0.06
+            u.e0.y -= 0.06; u.e1.y -= 0.06
+            u.e0.w += u.er.x * 0.08; u.e1.w += u.er.y * 0.08; u.er *= 0.92
+        }
         return Pose(u: u)
     }
 
@@ -509,10 +515,7 @@ enum Think {
                 return u
             }
             hold(turned(first), spring: first.out, for: first.hold, then: second.map { (turned($0), $0.out, $0.hold) }, back: first.out)
-        case .squash:   // the eyes narrow while the body squashes (FaceUIView)
-            lid = (CACurrentMediaTime(), 0.4, 0.14, 0.08, 0.33); run()
-        case .squint(let h):   // closed to short flat lines, a blink held
-            lid = (CACurrentMediaTime(), 1, Idle.close, h, Idle.open); run()
+        case .squash: break   // the body squashes (FaceUIView.play), the eyes with it, still long
         case .wink(let left, let h):
             // One eye a short flat line: wider than tall, which the eye's own radius and a negative half length draw.
             var u = home.u
@@ -520,8 +523,7 @@ enum Think {
             hold(u, spring: Idle.close, for: h, back: Idle.open)
         case .eyes(let scale, let h):
             var u = home.u
-            u.er *= scale
-            if scale < 1 { u.e0.w = 0; u.e1.w = 0 } else { u.e0.w *= 1.2; u.e1.w *= 1.2 }   // small: round dots
+            u.er *= scale; u.e0.w *= 1.2; u.e1.w *= 1.2
             hold(u, spring: 0.3, for: h, back: 0.25)
         }
     }
@@ -667,7 +669,7 @@ enum Think {
         blinkTimer = Task { [weak self] in
             var n = 0
             while !Task.isCancelled {
-                let drowsy = (self?.drowse ?? 0) > 0
+                let drowsy = self?.drowse ?? false
                 try? await Task.sleep(for: .seconds(Double.random(in: 2.6...5.4) * (drowsy ? 1.6 : 1)))
                 guard let self else { return }
                 guard !Task.isCancelled, self.seen(), !self.passing, self.lastLook?.state != .needs, self.to?.u.arc == 0 else { continue }
@@ -736,8 +738,7 @@ enum Think {
             v.bend = !isArc ? 1 : out ? from.u.bend * (1 - q) : q
         }
         let blinking = blink >= 0 && blink < 1
-        v.b = max(close, v.arc == 0 ? max(drowse, blinking ? sin(.pi * blink) : 0, lids) : 0)
-        if drowse > 0 { v.pose += SIMD3(0.08, 0, -0.06) }   // drowsy: the head droops a little, toward asleep's tilt
+        v.b = max(close, v.arc == 0 ? max(blinking ? sin(.pi * blink) : 0, lids) : 0)
         return (Pose(u: v, close: close), t < settle || blinking || lidding)
     }
 
@@ -873,6 +874,7 @@ final class FaceUIView: UIView {
         l.frame = CGRect(x: 0, y: 0, width: size, height: size)
         l.contentsScale = scale
         l.drawableSize = CGSize(width: size * scale, height: size * scale)
+        l.drowse = LiveFaceLayer.drowsy && look.state == .rest   // before show, so a change of pose heads for the night face
         l.show(look, listening: shown?.listening ?? false)
         if !sameFace { l.onScreen(window != nil) }
     }
@@ -1020,7 +1022,7 @@ final class FaceUIView: UIView {
         let drowsy = LiveFaceLayer.drowsy && shown.look.state == .rest
         if let l = liveLayer {
             l.calm = !lively   // Low Power Mode and Reduce Motion: a change cross-fades
-            l.drowse = drowsy ? 0.55 : 0   // a look, not motion: under Reduce Motion too
+            l.drowse = drowsy   // a look, not motion: under Reduce Motion too
             if l.lively != lively { l.lively = lively; l.onScreen(window != nil) }
         }
         guard !calm else { return }
@@ -1117,11 +1119,10 @@ final class FaceUIView: UIView {
         }
     }
 
-    /// One idle move, drawn live at every size (LiveFaceLayer.idle); the squash squashes the body too.
+    /// One idle move, drawn live at every size (LiveFaceLayer.idle); the squash only squashes the body.
     private func play(_ m: Idle.Move) {
         guard let s = shown else { return }
-        move { $0.idle(m) }
-        guard case .squash = m else { return }
+        guard case .squash = m else { move { $0.idle(m) }; return }
         // 8% wider and shorter, standing where it sat, and back past it a little before it settles.
         let d = Idle.squashTime, times: [NSNumber] = [0, 0.22, 0.55, 0.8, 1]
         for (key, values) in [("transform.scale.x", [0, 0.08, -0.025, 0.008, 0]), ("transform.scale.y", [0, -0.08, 0.025, -0.008, 0]),
@@ -1433,9 +1434,10 @@ struct TypingDots: UIViewRepresentable {
 #if DEBUG
 /// The one runnable check for idle life: an hour of Idle's schedule for a few looks. Moves never overlap and start 5
 /// to 11 s apart, a move is on about one moment in six, every kind turns up, ordinary turns stay within 15° to 25° and
-/// deep ones within 40° to 55°, and a face that starts watching late gets the same moves as one that watched all
-/// along. Then an hour of Think's: corners alternate, holds vary around 1.3 s, stops and narrowings stay in their
-/// share and place, and late faces agree there too.
+/// deep ones within 28° to 38°, no turn goes past where an eye stays 80% of its resting height (38° to a side, 20° up,
+/// 32° down), no move makes the eyes smaller, and a face that starts watching late gets the same moves as one that
+/// watched all along. Then an hour of Think's: corners alternate, holds vary around 1.3 s, stops and narrowings stay in
+/// their share and place, and late faces agree there too.
 /// Run with `-idleCheck`; it asserts and prints "idle check ok".
 enum IdleCheck {
     static func run() {
@@ -1455,17 +1457,18 @@ enum IdleCheck {
                 switch m {
                 case .look(let a, let b):
                     for l in [a] + (b.map { [$0] } ?? []) {
+                        // Measured on the renderer: past these an eye drops under 80% of its resting height on screen.
+                        assert(abs(l.yaw) <= 38 * d && l.pitch <= 20 * d && l.pitch >= -32 * d, "a look of \(l.yaw / d)°, \(l.pitch / d)°")
                         let turn = max(abs(l.yaw), abs(l.pitch))
-                        assert(turn <= 26 * d || (turn >= 30 * d && turn <= 55 * d), "a look of \(turn / d)°")
-                        kinds.insert(abs(l.yaw) >= 40 * d ? "deep" : l.pitch < 0 && abs(l.yaw) < 7 * d ? "down" : "look")
+                        assert(turn <= 26 * d || turn >= 28 * d, "a look of \(turn / d)°, between ordinary and deep")
+                        kinds.insert(turn >= 28 * d ? "deep" : l.pitch < 0 && abs(l.yaw) < 7 * d ? "down" : "look")
                     }
                 case .squash: kinds.insert("squash")
-                case .squint: kinds.insert("squint")
                 case .wink: kinds.insert("wink")
-                case .eyes(let k, _): kinds.insert(k > 1 ? "wide" : "small")
+                case .eyes(let k, _): assert(k > 1, "eyes \(k)× their size"); kinds.insert("wide")
                 }
             }
-            assert(kinds == ["look", "deep", "down", "squash", "squint", "wink", "wide", "small"], "missing kinds: \(kinds)")
+            assert(kinds == ["look", "deep", "down", "squash", "wink", "wide"], "missing kinds: \(kinds)")
             let late = Idle.next(after: moves[200].at - 0.01, seed: seed)
             assert(late.at == moves[200].at && late.move == moves[200].move, "a late face disagrees")
 
