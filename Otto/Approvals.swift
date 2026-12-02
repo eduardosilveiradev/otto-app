@@ -378,6 +378,8 @@ struct ApprovalSheet: View {
     /// Paid: the decision has gone to the Mac, and the receipt prints before the sheet closes.
     /// `-receiptDemo`: straight to the receipt, for recordings (Face ID can't be tapped in the simulator).
     @State private var paid = ProcessInfo.processInfo.arguments.contains("-receiptDemo")
+    /// How much of the bar's fade shows: none while nothing lies under the bar, all of it once 36pt does.
+    @State private var fade = 0.0
 
     var body: some View {
         NavigationStack {
@@ -404,6 +406,14 @@ struct ApprovalSheet: View {
                     Section { Text(failed).foregroundStyle(Color.redInk).font(.footnote) }
                 }
             }
+            // What's left to scroll is what sits under the bar. A sheet that fits, or one scrolled to its end, has
+            // none, so its last row isn't faded; one with more below fades it as it goes under the buttons. Less the
+            // list's own blank margin under its last section (17pt, measured), so the fade starts when the row does.
+            // ponytail: 17 measured at the default text size; where the system's margin differs, a few points early or late.
+            // Clamped here, so the sheet redraws only over those last 36pt, not on every frame of a scroll.
+            .onScrollGeometryChange(for: Double.self) { g in
+                min(max((g.contentSize.height + g.contentInsets.bottom - g.containerSize.height - g.contentOffset.y - 17) / 36, 0), 1)
+            } action: { _, f in fade = f }
             // "Approved", not "Paid": the Mac has the go-ahead; the payment itself is Otto's to report in the chat.
             // The amount the way the sheet writes it ("€17.00"), not the server's "17.00 EUR".
             .navigationTitle(paid ? "Approved" : request.payment.map { "Pay \($0.money($0.total))" } ?? request.title)
@@ -502,7 +512,7 @@ struct ApprovalSheet: View {
                 .padding(.horizontal, 16).padding(.vertical, 12)
                 }
                 }
-                .bottomBarFade()
+                .bottomBarFade(fade)
             }
         }
         .interactiveDismissDisabled()
