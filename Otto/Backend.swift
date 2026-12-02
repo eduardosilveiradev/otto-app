@@ -450,9 +450,26 @@ final class MockBackend: OttoBackend {
     func file(_ id: String) async -> Data? {
         #if DEBUG
         if id == "demo-study" { return try? JSONEncoder().encode(StudySet.demo) }
+        if id.hasPrefix("demo-voice") { return Self.demoClip(id) }
         #endif
         return nil
     }
+    #if DEBUG
+    /// The sample threads' voice notes: a few seconds of a very quiet hum that swells like speech, as WAV, so the
+    /// notes show a length and bars the way real ones do (with no clip they drew a dotted line and no length).
+    private static func demoClip(_ id: String) -> Data {
+        let rate = 8000, n = rate * (id.hasSuffix("me") ? 7 : 5), phase = Double(id.count)
+        var d = Data("RIFF".utf8)
+        func put<T: FixedWidthInteger>(_ v: T) { withUnsafeBytes(of: v.littleEndian) { d.append(contentsOf: $0) } }
+        put(UInt32(36 + n * 2)); d.append(contentsOf: "WAVEfmt ".utf8); put(UInt32(16)); put(UInt16(1)); put(UInt16(1))
+        put(UInt32(rate)); put(UInt32(rate * 2)); put(UInt16(2)); put(UInt16(16)); d.append(contentsOf: "data".utf8); put(UInt32(n * 2))
+        for i in 0..<n {
+            let t = Double(i) / Double(n) * 22
+            put(Int16(200 * (0.2 + 0.8 * abs(sin(t * 1.9 + phase) * sin(t * 0.43 + phase * 2))) * sin(Double(i) * 0.17)))
+        }
+        return d
+    }
+    #endif
     #if DEBUG
     func pipRequest(_ method: String, _ path: String, query: [URLQueryItem], body: Data?) async -> PipResponse? {
         PipFixture.respond(method, path, query: query, body: body)

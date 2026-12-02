@@ -184,7 +184,7 @@ private struct Page<Hero: View, Content: View, Footer: View>: View {
                     VStack(spacing: 10) {
                         Text(title).font(size: 28, weight: .bold, relativeTo: .title).multilineTextAlignment(.center)
                             .accessibilityAddTraits(.isHeader)
-                        Text(line).font(size: 16, relativeTo: .callout).foregroundStyle(.secondary)
+                        Text(line).font(size: 16, relativeTo: .callout).foregroundStyle(Color.quietInk)
                             .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
                     }
                     if Content.self != EmptyView.self { content.padding(.top, 24) }
@@ -221,7 +221,7 @@ private struct Primary: View {
                 if busy { ProgressView().tint(.white) }
             }
             .font(size: 17, weight: .semibold, relativeTo: .headline)
-            .frame(maxWidth: .infinity).frame(minHeight: 36)
+            .frame(maxWidth: .infinity)
         }
         // The one button that moves on is the system's blue; orange never fills a button.
         .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).controlSize(.large)
@@ -236,7 +236,9 @@ private struct Secondary: View {
         Button(label, action: action)
             .font(size: 15, weight: .medium, relativeTo: .subheadline)
             .foregroundStyle(.secondary)
-            .frame(minHeight: 44)
+            // As tall as its words, 44pt to tap: up across the 6pt to the button and no further, the rest down.
+            // (At a full 44 it held the page's one button 92pt off the bottom edge.)
+            .padding(.top, 6).padding(.bottom, 18).contentShape(.rect).padding(.top, -6).padding(.bottom, -18)
     }
 }
 

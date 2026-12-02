@@ -422,14 +422,14 @@ struct ApprovalSheet: View {
                 if paid {
                     Button { store.closeApproval(request.id) } label: { Text("Done").frame(maxWidth: .infinity) }
                         .buttonStyle(.borderedProminent).controlSize(.large)
-                        .padding(.horizontal, 20).padding(.vertical, 12)
+                        .padding(.horizontal, 16).padding(.vertical, 12)
                 } else if let tried = unconfirmed {
                     // The first answer may have landed: only the same one can be sent again, never the other.
                     Button { Task { await decide(tried.approve, scope: tried.scope) } } label: {
                         Text(tried.approve ? "Try again: \(approveLabel(tried.scope))" : "Try again: Decline").frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent).controlSize(.large)
-                    .padding(.horizontal, 20).padding(.vertical, 12)
+                    .padding(.horizontal, 16).padding(.vertical, 12)
                 } else {
                 VStack(spacing: 10) {
                 // The Mac holds it for half an hour; Later doesn't stop that clock.
@@ -499,7 +499,7 @@ struct ApprovalSheet: View {
                 .animation(.easeOut(duration: 0.2), value: scope)   // the line under the picker fades in; nothing slides
                 // Back in reach, the line that said it wasn't goes: the answer can be given now.
                 .onChange(of: store.connected) { _, on in if on, failed == Self.outOfReach { failed = nil } }
-                .padding(.horizontal, 20).padding(.vertical, 12)
+                .padding(.horizontal, 16).padding(.vertical, 12)
                 }
                 }
                 .bottomBarFade()
@@ -513,15 +513,15 @@ struct ApprovalSheet: View {
     @ViewBuilder private func paymentRows(_ p: ApprovalRequest.Payment) -> some View {
         Section {
             VStack(alignment: .leading, spacing: 4) {
-                Text(p.money(p.total)).monospacedDigit().font(size: 34, weight: .semibold, relativeTo: .largeTitle)
+                Text(p.money(p.total)).font(size: 34, weight: .semibold, relativeTo: .largeTitle)   // proportional: a tabular 1 leaves a gap at this size
                 Text(p.merchant).font(.headline)
-                if let site = p.site { Text(site).font(.subheadline).foregroundStyle(.secondary) }
+                if let site = p.site { Text(site).font(.subheadline).foregroundStyle(Color.quietInk) }
                 // The card is part of what Face ID approves, so it's with the amount, never under the fade.
                 // In the text colour: it's read before Face ID, so it gets full contrast, not the secondary grey.
                 Label(p.method, systemImage: "creditcard").font(.subheadline)
                     .labelStyle(PlainIcon()).padding(.top, 6)
             }
-            .padding(.vertical, 4)
+            .padding(.bottom, 8)   // the 34pt amount brings its own room above it
             .accessibilityElement(children: .combine)
         }
 
@@ -540,7 +540,7 @@ struct ApprovalSheet: View {
                 HStack(alignment: .firstTextBaseline) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(i.quantity > 1 ? "\(i.quantity) × \(i.name)" : i.name)
-                        if let d = i.detail { Text(d).font(.caption).foregroundStyle(.secondary) }
+                        if let d = i.detail { Text(d).font(.footnote).foregroundStyle(Color.quietInk) }
                     }
                     Spacer(minLength: 8)
                     Text(p.money(i.unit * Double(i.quantity))).monospacedDigit()
@@ -587,15 +587,17 @@ struct ApprovalSheet: View {
     /// call it ("Marta <someone-else@…>" must not read as Marta).
     private func field(_ label: String, _ values: [String]) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(values.count > 3 ? "\(label) · \(values.count)" : label).font(.footnote).foregroundStyle(.secondary)
+            Text(values.count > 3 ? "\(label) · \(values.count)" : label).font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 8) {
             ForEach(Array(values.enumerated()), id: \.offset) { _, v in
                 if let m = v.firstMatch(of: /^\s*(.+?)\s*<([^<>]+)>\s*$/) {
                     // fixedSize: in a list row a long address was cut to one line with an ellipsis instead of wrapping.
                     VStack(alignment: .leading, spacing: 0) {
-                        Text(verbatim: String(m.1)).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        Text(verbatim: String(m.1)).font(.subheadline).foregroundStyle(Color.quietInk).fixedSize(horizontal: false, vertical: true)
                         Text(verbatim: String(m.2)).fixedSize(horizontal: false, vertical: true)
                     }
                 } else { Text(verbatim: v).fixedSize(horizontal: false, vertical: true) }
+            }
             }
         }
         .padding(.vertical, 2)
