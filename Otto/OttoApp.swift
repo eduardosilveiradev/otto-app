@@ -353,6 +353,9 @@ final class OttoStore {
     var animated = false
     /// Otto sleeps while the server is unreachable.
     var asleep = false
+    /// Otto's face wherever it shows: asleep while the Mac can't be reached, needing you while an approval waits
+    /// (put off with Later too), working while a reply is on its way.
+    var ottoFace: FaceState { asleep ? .asleep : !approvals.isEmpty ? .needs : ottoTyping ? .working : .rest }
     /// This phone has no network at all: then that's what's wrong, not the Mac.
     var noNetwork = false
     @ObservationIgnored private let network: NWPathMonitor = { let m = NWPathMonitor(); m.start(queue: .global(qos: .utility)); return m }()
@@ -929,6 +932,8 @@ final class OttoStore {
         #if DEBUG
         // `-spinnerCheck`: the thinking mark's step table and pose maths.
         if ProcessInfo.processInfo.arguments.contains("-spinnerCheck") { OttoThinkingSpinnerCheck.run() }
+        // `-idleCheck`: Otto's idle life schedule (Faces.swift).
+        if ProcessInfo.processInfo.arguments.contains("-idleCheck") { IdleCheck.run() }
         // `-approvalCheck`: the approval clock's rounding, and the forget message's name filter.
         if ProcessInfo.processInfo.arguments.contains("-approvalCheck") { ApprovalCheck.run() }
         // `-helpersCheck`: the helpers frame, the capsule's words and the 6 s a done one stays (Helpers.swift).
