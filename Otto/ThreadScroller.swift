@@ -438,7 +438,8 @@ import SwiftUI
         if abs(view.contentSize.width - view.bounds.width) > 0.5 { view.contentSize.width = view.bounds.width }
         guard abs(old.width - view.bounds.width) > 0.5 || abs(old.height - view.bounds.height) > 0.5 else { return }
         if abs(old.width - view.bounds.width) > 0.5 { reflowing = CACurrentMediaTime() + 0.5 }
-        if abs(old.height - view.bounds.height) > 0.5 { keepShare() }
+        // A real change of size, not the first layout (a share of nothing would put a waiting jump at the end).
+        if old.height > 0, abs(old.height - view.bounds.height) > 0.5 { keepShare() }
         handle(.layoutChanged)
     }
 
@@ -488,8 +489,10 @@ import SwiftUI
 extension ThreadScroller: UIScrollViewDelegate, UIGestureRecognizerDelegate {
     func scrollViewDidScroll(_ v: UIScrollView) {
         guard !moving else { return }
-        // The reader's own scroll (or the system's): the row at the top is the one to hold from now on.
-        if brain.touch == .none, link == nil, !toTop { _ = brain.handle(.moved(distance: distance)) }
+        // The reader's own scroll (or the system's): the row at the top is the one to hold from now on. Not while
+        // a jump waits for its row: that's UIKit placing a thread that has no content yet, which would read as
+        // "at the end" and undo the jump (a cold open from a notification).
+        if brain.touch == .none, link == nil, target == nil, !toTop { _ = brain.handle(.moved(distance: distance)) }
         pickAnchor()
         updateVisibility()
         publish()
