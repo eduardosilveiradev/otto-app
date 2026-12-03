@@ -1026,12 +1026,16 @@ struct Composer: View {
                             guard thread.isOtto else { return }
                             withAnimation(.snappy) { attachments += images.map { Attachment(image: $0) } }
                         }
+                        // One line (38pt) centred in the 40pt row whatever sits beside it: without this the bottom-aligned
+                        // row centred it only while empty, and the send button's 40pt dropped the text 1pt on the first letter.
+                        .frame(minHeight: 40)
                         .transition(.opacity)
                         if !canSend {
                             if thread.isOtto {
                             Button { Task { await recorder.start() } } label: {
-                                Image(systemName: "waveform").frame(width: 36, height: 36)
-                                    .padding(4).contentShape(.rect).padding(-4)   // 44pt to tap, laid out at 36
+                                // 38 tall: a one-line field's height, so it sits where it did beside one before the field took 40.
+                                Image(systemName: "waveform").frame(width: 36, height: 38)
+                                    .padding(4).contentShape(.rect).padding(-4)   // 44pt or more to tap
                             }
                             .tint(.secondary)
                             .accessibilityLabel("Record voice message")
