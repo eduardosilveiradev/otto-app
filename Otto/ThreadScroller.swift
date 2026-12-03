@@ -98,7 +98,11 @@ import SwiftUI
     /// The end of the thread when the finger landed. What arrived or opened under the finger since moved the end,
     /// not the reader: a finger resting at the end lifts at the end, whatever landed below it meanwhile.
     @ObservationIgnored private var endAtTouch: CGFloat?
-    private var settleDistance: CGFloat { min(distance, (endAtTouch ?? maxOffset) - view.contentOffset.y) }
+    /// Only for a follow owed to the finger: a reader who drags down to where the end was, with a reply landed
+    /// below it meanwhile, isn't at the end.
+    private var settleDistance: CGFloat {
+        brain.owed == .none ? distance : min(distance, (endAtTouch ?? maxOffset) - view.contentOffset.y)
+    }
 
     /// `holding`: keeping the row being read still (allowed under a finger: nothing moves for the reader).
     private func set(_ y: CGFloat, holding: Bool = false) {
@@ -162,9 +166,10 @@ import SwiftUI
             // starts where the thread is (pinned allows up to `slack` short of the old end).
             if target == nil { target = .end; left = before - y0; speed = 0 }
             if isEnd { left += maxOffset - before; springs = true }
-        } else if !follows, brain.touch == .none, link == nil, y0 > maxOffset + 0.5 {
+        } else if !follows, brain.touch == .none, link == nil, !reduceMotion, y0 > maxOffset + 0.5 {
             // Just short of the end and not pinned, the end came up past the reader (the thinking bubble went):
-            // it glides there rather than being pulled in.
+            // it glides there rather than being pulled in. Under Reduce Motion UIKit pulls it in, with no travel.
+            // Either way it ends at the end, so it's pinned from there (`land`, or the scroll UIKit reports).
             target = .end; left = maxOffset - y0; speed = 0; springs = true
         }
         // The room a shorter thread needs is lent before UIKit sees the new size: it pulls an offset past the end
@@ -195,6 +200,9 @@ import SwiftUI
             set(view.contentOffset.y + frame.minY - a.top, holding: true)
             anchor = (id, frame.minY)
         }
+        // A jump under way re-aims from where the thread is now: its row moved (a card loading between), or the row
+        // being read did and was held. Otherwise that change would land in one frame.
+        if case .row? = target, link != nil, let t = target, let g = goal(t) { left = g - view.contentOffset.y }
         // A jump waiting for its row (not before the thread has a height: its goal would be clamped to the top).
         if case .row(let t) = target, t == id, old == nil, contentHeight > 0 { follow(.row(id)) }
         if id == watch { updateVisibility() }
@@ -242,12 +250,10 @@ import SwiftUI
     func jump(to id: String) { handle(.jump(id)) }
     /// The way-back button: to the end.
     func endTapped() { handle(.endTapped) }
-    /// To the first new message; if that's the end anyway (it's within reach of the bottom), or it's gone, to the
-    /// end, pinned, so what lands next is followed.
+    /// To the first new message (the machine makes it the end if that's where the message shows, or it's gone).
     func unreadTapped() {
         guard let first = brain.unread?.first else { return }
-        if rows[first] == nil || goal(.row(first)).map({ $0 >= maxOffset - ThreadScroll.slack }) == true { handle(.endTapped) }
-        else { handle(.unreadTapped) }
+        handle(.unreadTapped(atEnd: goal(.row(first)).map { $0 >= maxOffset - ThreadScroll.slack } ?? true))
     }
 
     private func handle(_ e: ThreadScroll.Event) {
