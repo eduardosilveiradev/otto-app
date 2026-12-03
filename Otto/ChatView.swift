@@ -322,7 +322,8 @@ struct ChatView: View {
                     HStack(spacing: 4) {
                         // Nods down when something new lands below you.
                         Image(systemName: "chevron.down")
-                            .font(.system(size: 16, weight: .semibold))
+                            // Grows with the count beside it at larger text sizes (the same 16 pt at the default).
+                            .font(size: 16, weight: .semibold, relativeTo: .subheadline)
                             .symbolEffect(.bounce.down, value: still ? 0 : messages.count)
                         if unread > 0 {
                             Text(unread > 99 ? "99+" : "\(unread)")
@@ -405,7 +406,8 @@ struct ChatView: View {
         // Only the rows laid out, and only what they quote: a whole long thread copied on every message was a
         // hitch that grew with the thread.
         let window = messages.indices.suffix(shown)
-        let quoted = Set(messages[window].compactMap(\.replyTo))
+        let rows: [(offset: Int, element: Message)] = window.map { ($0, messages[$0]) }
+        let quoted = Set(rows.compactMap(\.element.replyTo))
         let byWire = quoted.isEmpty ? [:] : Dictionary(messages.lazy.filter { quoted.contains($0.wireID) }.map { ($0.wireID, $0) },
                                                        uniquingKeysWith: { a, _ in a })
         let names = authorNames, lastMine = self.lastMine
@@ -420,7 +422,7 @@ struct ChatView: View {
             // Not lazy: rows materialised lazily went blank while UIKit animated the
             // thread's frame with the keyboard. A chat is short enough to lay out whole.
             VStack(spacing: 0) {
-                ForEach(window.map { (offset: $0, element: messages[$0]) }, id: \.element.id) { i, m in
+                ForEach(rows, id: \.element.id) { i, m in
                     let prev = i > 0 ? messages[i - 1] : nil
                     let next = i + 1 < messages.count ? messages[i + 1] : nil
                     let newBlock = prev.map { m.date.timeIntervalSince($0.date) > 3600 } ?? true
@@ -550,9 +552,9 @@ struct ChatView: View {
         .ignoresSafeArea(.container)
         // After this update's other handlers have run, so they all still see a burst as one.
         .onChange(of: messages.count, initial: true) { old, n in
-            // Reading up the thread, the pages above stay laid out: the window grows with what lands rather than
-            // sliding up past the reader (rows going off the top, and the reader's row with them, near the top).
-            if !scroller.pinned, n > old { shown += n - old }
+            // Unless the thread is following, the pages above stay laid out: the window grows with what lands
+            // rather than sliding up past the reader, or under a finger (rows going off the top move the rest).
+            if !scroller.following, n > old { shown += n - old }
             Task { counted.rows = n }
         }
         .onChange(of: messages.last?.id, initial: true) { reportAppended() }
