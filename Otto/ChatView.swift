@@ -2884,6 +2884,7 @@ struct TodoBubble: View {
     /// The last list there was: the bubble can outlast it by a moment (ThinkingShow's minimum) on its way out.
     @State private var last: [TodoItem] = []
     @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -2892,7 +2893,8 @@ struct TodoBubble: View {
         }
         .foregroundStyle(.secondary)
         .padding(.horizontal, 14).padding(.vertical, 12)
-        .frame(maxWidth: 284, alignment: .leading)
+        // The prototype's width; at the accessibility sizes the whole row, as a message's bubble takes.
+        .frame(maxWidth: type.isAccessibilitySize ? .infinity : 284, alignment: .leading)
         .background(BubbleShape(mine: false, tail: true).fill(.incomingBubble))
         .frame(maxWidth: .infinity, alignment: .leading)
         // Under Reduce Motion the rows change at once; this would otherwise override the thread's nil.
@@ -2912,7 +2914,8 @@ struct TodoWindow: View {
     /// The window's first row as last laid out, to tell a short step from a long hop.
     @State private var was = 0
     @ScaledMetric(relativeTo: .footnote) private var row: CGFloat = 18
-    @ScaledMetric(relativeTo: .footnote) private var gap: CGFloat = 5
+    /// TodoList's own spacing: the pitch the window steps by is a row and this.
+    private let gap: CGFloat = 5
     @Environment(\.accessibilityReduceMotion) private var still
 
     /// The window's first row: one above the to-do in progress (or the last done), clamped to the list.
@@ -2979,6 +2982,9 @@ struct TodoWindow: View {
             }
             .font(size: 12, weight: .medium, relativeTo: .caption)
             .foregroundStyle(.secondary)
+            // Whole, and no bigger than bar text: past that it took the rows' room.
+            .fixedSize()
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             .frame(height: row)
             // 44pt to tap without growing the bubble: the area reaches into its padding and the gap above it.
             .padding(.vertical, 13).padding(.horizontal, 10).contentShape(.rect).padding(.vertical, -13).padding(.horizontal, -10)

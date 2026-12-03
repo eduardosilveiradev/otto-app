@@ -208,9 +208,9 @@ Bun.serve({
     }
     if (p === '/app/brief') return Response.json({ asOf: new Date().toISOString(), events: [], inbox: [], bulk: 0, loops: [], triggers: [] })
     if (p === '/app/settings') return Response.json({ toggles: [] })
+    if (p === '/test/turn') { void turn(Number(u.searchParams.get('todos') ?? 9), Number(u.searchParams.get('bubbles') ?? 1), Number(u.searchParams.get('compose') ?? process.env.COMPOSE_MS ?? 900)); return Response.json({ ok: true }) }
     if (old) return new Response('not found', { status: 404 })
     if (p === '/app/approvals') return Response.json([...approvals.values()])
-    if (p === '/test/turn') { void turn(Number(u.searchParams.get('todos') ?? 9), Number(u.searchParams.get('bubbles') ?? 1), Number(u.searchParams.get('compose') ?? process.env.COMPOSE_MS ?? 900)); return Response.json({ ok: true }) }
     if (p === '/test/working') { for (const ws of sockets) { ws.send(JSON.stringify({ type: 'typing', on: true })); ws.send(JSON.stringify({ type: 'status', text: 'Reading your mail' })) }; return Response.json({ ok: true }) }
     if (p === '/test/browser') { browsing = true; held = false; for (const ws of sockets) ws.send(browserFrame()); return Response.json({ ok: true }) }
     if (p === '/app/browser/hold') { held = (await req.json() as { hold: boolean }).hold === true; for (const ws of sockets) ws.send(browserFrame()); return Response.json({ held }) }
