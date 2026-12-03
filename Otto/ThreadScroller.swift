@@ -34,7 +34,7 @@ import SwiftUI
     /// Rows by id, in the content's coordinates, as SwiftUI last laid them out.
     @ObservationIgnored private var rows: [String: CGRect] = [:]
     /// The row being read when the thread isn't pinned: its top in the content, held where it is on screen.
-    @ObservationIgnored private var anchor: (id: String, top: CGFloat)?
+    @ObservationIgnored private var anchor: (id: String, top: CGFloat, share: CGFloat)?
     /// Our own offset change is in progress (so didScroll doesn't read it as the reader's).
     @ObservationIgnored private var moving = false
     @ObservationIgnored private var pagingPaused = false
@@ -104,12 +104,16 @@ import SwiftUI
         brain.owed == .none ? distance : min(distance, (endAtTouch ?? maxOffset) - view.contentOffset.y)
     }
 
+    /// Rows grow on the follow spring right now: following, and not just opened or reflowing (then they change at
+    /// once and the end is kept in the same frame). Read when a change is made, so a finger that landed since counts.
+    var springsRows: Bool { following && CACurrentMediaTime() >= reflowing }
+
     /// `holding`: keeping the row being read still (allowed under a finger: nothing moves for the reader).
     private func set(_ y: CGFloat, holding: Bool = false) {
         slack()
         guard abs(view.contentOffset.y - y) > 0.01 else { return }
         #if DEBUG || SCROLLLAB
-        if !holding, brain.touch != .none { fought += 1 }
+        if !holding, touches > 0 || brain.touch != .none { fought += 1 }
         #endif
         moving = true
         view.contentOffset.y = y
@@ -120,7 +124,7 @@ import SwiftUI
     /// than it), the offset sits past the new end for a moment. UIKit pulls an offset like that straight back
     /// inside the content, which was a one-frame jump, so the room is lent as extra inset until the spring lands.
     private func slack() {
-        let want = cover + (isEnd ? max(0, -left) : 0)
+        let want = cover + max(isEnd ? max(0, -left) : 0, heldRoom)
         guard abs(view.contentInset.bottom - want) > 0.01 else { return }
         moving = true   // UIKit may pull the offset back inside: ours, not the reader's
         view.contentInset.bottom = want
@@ -140,6 +144,9 @@ import SwiftUI
     /// Until then the content is reflowing (a new text size, a rotation): every row moves at once, so a pinned
     /// thread stays at the end in each frame rather than springing there, and a reader's row is held.
     @ObservationIgnored private var reflowing: CFTimeInterval = 0
+    /// Room past the end kept while a finger is down: the end came up under it (the bubble gone, a reply shorter
+    /// than it), or a collapse was still springing when it landed. Taken back when the finger lets go.
+    @ObservationIgnored private var heldRoom: CGFloat = 0
 
     /// The hosting view's height: taller than any thread, and fixed. A hosting controller centres its root, so a
     /// host resized with every message slid the rows by half of it, and sprang them back, whenever something laid
@@ -154,9 +161,13 @@ import SwiftUI
         guard abs(h - contentHeight) > 0.01 else { return }
         let first = contentHeight == 0
         let before = maxOffset, y0 = view.contentOffset.y
-        // Pinned with a finger down: the end moved (a card loading, a row growing), owed for when it lets go.
-        if brain.pinned, brain.touch != .none, h > contentHeight { _ = brain.handle(.endChanged) }
+        // Pinned with a finger down: the end moved (a card loading, the bubble going), owed for when it lets go.
+        if brain.pinned, brain.touch != .none { _ = brain.handle(.endChanged) }
         contentHeight = h
+        // Under a finger, nothing moves: an end that came up past it keeps its room until the finger lets go.
+        if brain.touch != .none { heldRoom = max(heldRoom, y0 - maxOffset) }
+        // Just opened: rows that lay out late (a photo, a link's card) land at once, with the end kept.
+        if first { reflowing = CACurrentMediaTime() + 0.5 }
         let follows = brain.pinned && brain.touch == .none
         let glues = first || instant || trimming || reduceMotion || CACurrentMediaTime() < reflowing
         var springs = false
@@ -198,7 +209,7 @@ import SwiftUI
         rows[id] = frame
         if let a = anchor, a.id == id, !(brain.pinned && brain.touch == .none), abs(frame.minY - a.top) > 0.01 {
             set(view.contentOffset.y + frame.minY - a.top, holding: true)
-            anchor = (id, frame.minY)
+            anchor = (id, frame.minY, a.share)
         }
         // A jump under way re-aims from where the thread is now: its row moved (a card loading between), or the row
         // being read did and was held. Otherwise that change would land in one frame.
@@ -263,7 +274,7 @@ import SwiftUI
             view.setContentOffset(view.contentOffset, animated: false)
             moving = false
         }
-        if brain.touch == .none { endAtTouch = nil }
+        if brain.touch == .none { endAtTouch = nil; heldRoom = 0 }
         switch d {
         case .hold: break
         case .follow(let animated):
@@ -381,7 +392,8 @@ import SwiftUI
             let off = r.minY > mid ? r.minY - mid : r.maxY < mid ? mid - r.maxY : 0
             if off < (best?.off ?? .infinity) { best = (id, r.minY, off) }
         }
-        anchor = best.map { ($0.id, $0.top) }
+        let visible = max(1, view.bounds.height - view.contentInset.top - cover)
+        anchor = best.map { ($0.id, $0.top, ($0.top - view.contentOffset.y - view.contentInset.top) / visible) }
     }
 
     private func updateVisibility() {
@@ -398,6 +410,7 @@ import SwiftUI
         guard touches == 1 else { return }
         // Caught mid-follow: where the thread was is "the end" for the finger, and the follow is owed for after.
         let following = isEnd && link != nil
+        heldRoom = max(0, view.contentOffset.y - maxOffset)   // a collapse caught mid-spring keeps its room
         stop()
         toTop = false; pagingPaused = false   // a finger takes over from the status bar's scroll
         if brain.touch == .none { endAtTouch = following ? view.contentOffset.y : maxOffset }
@@ -418,7 +431,17 @@ import SwiftUI
         if abs(view.contentSize.width - view.bounds.width) > 0.5 { view.contentSize.width = view.bounds.width }
         guard abs(old.width - view.bounds.width) > 0.5 || abs(old.height - view.bounds.height) > 0.5 else { return }
         if abs(old.width - view.bounds.width) > 0.5 { reflowing = CACurrentMediaTime() + 0.5 }
+        if abs(old.height - view.bounds.height) > 0.5 { keepShare() }
         handle(.layoutChanged)
+    }
+
+    /// The screen's height changed (a rotation): the row being read keeps its place as a share of what's visible,
+    /// not its distance from the top, which a shorter screen would leave under the composer.
+    private func keepShare() {
+        guard !following, let a = anchor, let r = rows[a.id] else { return }
+        let visible = view.bounds.height - view.contentInset.top - cover
+        set(min(maxOffset, max(minOffset, r.minY - view.contentInset.top - a.share * visible)), holding: true)
+        anchor = (a.id, r.minY, a.share)
     }
 
     #if DEBUG || SCROLLLAB
@@ -439,6 +462,12 @@ import SwiftUI
     func labScroll(toOffset y: CGFloat) { labScroll(by: y - view.contentOffset.y) }
     /// The row held still while reading.
     var labAnchor: String? { anchor?.id }
+    /// A finger resting on the thread, as the touch watcher reports one (no drag).
+    @ObservationIgnored private(set) var labPressed = false
+    func labPress(_ down: Bool) {
+        labPressed = down
+        if down { touchDown() } else { touchUp() }
+    }
     /// Whether that row is on screen, between the header and the composer.
     func labVisible(_ id: String) -> Bool {
         guard let r = rows[id] else { return false }
@@ -602,8 +631,8 @@ extension ThreadScroller {
 }
 
 extension EnvironmentValues {
-    /// The thread is following (pinned, no finger, motion allowed): a row's late height change rides its spring.
-    @Entry var threadFollows = false
+    /// The thread's scroller, for a row whose height changes late: it asks `springsRows` at that moment.
+    @Entry var threadScroller: ThreadScroller? = nil
 }
 
 extension View {

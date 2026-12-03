@@ -97,6 +97,43 @@ import SwiftUI
             }
             await l.step("reply replaces", after: 1.5) { l.store.ottoTyping = false; l.otto("found it, 17 euro, logged") }
         },
+        // A finger resting at the end while the end comes up under it: the bubble goes with nothing said, then a
+        // reply shorter than the bubble takes its place and the finger lands while that's still closing up.
+        // Nothing moves under the finger; when it lifts, the thread closes up to the end.
+        "press": { l in
+            let todos = [TodoItem(text: "Find the receipt", status: .completed), TodoItem(text: "Log it", status: .in_progress),
+                         TodoItem(text: "Reply", status: .pending)]
+            await l.step("thinking on", after: 1) { l.store.ottoTyping = true; l.store.ottoStatus = "Checking"; l.store.ottoTodos = todos }
+            await l.step("finger down", after: 1.5) { l.scroller.labPress(true) }
+            await l.step("thinking off under it", after: 0.3) { l.store.ottoTyping = false; l.store.ottoTodos = [] }
+            await l.step("lift", after: 1.2) { l.scroller.labPress(false) }
+            await l.step("thinking again", after: 1.5) { l.store.ottoTyping = true; l.store.ottoTodos = todos }
+            await l.step("reply replaces", after: 1.5) { l.store.ottoTyping = false; l.store.ottoTodos = []; l.otto("logged") }
+            await l.step("finger lands mid-collapse", after: 0.1) { l.scroller.labPress(true) }
+            await l.step("lift again", after: 1.2) { l.scroller.labPress(false) }
+            await l.step("rest", after: 1.2) { l.expect(l.scroller.pinned && abs(l.scroller.distance) < 0.5, "at the end, pinned") }
+        },
+        // Reading up the thread, the phone turns to landscape and back: the row being read stays in view.
+        "rotate": { l in
+            @MainActor func turn(_ o: UIInterfaceOrientationMask) {
+                guard let scene = l.scroller.view.window?.windowScene else { l.expect(false, "no window scene"); return }
+                scene.requestGeometryUpdate(.iOS(interfaceOrientations: o)) { e in
+                    Task { @MainActor in l.expect(false, "rotation refused: \(e.localizedDescription)") }
+                }
+            }
+            await l.step("scroll up", after: 0.5) { l.scrollUp(600) }
+            let held = l.scroller.labAnchor
+            await l.step("landscape", after: 1, system: true) { turn(.landscapeRight) }
+            await l.step("in landscape", after: 1.5) {
+                l.expect(held.map { l.scroller.labVisible($0) } == true && !l.scroller.pinned, "the row being read in view, not pinned")
+            }
+            await l.step("portrait", after: 1, system: true) { turn(.portrait) }
+            await l.step("back", after: 1.5) {
+                l.expect(held.map { l.scroller.labVisible($0) } == true && !l.scroller.pinned, "the row being read in view again, not pinned")
+            }
+            await l.step("reply while up", after: 0.3) { l.otto("lands below while you read") }
+            await l.step("rest", after: 1.2)
+        },
         "linger": { l in
             await l.step("thinking on", after: 1) { l.store.ottoTyping = true; l.store.ottoStatus = "Thinking" }
             await l.step("reply", after: 1.5) { l.otto("here’s the answer, typing still on") }
@@ -331,7 +368,7 @@ import SwiftUI
     private struct Frame {
         var t: Double, step: String, watch: String, y: CGFloat, pinned: Bool, touch: Bool, springing: Bool
         var animating: Bool, cover: CGFloat, distance: CGFloat, shown: CGFloat, lab: Int, system: Bool
-        var field: CGFloat, newest: CGFloat
+        var field: CGFloat, newest: CGFloat, pressed: Bool
     }
     private var frames: [Frame] = []
     private var fought0 = 0
@@ -415,7 +452,7 @@ import SwiftUI
                             animating: v.layer.animationKeys()?.isEmpty == false, cover: st.cover, distance: scroller.distance,
                             // Away in another app, nobody sees the thread: what it does then isn't checked.
                             shown: shown, lab: scroller.labMoves, system: system || UIApplication.shared.applicationState != .active,
-                            field: field, newest: p.newest))
+                            field: field, newest: p.newest, pressed: scroller.labPressed))
         rows.append(String(format: "%.4f\t%@\t%.2f\t%.2f\t%.2f\t%.2f\t%.2f\t%.2f\t%d\t%d\t%d\t%.2f\t%.2f\t%.2f\t%@\t%.2f",
                            l.timestamp - t0, step, v.contentOffset.y, shown, v.contentSize.height, v.bounds.height,
                            i.top, i.bottom, v.isTracking ? 1 : 0, v.isDragging ? 1 : 0, v.isDecelerating ? 1 : 0, field, end,
@@ -439,7 +476,8 @@ import SwiftUI
     /// - twitch: within a step, the row doesn't leave its place in the content by more than 4 pt and come back;
     /// - settled: each step that ends pinned and at rest ends at the end of the thread (0.5 pt), with the newest
     ///   line clear of the composer's field;
-    /// - finger: the scroller made no following move while a finger was on the glass.
+    /// - finger: the scroller made no following move while a finger was on the glass;
+    /// - rests: while the lab's finger rests on the thread (it doesn't drag), the row doesn't move (0.5 pt).
     /// The first step ("start", the thread put in place all at once) is setup, not checked.
     private func verdict() -> [String] {
         var bad: [String] = []
@@ -458,6 +496,9 @@ import SwiftUI
             let still = !f[i].pinned && !f[i].touch && !lifted && !labbed && !system && !f[i].springing && !f[i - 1].springing
                 && !f[i].animating && f[i].cover == f[i - 1].cover
             if still, abs(d) > 0.5 { bad.append(String(format: "FAIL held %.2fs [%@] row %@ moved %.1f pt while reading", f[i].t, f[i].step, f[i].watch, d)) }
+            if f[i].pressed, f[i - 1].pressed, !system, abs(d) > 0.5 {
+                bad.append(String(format: "FAIL rests %.2fs [%@] row %@ moved %.1f pt under a resting finger", f[i].t, f[i].step, f[i].watch, d))
+            }
             // A jump is far out of line with both neighbouring frames by distance and by speed: distance alone
             // flags a slow frame in a Debug build, speed alone flags two display links sampled out of step.
             // Not the frame after a slow one either: the spring catches up by the time that passed, as SwiftUI does.
