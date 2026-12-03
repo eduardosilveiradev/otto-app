@@ -165,7 +165,7 @@ import SwiftUI
         if brain.pinned, brain.touch != .none { _ = brain.handle(.endChanged) }
         contentHeight = h
         // Under a finger, nothing moves: an end that came up past it keeps its room until the finger lets go.
-        if brain.touch != .none { heldRoom = max(heldRoom, y0 - maxOffset) }
+        if brain.touch != .none { heldRoom = max(heldRoom, min(y0, before) - maxOffset) }
         // Just opened: rows that lay out late (a photo, a link's card) land at once, with the end kept.
         if first { reflowing = CACurrentMediaTime() + 0.5 }
         let follows = brain.pinned && brain.touch == .none
@@ -198,6 +198,7 @@ import SwiftUI
         trimming = false
         instant = false
         updateVisibility()
+        publish()
     }
 
     /// A row's laid-out height (the thinking bubble's, for the reply that takes its place).
@@ -228,15 +229,18 @@ import SwiftUI
     /// animate, so the offset change below rides the same curve, frame for frame.
     func setCover(_ c: CGFloat) {
         guard abs(c - cover) > 0.01 else { return }
-        let old = cover
+        // Where the thread was: taking in the inset below can make UIKit pull a reader near the end in first.
+        let old = cover, y0 = view.contentOffset.y, end0 = maxOffset
         cover = c
+        // The keyboard going under a finger (dismissed by dragging): the end comes up past it, room kept.
+        if brain.touch != .none { heldRoom = max(heldRoom, min(y0, end0) - maxOffset) }
         slack()
         view.verticalScrollIndicatorInsets.bottom = c
         switch brain.handle(.coverChanged) {
         case .follow: glue()
         default:
             // Not pinned: the same messages stay above the composer. A jump under way re-aims from there.
-            if brain.touch == .none { set(min(maxOffset, max(minOffset, view.contentOffset.y + c - old)), holding: true) }
+            if brain.touch == .none { set(min(maxOffset, max(minOffset, y0 + c - old)), holding: true) }
             if case .row? = target, link != nil, let t = target, let g = goal(t) { left = g - view.contentOffset.y }
         }
         updateVisibility()
@@ -316,7 +320,8 @@ import SwiftUI
         // A row not laid out yet: the motion under way stops, and the row is picked up when it is (see `row`).
         guard let g = goal(t) else { link?.invalidate(); link = nil; speed = 0; return }
         left = g - view.contentOffset.y
-        if reduceMotion || abs(left) < 0.5 { land(); return }
+        // Just opened (a notification's message) or reflowing: there at once, no travel.
+        if reduceMotion || abs(left) < 0.5 || CACurrentMediaTime() < reflowing { land(); return }
         run()
     }
 
@@ -342,7 +347,9 @@ import SwiftUI
         let x = left, v = speed
         left = (x + (v + w * x) * dt) * e
         speed = (v - w * (v + w * x) * dt) * e
-        if abs(left) < 0.5, abs(speed) < 20 { land(); return }
+        // Settled, or past the target: one that moved toward the thread mid-flight (the end came up) is stopped
+        // where it's crossed, not overshot and brought back.
+        if (abs(left) < 0.5 && abs(speed) < 20) || (x != 0 && (left > 0) != (x > 0)) { land(); return }
         set(g - left)
     }
 
@@ -410,7 +417,7 @@ import SwiftUI
         guard touches == 1 else { return }
         // Caught mid-follow: where the thread was is "the end" for the finger, and the follow is owed for after.
         let following = isEnd && link != nil
-        heldRoom = max(0, view.contentOffset.y - maxOffset)   // a collapse caught mid-spring keeps its room
+        heldRoom = following ? max(0, -left) : 0   // a collapse caught mid-spring keeps its room; a pull doesn't
         stop()
         toTop = false; pagingPaused = false   // a finger takes over from the status bar's scroll
         if brain.touch == .none { endAtTouch = following ? view.contentOffset.y : maxOffset }
@@ -462,6 +469,8 @@ import SwiftUI
     func labScroll(toOffset y: CGFloat) { labScroll(by: y - view.contentOffset.y) }
     /// The row held still while reading.
     var labAnchor: String? { anchor?.id }
+    /// A row's top on screen, from the top of the scroll view.
+    func labTop(_ id: String) -> CGFloat? { rows[id].map { $0.minY - view.contentOffset.y } }
     /// A finger resting on the thread, as the touch watcher reports one (no drag).
     @ObservationIgnored private(set) var labPressed = false
     func labPress(_ down: Bool) {

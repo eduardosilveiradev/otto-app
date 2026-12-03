@@ -19,8 +19,10 @@ import SwiftUI
         guard let script = cases[name] else { print("LAB cases: \(cases.keys.sorted().joined(separator: " "))"); return }
         let rec = FrameLog(name, scroller)
         rec.probeName = { id in store.messages.first { $0.id.uuidString == id }.map { String($0.text.prefix(while: \.isNumber)) } }
-        if name == "open" {
+        if name == "open" || name == "openland" {
             // A cold open of the thread the last run left on disk: recorded from the first frame, nothing seeded.
+            // "openland": opened for a notification's message, as the tap handler sets it.
+            if name == "openland" { store.landOn = store.messages.first { $0.text.hasPrefix("10 ·") }?.wireID }
             rec.start()
         } else {
             store.messages = seed(40)
@@ -122,7 +124,7 @@ import SwiftUI
                 }
             }
             await l.step("scroll up", after: 0.5) { l.scrollUp(600) }
-            let held = l.scroller.labAnchor
+            let held = l.scroller.labAnchor, top = held.flatMap { l.scroller.labTop($0) }
             await l.step("landscape", after: 1, system: true) { turn(.landscapeRight) }
             await l.step("in landscape", after: 1.5) {
                 l.expect(held.map { l.scroller.labVisible($0) } == true && !l.scroller.pinned, "the row being read in view, not pinned")
@@ -130,6 +132,8 @@ import SwiftUI
             await l.step("portrait", after: 1, system: true) { turn(.portrait) }
             await l.step("back", after: 1.5) {
                 l.expect(held.map { l.scroller.labVisible($0) } == true && !l.scroller.pinned, "the row being read in view again, not pinned")
+                let now = held.flatMap { l.scroller.labTop($0) }
+                l.expect(top != nil && now != nil && abs(now! - top!) < 2, "and back in its place (\(top ?? -1) then \(now ?? -1))")
             }
             await l.step("reply while up", after: 0.3) { l.otto("lands below while you read") }
             await l.step("rest", after: 1.2)
@@ -323,6 +327,32 @@ import SwiftUI
             }
             l.store.messages += [Message(from: .me, text: "", image: jpeg, read: true), Message(from: .otto, text: "nice view")]
             try? await Task.sleep(for: .seconds(1))
+        },
+        // Opened for a notification's message far up: there from the start, lit, not pinned, no travel.
+        "openland": { l in
+            var sprang = false
+            await l.step("opened", after: 0, system: true) {}
+            for _ in 0..<90 { if l.scroller.springing { sprang = true }; try? await Task.sleep(for: .milliseconds(16)) }
+            let row = l.store.messages.first { $0.text.hasPrefix("10 ·") }?.id.uuidString
+            await l.step("landed", after: 0.5) {
+                l.expect(!sprang, "no travel")
+                l.expect(row.map { l.scroller.labVisible($0) } == true && !l.scroller.pinned, "on row 10, not pinned")
+            }
+            await l.step("reply while there", after: 0.3) { l.otto("lands below the message you opened") }
+            await l.step("rest", after: 1.2)
+        },
+        // Reading just up the thread, the keyboard comes up and goes: the same messages above the composer, and
+        // back where they were.
+        "keyreading": { l in
+            await l.step("scroll up", after: 0.5) { l.scrollUp(150) }
+            let held = l.scroller.labAnchor, top = held.flatMap { l.scroller.labTop($0) }
+            await l.step("keyboard up", after: 1) { l.focus(true) }
+            await l.step("keyboard down", after: 1.5) { l.focus(false) }
+            await l.step("back", after: 1.5) {
+                let now = held.flatMap { l.scroller.labTop($0) }
+                l.expect(top != nil && now != nil && abs(now! - top!) < 1 && !l.scroller.pinned,
+                         "the row being read back in its place (\(top ?? -1) then \(now ?? -1)), not pinned")
+            }
         },
         "open": { l in
             await l.step("opened", after: 0) {}
