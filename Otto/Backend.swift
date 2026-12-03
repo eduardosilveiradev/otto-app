@@ -441,14 +441,28 @@ final class MockBackend: OttoBackend {
     let todoLists = AsyncStream<[TodoItem]> { _ in }
     let reads = AsyncStream<[String]> { _ in }
     private let out: AsyncStream<Message>.Continuation
+    #if DEBUG || SCROLLLAB
+    let edits: AsyncStream<(String, String)>
+    let deletes: AsyncStream<String>
+    private let editOut: AsyncStream<(String, String)>.Continuation
+    private let deleteOut: AsyncStream<String>.Continuation
+    #endif
 
     init() {
         (incoming, out) = AsyncStream.makeStream()
+        #if DEBUG || SCROLLLAB
+        (edits, editOut) = AsyncStream.makeStream()
+        (deletes, deleteOut) = AsyncStream.makeStream()
+        #endif
     }
 
     #if DEBUG || SCROLLLAB
     /// The scroll lab: messages of Otto's into the live loop all at once, a burst it takes one at a time.
-    func labSay(_ texts: [String]) { for t in texts { out.yield(Message(from: .otto, text: t)) } }
+    func labSay(_ texts: [String]) { labSay(texts.map { Message(from: .otto, text: $0) }) }
+    func labSay(_ ms: [Message]) { for m in ms { out.yield(m) } }
+    /// The server editing or deleting one of Otto's messages.
+    func labEdit(_ id: String, _ text: String) { editOut.yield((id, text)) }
+    func labDelete(_ id: String) { deleteOut.yield(id) }
     #endif
 
     func react(to id: String, emoji: String) async {}

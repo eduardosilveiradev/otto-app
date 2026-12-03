@@ -195,7 +195,7 @@ import SwiftUI
                 answer = nil
             }
             answering = nil
-        }
+        } else if !follows, brain.touch == .none { answering = nil; answer = nil }   // read from up the thread: no stop
         if let park { parkedGap = rows[park.id].map { $0.minY - view.contentInset.top - park.goal } ?? Self.parkGap }
         if park == nil, follows, !glues, abs(maxOffset - before) > 0.01 {
             // The end moved: what's on screen stays put this frame, and the spring takes it from there. It's linear,
@@ -228,6 +228,14 @@ import SwiftUI
         publish()
     }
 
+    /// The stop an answer that came in under a finger still owes: your message in view decides, else the answer's start.
+    private func owedPark() -> (id: String, gap: CGFloat)? {
+        for id in [answering, answer] {
+            if let id, let r = rows[id], let g = parkGoal(r, from: view.contentOffset.y) { return (id, r.minY - view.contentInset.top - g) }
+        }
+        return nil
+    }
+
     /// Where the thread would stop for your message `r` at the top, when following to the end would take it up out
     /// of view. Nil when the end shows it anyway, or it wasn't all in view to begin with (nothing to keep there).
     private func parkGoal(_ r: CGRect, from y0: CGFloat) -> CGFloat? {
@@ -247,7 +255,7 @@ import SwiftUI
         let old = rows[id]
         rows[id] = frame
         // The answer laid out after the thread's new height came in, with your message already out of view.
-        if id == answer, old == nil {
+        if id == answer, old == nil, brain.touch == .none {
             answer = nil
             if following, isEnd, let g = parkGoal(frame, from: view.contentOffset.y) {
                 parkedGap = frame.minY - view.contentInset.top - g
@@ -325,6 +333,15 @@ import SwiftUI
 
     private func handle(_ e: ThreadScroll.Event) {
         let d = brain.handle(e, reduceMotion: reduceMotion)
+        // The follow a finger held back while Otto's answer came in under it: the stop under your message it would
+        // have been then, if it still is. Whatever the lift decides, that answer is settled.
+        var settles = false
+        if case .touchEnded = e { settles = true } else if case .coastEnded = e { settles = true }
+        if settles, case .follow = d, let owed = owedPark() {
+            answering = nil; answer = nil; parkedGap = owed.gap
+            return handle(.answerOverflowed(owed.id))
+        }
+        if settles, brain.touch == .none { answering = nil; answer = nil }
         if d != .hold, view.isDecelerating {   // your send, a jump or the way-back button during a flick
             moving = true
             view.setContentOffset(view.contentOffset, animated: false)

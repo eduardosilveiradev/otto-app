@@ -355,6 +355,10 @@ final class OttoStore {
     /// The message the dots' stand-in holds back (the live loop), so an edit or a deletion that comes meanwhile
     /// still reaches it.
     @ObservationIgnored private var heldBack: Message?
+    /// What came for a message of Otto's still waiting behind the one whose dots show (the stand-in, in the live loop):
+    /// new words, a voice, a deletion. Applied when the loop lets it in, so it lands as the server has it now.
+    @ObservationIgnored private var early: [String: Early] = [:]
+    private struct Early { var text: String?; var voiced = false; var audio: RemoteFile?; var gone = false }
 
     /// A "typing off" waiting for a message to finish growing in (`doneComposing`).
     @ObservationIgnored private var typingOffLater: Task<Void, Never>?
@@ -1118,7 +1122,10 @@ final class OttoStore {
         Task {
             for await (id, audio) in backend.voices {
                 if heldBack?.wireID == id { heldBack?.audio = audio; heldBack?.isVoice = audio != nil }
-                guard let i = messages.firstIndex(where: { $0.wireID == id }) else { continue }
+                guard let i = messages.firstIndex(where: { $0.wireID == id }) else {
+                    if waiting(id) { early[id, default: Early()].voiced = true; early[id]?.audio = audio }
+                    continue
+                }
                 messages[i].audio = audio
                 messages[i].isVoice = audio != nil
             }
@@ -1136,13 +1143,14 @@ final class OttoStore {
                 if let i = messages.firstIndex(where: { $0.wireID == id }) {
                     if let o = messages[i].otp { KeyboardCode.clear(o.code) }
                     messages[i].text = text; messages[i].otp = nil
-                }
+                } else if waiting(id) { early[id, default: Early()].text = text }
                 if otpDrawer?.wireID == id { otpDrawer = nil }
             }
         }
         Task {
             for await id in backend.deletes {
                 if heldBack?.wireID == id { heldBack = nil }
+                if waiting(id) { early[id, default: Early()].gone = true }
                 drop([id])
             }
         }
@@ -1159,6 +1167,12 @@ final class OttoStore {
         var landed = ContinuousClock.now - .seconds(1)
         for await incoming in backend.incoming {
             var m = incoming
+            // As the server has it now, if it changed (or went) while it waited behind another message's dots.
+            if let e = early.removeValue(forKey: m.wireID) {
+                if e.gone { continue }
+                if let t = e.text { m.text = t; m.otp = nil }
+                if e.voiced { m.audio = e.audio; m.isVoice = e.audio != nil }
+            }
             // STAND-IN for the server's composing signal (see `ottoComposing`): a new message of Otto's, with the
             // thread on screen, first shows the dots for a moment, then lands in the update that ends them. Later
             // messages wait their turn behind it, each with its own dots after a beat (so the last one's growth and
@@ -1166,8 +1180,9 @@ final class OttoStore {
             // Delete once the server sends the signal.
             var composed = false
             if foreground, animated, m.from == .otto, !m.text.isEmpty, !messages.contains(where: { $0.wireID == m.wireID }) {
+                heldBack = m   // through the beat too: an edit or deletion meanwhile reaches it
                 if ContinuousClock.now - landed < .seconds(0.3) { try? await Task.sleep(for: .seconds(0.2)) }
-                heldBack = m
+                guard heldBack != nil else { continue }   // deleted in the beat
                 ottoComposing = true
                 try? await Task.sleep(for: .seconds(0.6))
                 guard let held = heldBack else { doneComposing(); continue }   // deleted meanwhile
@@ -1180,10 +1195,6 @@ final class OttoStore {
                 landed = ContinuousClock.now
             }
             if !composed, !serverTyping, m.from == .otto { ottoTyping = false }
-            // VoiceOver: a reply that lands while the app is in front is read out, as Messages reads a new message.
-            if foreground, animated, m.from == .otto, !m.text.isEmpty, UIAccessibility.isVoiceOverRunning {
-                AccessibilityNotification.Announcement("Otto: \(m.text.prefix(300))").post()
-            }
             // A reply held for a closed app is in /app/history too: a fresh launch reads
             // history first, then the socket flushes the held copy.
             if let i = messages.firstIndex(where: { $0.wireID == m.wireID }) {
@@ -1191,12 +1202,27 @@ final class OttoStore {
                 if let otp = m.otp, messages[i].otp == nil { messages[i].otp = otp; otpDrawer = messages[i]; offerToKeyboard(otp, sent: m.date) }
                 continue
             }
-            messages.append(m)
-            reconcileDesktop()
-            if m.recorded?.contains(where: { $0.kind == "money" }) == true { Task { await syncSpending() } }   // a charge Otto just wrote down
-            if let otp = m.otp { otpDrawer = m; offerToKeyboard(otp, sent: m.date) }
+            add(m)
             if !foreground && m.from == .otto && m.quiet != true && backend.desktopSync?.snapshot.read.contains(m.wireID) != true { Notifier.shared.post(m) }
         }
+    }
+
+    /// A message from the live loop, into the thread.
+    private func add(_ m: Message) {
+        // VoiceOver: a reply that lands while the app is in front is read out, as Messages reads a new message.
+        if foreground, animated, m.from == .otto, !m.text.isEmpty, UIAccessibility.isVoiceOverRunning {
+            AccessibilityNotification.Announcement("Otto: \(m.text.prefix(300))").post()
+        }
+        messages.append(m)
+        reconcileDesktop()
+        if m.recorded?.contains(where: { $0.kind == "money" }) == true { Task { await syncSpending() } }   // a charge Otto just wrote down
+        if let otp = m.otp { otpDrawer = m; offerToKeyboard(otp, sent: m.date) }
+    }
+
+    /// A message the stand-in's queue may still hold (one is held now): not in the thread yet.
+    /// ponytail: at most 20 kept; an id that never comes stays until relaunch, and past 20 a change waits for history.
+    private func waiting(_ id: String) -> Bool {
+        heldBack != nil && heldBack?.wireID != id && early.count < 20 && !messages.contains { $0.wireID == id }
     }
 
     #if PERFDEMO
@@ -1452,6 +1478,8 @@ final class OttoStore {
     }
 
     func send(_ text: String, shared: Bool = false, id: UUID = UUID()) {
+        // What the dots' stand-in holds came before this: it lands first, out of the dots, and the loop moves on.
+        if let h = heldBack { heldBack = nil; add(h); doneComposing() }
         var m = Message(id: id, from: .me, text: text, pending: true)
         if shared { m.shared = true }
         m.replyTo = takeReply()
