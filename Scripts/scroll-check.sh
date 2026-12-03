@@ -229,6 +229,15 @@ do {
     check(near(t.update(typing: true, reply: false, now: 1), 1.25), "a later round waits the usual delay again")
 }
 
+// The keyboard or the composer moving the end under a finger: owed, like anything else landing then
+do {
+    var s = S(); _ = s.handle(.touchBegan)
+    check(s.handle(.coverChanged) == .hold && s.owed == .ifAtEnd, "keyboard under a finger: held, owed")
+    check(s.handle(.touchEnded(coasting: false, distance: 0)) == .follow(animated: true), "let go at the end: the end it moved is followed")
+    s = reading(); _ = s.handle(.touchBegan)
+    check(s.handle(.layoutChanged) == .hold && s.owed == .none, "a reader's finger: nothing owed")
+}
+
 // The way-back button, and where a jump leaves the reader
 do {
     var s = reading(); _ = s.handle(.appended([otto]))

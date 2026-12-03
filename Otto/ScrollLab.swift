@@ -230,9 +230,19 @@ import SwiftUI
             await l.step("three replies while up", after: 1) { l.otto("first while you read") }
             await l.step("second", after: 0.4) { l.otto("second while you read") }
             await l.step("third", after: 0.4) { l.otto("third while you read, a longer one that wraps onto two lines") }
-            await l.step("tap the control", after: 1.5) { l.scroller.unreadTapped() }
-            await l.step("one more", after: 1.5) { l.otto("and one more") }
+            let first = l.store.messages.first { $0.text == "first while you read" }?.id.uuidString
+            await l.step("tap the control", after: 1.5) {
+                l.expect(l.scroller.unread?.count == 3 && l.scroller.unread?.first == first, "the count is three, from the first")
+                l.scroller.unreadTapped()
+            }
+            await l.step("one more", after: 1.5) {
+                l.expect(first.map { l.scroller.labVisible($0) } == true, "on the first new one")
+                l.expect(l.scroller.unread == nil, "the count gone")
+                l.expect(!l.scroller.pinned, "not pinned")
+                l.otto("and one more")
+            }
             await l.step("back to the end", after: 1.5) { l.scroller.endTapped() }
+            await l.step("at the end", after: 1.2) { l.expect(l.scroller.pinned && abs(l.scroller.distance) < 0.5 && l.scroller.unread == nil, "at the end, pinned, nothing counted") }
         },
         // A quote or search result: to a row far up, lit; then a reply doesn't pull back down.
         // Through the thread's own path (what a tapped notification sets): lands on the row, lit up, not pinned.
@@ -259,6 +269,7 @@ import SwiftUI
         "open": { l in
             await l.step("opened", after: 0) {}
             try? await Task.sleep(for: .seconds(3))
+            l.expect(l.scroller.pinned && abs(l.scroller.distance) < 0.5, "opened at the end, pinned")
         },
         // Still frames for comparing builds: at rest at the end, then 300 pt up the thread (cue "shoot" each time).
         "still": { l in
@@ -428,7 +439,9 @@ import SwiftUI
             if still, abs(d) > 0.5 { bad.append(String(format: "FAIL held %.2fs [%@] row %@ moved %.1f pt while reading", f[i].t, f[i].step, f[i].watch, d)) }
             // A jump is far out of line with both neighbouring frames by distance and by speed: distance alone
             // flags a slow frame in a Debug build, speed alone flags two display links sampled out of step.
-            if !scroller.reduceMotion, !f[i].touch, !lifted, !labbed, !system, same(i, i - 2), same(i, i + 1), f[i + 1].lab == f[i].lab, abs(d) > 8,
+            // Not the frame after a slow one either: the spring catches up by the time that passed, as SwiftUI does.
+            let afterSlow = f[i - 1].t - f[i - 2 < 0 ? 0 : i - 2].t > 0.034
+            if !scroller.reduceMotion, !f[i].touch, !lifted, !labbed, !system, !afterSlow, same(i, i - 2), same(i, i + 1), f[i + 1].lab == f[i].lab, abs(d) > 8,
                abs(d) > 3 * max(abs(f[i - 1].y - f[i - 2].y), abs(f[i + 1].y - f[i].y)),
                abs(speed(i)) > 3 * max(abs(speed(i - 1)), abs(speed(i + 1))) {
                 bad.append(String(format: "FAIL smooth %.2fs [%@] row %@ jumped %.1f pt in one frame", f[i].t, f[i].step, f[i].watch, d))
@@ -477,7 +490,11 @@ extension View {
     /// The scroll lab's row marker (ScrollLab.swift); nothing at all unless a lab case is running.
     @ViewBuilder func labProbe(_ id: String?, _ edge: Alignment) -> some View {
         #if DEBUG || SCROLLLAB
-        if let id, !id.isEmpty, ScrollLab.on != nil { overlay(alignment: edge) { LabProbe(id: id).frame(width: 1, height: 1).allowsHitTesting(false) } } else { self }
+        // Always the overlay, the marker inside it or not: a row whose probe comes and goes (the newest one) keeps
+        // its identity, so the lab doesn't re-insert the very rows it measures.
+        overlay(alignment: edge) {
+            if let id, !id.isEmpty, ScrollLab.on != nil { LabProbe(id: id).frame(width: 1, height: 1).allowsHitTesting(false) }
+        }
         #else
         self
         #endif

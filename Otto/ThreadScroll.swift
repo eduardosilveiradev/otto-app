@@ -101,8 +101,10 @@ struct ThreadScroll: Equatable {
 
         case .layoutChanged, .coverChanged:
             // Pinned stays pinned in the same frame (inside the keyboard's own animation for the cover); a reader
-            // keeps their row. A finger on the glass keeps its row too: holding is never a scroll.
-            return pinned && touch == .none ? .follow(animated: false) : .hold
+            // keeps their row. A finger on the glass keeps its row too (holding is never a scroll), and the end it
+            // moved is owed for when the finger lets go.
+            if touch != .none { if pinned, owed == .none { owed = .ifAtEnd }; return .hold }
+            return pinned ? .follow(animated: false) : .hold
 
         case .touchBegan:
             touch = .touching

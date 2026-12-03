@@ -211,8 +211,9 @@ struct ChatView: View {
         if let m = thread.messages.first(where: { $0.wireID == p.id }) { jump(to: m.id) } else { pinSheet = .one(p.id) }
     }
 
-    /// More than one row since the last update: a catch-up landing, not someone typing.
-    private var burst: Bool { thread.messages.count - counted.rows > 1 }
+    /// A catch-up: many messages in one update, which land in one step rather than sliding the thread through all of
+    /// them. Two or three at once (live replies close together) still glide, as one motion.
+    private var burst: Bool { thread.messages.count - counted.rows > 4 }
 
     /// The space above a bubble. A group's always clears the name above it.
     /// `captioned`: the bubble above has a line under it ("Not delivered", "Sending…"). The next one keeps its
@@ -549,7 +550,7 @@ struct ChatView: View {
             .animation(follows ? (still ? .easeOut(duration: 0.2) : ThreadScroller.follow) : nil, value: browser != nil)
             // A new step's line can wrap to two, or back to one: the bubble's height follows smoothly.
             .animation(springy, value: thread.typingStatus)
-            .animation(springy, value: messages.map(\.reaction))
+            .animation(springy, value: rows.map(\.element.reaction))
             // A row whose height changes late (a link's card) grows on the thread's spring while it follows.
             .environment(\.threadFollows, follows && !still)
             // Tapping anywhere in the thread puts the keyboard away; buttons still win their own taps.
@@ -611,14 +612,15 @@ struct ChatView: View {
     private func land() {
         guard let w = store.landOn, let m = thread.messages.last(where: { $0.wireID == w || $0.wireID == Message.wire(w) }) else { return }
         store.landOn = nil
-        if m.id == thread.messages.last?.id { scroller.endTapped() } else { jump(to: m.id) }
+        jump(to: m.id)
     }
 
     /// Drops the laid-out rows above the newest page once there are more than `over` extra. Only while pinned: the
     /// scroller keeps the end exactly where it is on screen through it.
     private func trim(over extra: Int) {
         let messages = thread.messages
-        guard scroller.pinned, messages.count - windowStart(messages) > Self.page + extra else { return }
+        // At rest only: mid-follow (your send from far up) the rows still on screen would go.
+        guard scroller.pinned, !scroller.springing, messages.count - windowStart(messages) > Self.page + extra else { return }
         scroller.trimming = true
         windowTop = messages[messages.count - Self.page].id
     }
