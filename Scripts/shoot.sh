@@ -137,26 +137,37 @@ shot chat buttons-long 6 "Otto's buttons: \"ok\", a very long label and an Arabi
 shot chat cards-image-text 6 "Image and text cards" $O -cardThread image,text
 shot chat schedule-recorded 6 "Schedule chip, recorded chips (money, loop, memory, place, calendar write), wallet passes" $O -scheduleThread
 shot chat long-bubbles 6 "Long wrapping bubbles, links, terminal line" $O -seedThread
-shot chat thinking 6 "Otto typing with its live status line" $O -demoThread -thinking
+shot chat thinking 6 "Otto working with no list: the step in the name's place, no bubble" $O -demoThread -thinking
+shot chat step-short 6 "The server's short step in the header" $O -demoThread -thinking -thinkingShort "Reading ChatView"
+shot chat step-long 6 "Worst case: a long step label from an older server, cut at the end in the header" $O -demoThread -thinking -thinkingStatus "Searching the mail for the receipt from the hardware shop last week"
+shot chat step-stopping 6 "A Stop on its way: the header says so" $O -demoThread -thinking -stopping
+shot chat step-reconnecting 6 "Working with the Mac out of reach: Reconnecting… in the header" $O -demoThread -thinking -todos 9 -offline
+shot chat composing 6 "Otto writing its message: the three dots" $O -demoThread -thinking -composing
 shot chat pins-one 6 "One pinned message: the strip under the header, no count" $O -demoThread -pins one
 shot chat pins-many 6 "The Mac's 20 pins: the newest in the strip, the count beside it" $O -demoThread -pins many
 shot chat pins-worst 6 "Pins at their worst: a long unbroken newest pin over the thread" $O -demoThread -pins worst
 shot chat pins-list 6 "The pins sheet: 20, newest first" $O -demoThread -pins many -pinsOpen all
 shot chat pins-list-worst 6 "The pins sheet: long text, a photo, a PDF and a card the thread no longer has" $O -demoThread -pins worst -pinsOpen all
 shot chat pins-detail 6 "A pin the thread no longer has, from the Mac's copy (here a long unbroken one)" $O -demoThread -pins worst -pinsOpen one
-shot chat thinking-todos 6 "Typing bubble with a to-do list" $O -demoThread -thinking -todos
-shot chat spinner-think 6 "Thinking mark: Otto's working face beside a plain Thinking step" $O -demoThread -thinking -thinkingStatus Thinking
-shot chat spinner-look 6 "Thinking mark: Otto's working face, reading a file (the kind only changes what VoiceOver says)" $O -demoThread -thinking -thinkingStatus "Reading ChatView.swift"
-shot chat spinner-away 6 "Thinking mark: Otto's working face, waiting on the web" $O -demoThread -thinking -thinkingStatus "Searching the web for tangerine"
-shot chat spinner-do 6 "Thinking mark: Otto's working face, running a command" $O -demoThread -thinking -thinkingStatus "Running tests"
-shot chat spinner-idle 6 "Thinking mark held on idle: Otto's resting face" $O -demoThread -thinking -spinnerKind idle
-shot chat spinner-done 6 "Thinking mark held on done: Otto's resting face" $O -demoThread -thinking -spinnerKind done
+shot chat thinking-todos 6 "A to-do list of three: the bubble, no window" $O -demoThread -thinking -todos
+shot chat todos-window-1 6 "A list of one" $O -demoThread -thinking -todos 1
+shot chat todos-window-9 6 "Nine, the fifth in progress: a three-row window, both edges fading, the count" $O -demoThread -thinking -todos 9
+shot chat todos-window-9-start 6 "Nine, the first in progress: only the bottom fades" $O -demoThread -thinking -todos 9 -todosAt 0
+shot chat todos-window-9-end 6 "Nine, the last in progress: only the top fades" $O -demoThread -thinking -todos 9 -todosAt 8
+shot chat todos-window-30 6 "Worst case: 30, the one in progress at the server's 120 characters, cut to its line" $O -demoThread -thinking -todos 30
+shot chat todos-window-done 6 "Nine, all done: the last three" $O -demoThread -thinking -todos done
+shot chat todos-working-nolist 6 "Otto working with no list: the open to-dos pill stays, and opens on a tap" $O -demoThread -thinking -openTodos
+shot chat todos-window-composing 6 "The list over the dots" $O -demoThread -thinking -todos 9 -composing
+shot chat spinner-think 6 "Header step: a plain Thinking step beside Otto's working face" $O -demoThread -thinking -thinkingStatus Thinking
+shot chat spinner-look 6 "Header step: reading a file (the face works the same for every kind)" $O -demoThread -thinking -thinkingStatus "Reading ChatView.swift"
+shot chat spinner-away 6 "Header step: waiting on the web" $O -demoThread -thinking -thinkingStatus "Searching the web for tangerine"
+shot chat spinner-do 6 "Header step: running a command" $O -demoThread -thinking -thinkingStatus "Running tests"
 shot chat todos-none 6 "No open to-dos: nothing over the composer" $O -demoThread
 shot chat todos-two 6 "Two open to-dos while Otto is idle: the pill over the composer" $O -demoThread -openTodos
 shot chat todos-one 6 "A single open to-do" $O -demoThread -openTodos one
 shot chat todos-many 6 "Worst case opened: 30 to-dos, a 120-character one in progress; six shown, the rest counted" $O -demoThread -openTodos many -todosOpen
 shot chat todos-expanded 6 "To-do pill tapped open: the one in progress first" $O -demoThread -openTodos -todosOpen
-shot chat todos-while-typing 6 "Otto working: the list is in the bubble, the pill steps aside" $O -demoThread -thinking -todos -openTodos
+shot chat todos-while-typing 6 "Otto working on a list: the list is in the bubble, the pill steps aside" $O -demoThread -thinking -todos -openTodos
 shot chat browser-tile 6 "Otto in Chrome: the live page tile over the thinking orb" $O -demoThread -thinking -browserTile
 shot chat browser-tile-private 6 "Sign-in page: caption only, no picture" $O -demoThread -thinking -browserTile private
 shot chat browser-tile-long 6 "Worst case: the server's 100-character caption, two lines kept" $O -demoThread -thinking -todos -browserTile long

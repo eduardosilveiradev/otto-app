@@ -113,7 +113,7 @@ private let basilAnswer = "Here’s how:\n\n" + [
             await l.step("reply replaces", after: 1.5) { l.store.ottoTyping = false; l.otto("found it, 17 euro, logged") }
         },
         // The owner's script on the phone, through the real composer and the live loop (run with -quickReply: the mock
-        // answers in 1.5 s, and the stand-in shows the dots before it lands): the to-dos pill over the composer, the
+        // answers in 1.5 s, inside a composing span the lab plays as the server would): the to-dos pill over the composer, the
         // keyboard up, a question typed and sent, Otto at work, its short answer out of the dots, the pill back.
         "owner": { l in
             await l.step("to-dos pill", after: 0.5) {
@@ -125,7 +125,9 @@ private let basilAnswer = "Here’s how:\n\n" + [
             }
             await l.step("send", after: 0.8) { l.store.demoSend += 1 }
             await l.step("Otto at work", after: 0.3) { l.store.ottoTyping = true; l.store.ottoStatus = "Checking the tracking page" }
-            await l.step("answer lands", after: 2.4) {
+            await l.step("composing", after: 0.7) { l.store.heardComposing(true) }
+            await l.step("composed", after: 0.55) { l.store.heardComposing(false) }
+            await l.step("answer lands", after: 1.15) {
                 l.expect(l.store.messages.last?.from == .otto && !l.store.ottoComposing, "the answer landed out of the dots")
             }
             await l.step("rest", after: 1) { l.expect(l.scroller.pinned && abs(l.scroller.distance) < 0.5, "at the end, pinned") }
@@ -174,6 +176,9 @@ private let basilAnswer = "Here’s how:\n\n" + [
         // A burst through the live loop (the mock backend's): three of Otto's at once, each out of its own dots in turn.
         "composeburst": { l in
             await l.step("three at once", after: 1) {
+                // One span around them, closed as the last goes out (the server's order: the messages, then off).
+                l.store.heardComposing(true)
+                defer { l.store.heardComposing(false) }
                 (l.store.backend as? MockBackend)?.labSay(["first of three", "second, a moment later",
                                                           "third, and a longer one that wraps onto a second line to change the height"])
             }
@@ -308,7 +313,7 @@ private let basilAnswer = "Here’s how:\n\n" + [
         },
         // Reading a little way up while Otto works: its step still rolls into the next, and nothing above moves.
         "thinkup": { l in
-            // With its to-dos, so the step line is still above the composer once scrolled up.
+            // With its to-dos, so there's a bubble in the thread to keep still.
             await l.step("thinking on", after: 1) {
                 l.store.ottoTyping = true; l.store.ottoStatus = "Reading"
                 l.store.ottoTodos = [TodoItem(text: "Find the receipt", status: .in_progress), TodoItem(text: "Log it", status: .pending)]
