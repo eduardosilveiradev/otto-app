@@ -477,7 +477,7 @@ struct ChatView: View {
                                     // little blurred, without moving (measured off a recording of Messages), and
                                     // grows out of the bubble's own height with its bottom edge where the bubble's was.
                                     : .opacity.combined(with: .modifier(active: Blurred(radius: 4), identity: Blurred(radius: 0)))
-                                        .combined(with: bubble.morph?.id == m.id
+                                        .combined(with: !still && bubble.morph?.id == m.id
                                                   ? .modifier(active: GrowsFrom(height: bubble.morph?.from ?? 0, progress: 0),
                                                               identity: GrowsFrom(height: bubble.morph?.from ?? 0, progress: 1))
                                                   : .identity),
