@@ -1,0 +1,528 @@
+import SwiftUI
+
+/// The thread's scroll view, and the only code that sets where it sits. ThreadScroll (pure) decides; this
+/// measures what happened, tells it, and carries out the answer.
+///
+/// A UIKit scroll view, not SwiftUI's ScrollView. Apple documents ScrollPosition as semantic: a point position
+/// isn't kept when the content size changes, a view-identity one only "when events occur that might cause it to
+/// be scrolled out of view", a programmatic update stops a scroll in flight, and the automatic adjustments can
+/// only be switched off one transaction at a time. Here the offset and the insets are plain values set in the
+/// same pass that lays the rows out, whether a finger is down is known at once, and a change made inside the
+/// keyboard's animation rides that animation. The rows stay SwiftUI, unchanged, in a hosting controller.
+@MainActor @Observable final class ThreadScroller: NSObject {
+    /// What the overlays read; each changes rarely, so the thread's body isn't run per scroll frame.
+    private(set) var pinned = true
+    private(set) var unread: ThreadScroll.Unread?
+    /// Well up the thread (a screen or so): the way-back button and the thinking line over the composer show.
+    private(set) var farFromEnd = false
+    /// The row `watch` names is on screen (the newest of Otto's, for the read receipt).
+    private(set) var watchedVisible = false
+
+    @ObservationIgnored let view = ThreadScrollView()
+    @ObservationIgnored private(set) var brain = ThreadScroll()
+    @ObservationIgnored var reduceMotion = false
+    @ObservationIgnored var watch: String? { didSet { if watch != oldValue { updateVisibility() } } }
+    /// The thread is near its top: lay out another page of older messages.
+    @ObservationIgnored var onNearTop: () -> Void = {}
+    /// Pulled down past the top and let go: search.
+    @ObservationIgnored var onPullDown: () -> Void = {}
+    /// A jump has arrived at its row (to light it up).
+    @ObservationIgnored var onLanded: (String) -> Void = { _ in }
+
+    @ObservationIgnored private var contentHeight: CGFloat = 0
+    @ObservationIgnored private var cover: CGFloat = 0
+    /// Rows by id, in the content's coordinates, as SwiftUI last laid them out.
+    @ObservationIgnored private var rows: [String: CGRect] = [:]
+    /// The row being read when the thread isn't pinned: its top in the content, held where it is on screen.
+    @ObservationIgnored private var anchor: (id: String, top: CGFloat)?
+    /// Our own offset change is in progress (so didScroll doesn't read it as the reader's).
+    @ObservationIgnored private var moving = false
+    @ObservationIgnored private var pagingPaused = false
+    /// Within 600 pt of the top: another page goes in each time the thread comes into this zone, not every frame.
+    @ObservationIgnored private var nearTop = false
+    @ObservationIgnored private var touches = 0
+
+    /// The one motion this class makes: a critically damped spring on the distance left to a target. Toward the
+    /// end of the thread the target is re-read every frame, so rows landing mid-flight just extend it.
+    private enum Target { case end, row(String) }
+    @ObservationIgnored private var target: Target?
+    @ObservationIgnored private var left: CGFloat = 0
+    @ObservationIgnored private var speed: CGFloat = 0
+    @ObservationIgnored private var link: CADisplayLink?
+    @ObservationIgnored private var last: CFTimeInterval = 0
+    private static let response: CGFloat = 0.35
+    /// The same spring in SwiftUI's terms, for the rows' own growth while pinned (so they move with the thread).
+    static let follow = Animation.spring(response: 0.35, dampingFraction: 1)
+
+    override init() {
+        super.init()
+        view.delegate = self
+        view.owner = self
+        view.alwaysBounceVertical = true
+        view.contentInsetAdjustmentBehavior = .never
+        view.keyboardDismissMode = .interactive
+        view.topEdgeEffect.style = .soft
+        let watcher = TouchWatcher(target: nil, action: nil)
+        watcher.delegate = self
+        watcher.began = { [weak self] in self?.touchDown() }
+        watcher.ended = { [weak self] in self?.touchUp() }
+        view.addGestureRecognizer(watcher)
+        view.registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { [weak self] (_: ThreadScrollView, _: UITraitCollection) in
+            self?.reflowing = CACurrentMediaTime() + 0.5
+            self?.handle(.layoutChanged)
+        }
+    }
+
+    // MARK: Where things are
+
+    private var minOffset: CGFloat { -view.contentInset.top }
+    private var maxOffset: CGFloat { max(minOffset, contentHeight + cover - view.bounds.height) }
+    /// From the end of the thread to the bottom of what's visible, in points; 0 at the end.
+    var distance: CGFloat { maxOffset - view.contentOffset.y }
+
+    /// `holding`: keeping the row being read still (allowed under a finger: nothing moves for the reader).
+    private func set(_ y: CGFloat, holding: Bool = false) {
+        slack()
+        guard abs(view.contentOffset.y - y) > 0.01 else { return }
+        #if DEBUG || SCROLLLAB
+        if !holding, brain.touch != .none { fought += 1 }
+        #endif
+        moving = true
+        view.contentOffset.y = y
+        moving = false
+    }
+
+    /// While the end springs down to a thread that just got shorter (the thinking bubble gone, a reply shorter
+    /// than it), the offset sits past the new end for a moment. UIKit pulls an offset like that straight back
+    /// inside the content, which was a one-frame jump, so the room is lent as extra inset until the spring lands.
+    private func slack() {
+        let want = cover + (isEnd ? max(0, -left) : 0)
+        if abs(view.contentInset.bottom - want) > 0.01 { view.contentInset.bottom = want }
+    }
+
+    // MARK: Reports from the content (SwiftUI) and the dock (UIKit)
+
+    /// Set by the thread's body for the change it is about to lay out: a catch-up landing all at once, or the
+    /// first history before the thread animates. Then a pinned thread goes to the end in that frame.
+    @ObservationIgnored var instant = false
+    /// Until then the content is reflowing (a new text size, a rotation): every row moves at once, so a pinned
+    /// thread stays at the end in each frame rather than springing there, and a reader's row is held.
+    @ObservationIgnored private var reflowing: CFTimeInterval = 0
+
+    /// The hosting view's height: taller than any thread, and fixed. A hosting controller centres its root, so a
+    /// host resized with every message slid the rows by half of it, and sprang them back, whenever something laid
+    /// them out between the two changes (an accessibility client does). A host that never resizes can't.
+    private static let room: CGFloat = 1_000_000
+
+    /// The whole thread's height. SwiftUI reports it once per change (in a hosting controller the rows' own
+    /// animations don't show up here), so a pinned thread doesn't jump to the new end: the rows stay where they
+    /// are this frame and the spring carries the end into place. The rows animate their own growth on the same
+    /// spring (`follow`), so a bubble that grows stays glued to the bottom while the thread above it rises.
+    func contentHeightChanged(_ h: CGFloat) {
+        guard abs(h - contentHeight) > 0.01 else { return }
+        let first = contentHeight == 0
+        let before = maxOffset
+        contentHeight = h
+        view.contentSize = CGSize(width: view.bounds.width, height: h)
+        view.host?.frame = CGRect(x: 0, y: 0, width: view.bounds.width, height: max(h, Self.room))
+        if brain.pinned, brain.touch == .none {
+            if first || instant || reduceMotion || CACurrentMediaTime() < reflowing { glue() } else { reveal(maxOffset - before) }
+        }
+        updateVisibility()
+    }
+
+    /// The end moved by `d` while pinned: what's on screen stays put this frame, and the spring takes it from there.
+    /// The spring is linear, so a second bubble landing mid-flight just adds its distance: one continuous motion.
+    private func reveal(_ d: CGFloat) {
+        guard abs(d) > 0.01 else { return }
+        if target == nil { target = .end; left = 0; speed = 0 }
+        guard isEnd else { return }
+        left += d
+        run()
+    }
+
+    /// A row's laid-out height (the thinking bubble's, for the reply that takes its place).
+    func height(of id: String) -> CGFloat? { rows[id]?.height }
+
+    /// A row's frame in the content. When the reader isn't pinned, the row they're reading is held where it is.
+    func row(_ id: String, _ frame: CGRect) {
+        let old = rows[id]
+        rows[id] = frame
+        if let a = anchor, a.id == id, !(brain.pinned && brain.touch == .none), abs(frame.minY - a.top) > 0.01 {
+            set(view.contentOffset.y + frame.minY - a.top, holding: true)
+            anchor = (id, frame.minY)
+        }
+        if case .row(let t) = target, t == id, old == nil { follow(.row(id)) }
+        if id == watch { updateVisibility() }
+    }
+
+    func rowGone(_ id: String) {
+        rows[id] = nil
+        if anchor?.id == id { anchor = nil; pickAnchor() }
+    }
+
+    /// What the composer, keyboard and trays cover at the bottom. Called from inside their animation when they
+    /// animate, so the offset change below rides the same curve, frame for frame.
+    func setCover(_ c: CGFloat) {
+        guard abs(c - cover) > 0.01 else { return }
+        let old = cover
+        cover = c
+        slack()
+        view.verticalScrollIndicatorInsets.bottom = c
+        switch brain.handle(.coverChanged) {
+        case .follow: glue()
+        default:
+            // Not pinned: the same messages stay above the composer.
+            if brain.touch == .none { set(min(maxOffset, max(minOffset, view.contentOffset.y + c - old)), holding: true) }
+        }
+        updateVisibility()
+    }
+
+    /// Where the header ends, in window points: the thread scrolls under it, and starts below it.
+    func setTop(_ t: CGFloat) {
+        guard abs(view.contentInset.top - t) > 0.01 else { return }
+        view.contentInset.top = t
+        view.verticalScrollIndicatorInsets.top = t
+        handle(.layoutChanged)
+    }
+
+    // MARK: Events
+
+    func appended(_ rows: [ThreadScroll.Row]) { handle(.appended(rows)) }
+    func endChanged() { handle(.endChanged) }
+    func layoutChanged() { handle(.layoutChanged) }
+    func becameActive() { handle(.becameActive) }
+    func jump(to id: String) { handle(.jump(id)) }
+    /// The way-back button: to the end.
+    func endTapped() { handle(.endTapped) }
+    func unreadTapped() { handle(.unreadTapped) }
+
+    private func handle(_ e: ThreadScroll.Event) {
+        let d = brain.handle(e, reduceMotion: reduceMotion)
+        switch d {
+        case .hold: break
+        case .follow(let animated):
+            if animated { follow(.end) } else { stop(); glue() }
+        case .jump(let id): follow(.row(id))
+        }
+        publish()
+    }
+
+    private func publish() {
+        if pinned != brain.pinned { pinned = brain.pinned }
+        if unread != brain.unread { unread = brain.unread }
+        let far = distance > 400
+        if farFromEnd != far { farFromEnd = far }
+        if brain.pinned { anchor = nil } else if anchor == nil { pickAnchor() }
+    }
+
+    /// Pinned and still: the end of the thread sits at the bottom of what's visible (minus a follow under way).
+    private func glue() {
+        guard target == nil || isEnd else { return }
+        set(maxOffset - (target == nil ? 0 : left))
+    }
+    private var isEnd: Bool { if case .end = target { true } else { false } }
+
+    // MARK: The spring
+
+    private func goal(_ t: Target) -> CGFloat? {
+        switch t {
+        case .end: return maxOffset
+        case .row(let id):
+            guard let r = rows[id] else { return nil }
+            let visible = view.bounds.height - view.contentInset.top - cover
+            return min(maxOffset, max(minOffset, r.midY - view.contentInset.top - visible / 2))
+        }
+    }
+
+    private func follow(_ t: Target) {
+        target = t
+        guard let g = goal(t) else { return }   // a row not laid out yet: picked up when it is (see `row`)
+        left = g - view.contentOffset.y
+        if reduceMotion || abs(left) < 0.5 { land(); return }
+        run()
+    }
+
+    /// Ticks only while something moves: nothing runs at rest (Low Power Mode included).
+    private func run() {
+        guard link == nil else { return }
+        let l = CADisplayLink(target: self, selector: #selector(tick))
+        l.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
+        l.add(to: .main, forMode: .common)
+        link = l
+        last = 0
+    }
+
+    @objc private func tick(_ l: CADisplayLink) {
+        guard let t = target, let g = goal(t) else { stop(); return }
+        // The first frame is one frame long, not the time since the decision (which drew a double step).
+        let dt = CGFloat(min(1.0 / 30, max(0, last == 0 ? l.targetTimestamp - l.timestamp : l.targetTimestamp - last)))
+        last = l.targetTimestamp
+        // Critically damped, solved exactly for the step: no overshoot past the end, velocity carried over.
+        let w = 2 * .pi / Self.response, e = exp(-w * dt)
+        let x = left, v = speed
+        left = (x + (v + w * x) * dt) * e
+        speed = (v - w * (v + w * x) * dt) * e
+        if abs(left) < 0.5, abs(speed) < 20 { land(); return }
+        set(g - left)
+    }
+
+    private func land() {
+        let t = target
+        stop()
+        if let t, let g = goal(t) { set(g) }
+        // A jump that lands at the end anyway (the first unread was the last row) leaves the reader at the end: pinned.
+        if case .row(let id)? = t { onLanded(id); _ = brain.handle(.moved(distance: distance)); pickAnchor() }
+        updateVisibility()
+        publish()
+    }
+
+    private func stop() {
+        link?.invalidate(); link = nil
+        target = nil; left = 0; speed = 0
+        slack()
+    }
+
+    // MARK: The reader's row
+
+    /// The row in the middle of what's visible: the one held still when content changes while reading. The middle
+    /// rather than the top, so a reflow (a new text size, a rotation) keeps the reader's place, not the screen's edge.
+    private func pickAnchor() {
+        guard !brain.pinned else { anchor = nil; return }
+        let mid = view.contentOffset.y + view.contentInset.top + (view.bounds.height - view.contentInset.top - cover) / 2
+        var best: (id: String, top: CGFloat, off: CGFloat)?
+        for (id, r) in rows {
+            let off = r.minY > mid ? r.minY - mid : r.maxY < mid ? mid - r.maxY : 0
+            if off < (best?.off ?? .infinity) { best = (id, r.minY, off) }
+        }
+        anchor = best.map { ($0.id, $0.top) }
+    }
+
+    private func updateVisibility() {
+        guard let watch, let r = rows[watch] else { if watchedVisible { watchedVisible = false }; return }
+        let top = view.contentOffset.y + view.contentInset.top, bottom = view.contentOffset.y + view.bounds.height - cover
+        let on = r.maxY > top && r.minY < bottom
+        if watchedVisible != on { watchedVisible = on }
+    }
+
+    // MARK: Touches
+
+    private func touchDown() {
+        touches += 1
+        guard touches == 1 else { return }
+        stop()
+        handle(.touchBegan)
+    }
+
+    private func touchUp() {
+        touches = max(0, touches - 1)
+        guard touches == 0, !view.isDragging else { return }   // a drag reports through the delegate
+        handle(.touchEnded(coasting: view.isDecelerating, distance: distance))
+    }
+
+    // MARK: Layout
+
+    fileprivate func laidOut(_ old: CGSize) {
+        view.host?.frame.size.width = view.bounds.width
+        guard abs(old.width - view.bounds.width) > 0.5 || abs(old.height - view.bounds.height) > 0.5 else { return }
+        if abs(old.width - view.bounds.width) > 0.5 { reflowing = CACurrentMediaTime() + 0.5 }
+        handle(.layoutChanged)
+    }
+
+    #if DEBUG || SCROLLLAB
+    /// Offset changes this class made to follow while a finger was down: the lab asserts there are none.
+    @ObservationIgnored var fought = 0
+    /// What the lab's frame log checks against.
+    var labState: (touch: Bool, springing: Bool, cover: CGFloat) { (brain.touch != .none, link != nil, cover) }
+
+    /// The lab's own moves (a stand-in reader scrolling), so its checks don't count them against the thread.
+    @ObservationIgnored var labMoves = 0
+
+    /// The lab's stand-in for a reader scrolling there: as a scroll without a finger reports it.
+    func labScroll(by dy: CGFloat) {
+        labMoves += 1
+        view.contentOffset.y = min(maxOffset, max(minOffset, view.contentOffset.y + dy))
+        handle(.moved(distance: distance))
+    }
+    func labScroll(toOffset y: CGFloat) { labScroll(by: y - view.contentOffset.y) }
+    #endif
+}
+
+extension ThreadScroller: UIScrollViewDelegate, UIGestureRecognizerDelegate {
+    func scrollViewDidScroll(_ v: UIScrollView) {
+        guard !moving else { return }
+        // The reader's own scroll (or the system's): the row at the top is the one to hold from now on.
+        if brain.touch == .none, link == nil { _ = brain.handle(.moved(distance: distance)) }
+        pickAnchor()
+        updateVisibility()
+        publish()
+        nearTopCheck()
+    }
+
+    private func nearTopCheck() {
+        let near = view.contentOffset.y + view.contentInset.top < 600 && contentHeight > view.bounds.height
+        defer { nearTop = near }
+        if near, !nearTop, !pagingPaused { onNearTop() }
+    }
+
+    func scrollViewWillEndDragging(_ v: UIScrollView, withVelocity velocity: CGPoint, targetContentOffset: UnsafeMutablePointer<CGPoint>) {
+        if v.contentOffset.y + v.contentInset.top < -50 { onPullDown() }
+    }
+
+    func scrollViewDidEndDragging(_ v: UIScrollView, willDecelerate: Bool) {
+        handle(.touchEnded(coasting: willDecelerate, distance: distance))
+    }
+
+    func scrollViewDidEndDecelerating(_ v: UIScrollView) {
+        handle(.coastEnded(distance: distance))
+    }
+
+    func scrollViewShouldScrollToTop(_ v: UIScrollView) -> Bool {
+        stop()
+        pagingPaused = true
+        handle(.toTop)
+        return true
+    }
+
+    func scrollViewDidScrollToTop(_ v: UIScrollView) {
+        pagingPaused = false
+        handle(.moved(distance: distance))
+        nearTop = false
+        nearTopCheck()
+    }
+
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+}
+
+/// The scroll view, telling its owner when its size changes (rotation, split view, text size).
+final class ThreadScrollView: UIScrollView {
+    weak var owner: ThreadScroller?
+    weak var host: UIView?
+    private var laid: CGSize = .zero
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard bounds.size != laid else { return }
+        let old = laid
+        laid = bounds.size
+        owner?.laidOut(old)
+    }
+}
+
+/// Says when a finger lands on the thread and when the last one lifts, without taking part: it never
+/// recognizes, so taps, long presses, row swipes and the scroll itself all go on as before.
+private final class TouchWatcher: UIGestureRecognizer {
+    var began: () -> Void = {}
+    var ended: () -> Void = {}
+    private var down = 0
+    override init(target: Any?, action: Selector?) {
+        super.init(target: target, action: action)
+        cancelsTouchesInView = false
+        delaysTouchesBegan = false
+        delaysTouchesEnded = false
+    }
+    override func touchesBegan(_ t: Set<UITouch>, with e: UIEvent) { for _ in t { down += 1; began() } }
+    override func touchesEnded(_ t: Set<UITouch>, with e: UIEvent) { lift(t.count) }
+    override func touchesCancelled(_ t: Set<UITouch>, with e: UIEvent) { lift(t.count) }
+    private func lift(_ n: Int) {
+        for _ in 0..<min(n, down) { down -= 1; ended() }
+        if down == 0 { state = .failed }
+    }
+    override func reset() { down = 0 }
+}
+
+/// The scroll view in SwiftUI, with the thread's rows (SwiftUI, unchanged) hosted inside it.
+struct ThreadScrollContainer<Content: View>: UIViewControllerRepresentable {
+    let scroller: ThreadScroller
+    let store: OttoStore
+    var scrollEnabled = true
+    @ViewBuilder let content: () -> Content
+
+    func makeUIViewController(context: Context) -> Controller {
+        Controller(scroller: scroller, root: root)
+    }
+    func updateUIViewController(_ c: Controller, context: Context) {
+        c.host.rootView = root
+        scroller.view.isScrollEnabled = scrollEnabled
+        scroller.reduceMotion = context.environment.accessibilityReduceMotion
+    }
+    private var root: AnyView {
+        // At its own height and pinned to the host's top. A hosting controller centres its root, so the root is
+        // always exactly the host's size (minHeight 0: never the content's), or a host resized before the rows'
+        // animated growth caught up would slide every row by half the difference and spring it back.
+        AnyView(content()
+            .fixedSize(horizontal: false, vertical: true)
+            .coordinateSpace(.named(ThreadScroller.space))
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { [scroller] in scroller.contentHeightChanged($0) }
+            .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top)
+            .environment(store))
+    }
+
+    final class Controller: UIViewController {
+        let scroller: ThreadScroller
+        let host: UIHostingController<AnyView>
+        init(scroller: ThreadScroller, root: AnyView) {
+            self.scroller = scroller
+            host = UIHostingController(rootView: root)
+            super.init(nibName: nil, bundle: nil)
+        }
+        required init?(coder: NSCoder) { fatalError() }
+        override func loadView() { view = scroller.view }
+        override func viewDidLoad() {
+            super.viewDidLoad()
+            view.backgroundColor = .clear
+            host.view.backgroundColor = .clear
+            host.safeAreaRegions = []
+            addChild(host)
+            scroller.view.addSubview(host.view)
+            scroller.view.host = host.view
+            host.didMove(toParent: self)
+        }
+    }
+}
+
+extension ThreadScroller {
+    /// The content's coordinate space, for the rows' frames.
+    static let space = "thread"
+}
+
+extension View {
+    /// Tells the thread's scroller where this row is in the content, so the row being read can be held still
+    /// and a jump can find it.
+    func threadRow(_ id: String, _ scroller: ThreadScroller) -> some View {
+        onGeometryChange(for: CGRect.self) { $0.frame(in: .named(ThreadScroller.space)) } action: { scroller.row(id, $0) }
+            .onDisappear { scroller.rowGone(id) }
+    }
+}
+
+/// The thinking bubble's timing (ThinkingShow, in ThreadScroll.swift), asked from the thread's body so that the
+/// bubble going and the reply that takes its place are one update, never two.
+@MainActor @Observable final class ThinkingBubble {
+    /// Bumped when a wait runs out, so the body asks again.
+    private var tick = 0
+    @ObservationIgnored private var show = ThinkingShow()
+    @ObservationIgnored private var newest: UUID?
+    @ObservationIgnored private var primed = false
+    @ObservationIgnored private var wake: Task<Void, Never>?
+    /// The reply that took the bubble's place, and the bubble's height then: it grows out of the bubble.
+    @ObservationIgnored private(set) var morph: (id: UUID, from: CGFloat)?
+
+    /// Whether the bubble is on screen. `newest`: Otto's newest message; a new one is a reply landing.
+    /// `height`: the bubble's laid-out height, while it shows.
+    func visible(typing: Bool, newest id: UUID?, height: CGFloat?) -> Bool {
+        _ = tick
+        let reply = primed && id != nil && id != newest
+        if reply, show.shown, let id, let height { morph = (id, height) }
+        newest = id
+        primed = true
+        let now = CACurrentMediaTime()
+        if let at = show.update(typing: typing, reply: reply, now: now) {
+            wake?.cancel()
+            wake = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(max(0, at - now)))
+                guard !Task.isCancelled else { return }
+                self?.tick += 1
+            }
+        }
+        return show.shown
+    }
+}

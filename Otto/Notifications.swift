@@ -191,7 +191,8 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         }
         // One of Otto's own messages: its thread, wherever the app was left (a pip's thread, the drawer, a card page).
         if conversation == nil, response.actionIdentifier == UNNotificationDefaultActionIdentifier {
-            Task { @MainActor in Doors.open("chat"); done() }
+            let id = response.notification.request.identifier   // the message's wire id (Notifier.post)
+            Task { @MainActor in OttoStore.shared.landOn = id; Doors.open("chat"); done() }
             return
         }
         if response.actionIdentifier == Self.replyAction,
