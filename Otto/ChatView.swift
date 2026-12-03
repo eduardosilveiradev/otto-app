@@ -20,6 +20,8 @@ import VoiceGlowKit
     var typingStatus: String? { get }
     /// Otto's to-do list for the reply, shown in the bubble under the step.
     var typingTodos: [TodoItem] { get }
+    /// Otto is writing the message itself (its send-message tool, not the work before it): the dots.
+    var composing: Bool { get }
     var connected: Bool { get }
     /// Off while the first history lands, so it appears at once instead of popping in.
     var animated: Bool { get }
@@ -40,6 +42,7 @@ extension OttoStore: ChatThread {
     var typing: Bool { ottoTyping }
     var typingStatus: String? { stopping ? String(localized: "Stopping…") : ottoStatus }
     var typingTodos: [TodoItem] { ottoTodos }
+    var composing: Bool { ottoComposing }
     var conversationID: String { "app" }
     func send(_ text: String) { send(text, shared: false) }
 }
@@ -416,7 +419,9 @@ struct ChatView: View {
         let byWire = quoted.isEmpty ? [:] : Dictionary(messages.lazy.filter { quoted.contains($0.wireID) }.map { ($0.wireID, $0) },
                                                        uniquingKeysWith: { a, _ in a })
         let names = authorNames, lastMine = self.lastMine
-        let showTyping = bubble.visible(typing: thread.typing, newest: newestOtto, height: scroller.height(of: "typing"))
+        let composing = thread.composing
+        let showTyping = bubble.visible(typing: thread.typing, composing: composing, newest: newestOtto, height: scroller.height(of: "typing"),
+                                        dotsHeight: scroller.height(of: "composing"))
         // Pinned, rows grow on the scroller's own spring while it carries the end along on the same one, so whatever
         // grows at the bottom stays at the bottom. Reading up the thread, nothing animates: the row being read is
         // then held to the point.
@@ -431,7 +436,7 @@ struct ChatView: View {
                     let prev = i > 0 ? messages[i - 1] : nil
                     let next = i + 1 < messages.count ? messages[i + 1] : nil
                     let newBlock = prev.map { m.date.timeIntervalSince($0.date) > 3600 } ?? true
-                    if newBlock { Stamp(date: m.date) }
+                    if newBlock { Stamp(date: m.date).transition(.opacity) }
                     if m.isPipLine {
                         PipLine(message: m, afterLine: !newBlock && prev?.isPipLine == true, highlighted: flashed == m.id).id(m.id)
                             .threadRow(m.id.uuidString, scroller).transition(.opacity)
@@ -450,6 +455,7 @@ struct ChatView: View {
                             tail: runEnds,
                             receipt: m.id == lastMine && m.pending != true && m.failed != true ? receipt(for: i, in: messages) : nil,
                             fresh: m.from == .me && m.pending == true && Date.now.timeIntervalSince(m.date) < 1,
+                            grow: !still && bubble.morph?.id == m.id,
                             lift: ui.height + 12,   // the bubble starts on the field (tuned against recordings)
                             highlighted: flashed == m.id, still: still,
                             onQuote: { if let quote { jump(to: quote.id) } },
@@ -465,25 +471,22 @@ struct ChatView: View {
                                           captioned: prev?.failed == true || prev?.pending == true))
                             .id(m.id)
                             .threadRow(m.id.uuidString, scroller)
-                            // Yours lifts out of the text field, as wide as the field and blurred,
-                            // and narrows into its bubble (Messages, measured off a screen recording);
-                            // Otto's grows out of its tail corner.
                             .transition(.asymmetric(
                                 // Yours morphs out of the field inside the row (see Row.fresh), so the row itself just appears.
                                 insertion: m.from == .me
                                     ? .identity
-                                    // Otto's takes the typing bubble's place: it cross-fades out of the dots, a
-                                    // little blurred, without moving (measured off a recording of Messages), and
-                                    // grows out of the bubble's own height with its bottom edge where the bubble's was.
-                                    : .opacity.combined(with: .modifier(active: Blurred(radius: 4), identity: Blurred(radius: 0)))
-                                        .combined(with: !still && bubble.morph?.id == m.id
-                                                  ? .modifier(active: GrowsFrom(height: bubble.morph?.from ?? 0, progress: 0),
-                                                              identity: GrowsFrom(height: bubble.morph?.from ?? 0, progress: 1))
-                                                  : .identity),
-                                removal: .opacity))
+                                    // Otto's grows out of the dots inside the row (see Row.grow), its bottom edge held
+                                    // where theirs was while the thread makes room for it.
+                                    : !still && bubble.morph?.id == m.id
+                                        ? .modifier(active: HoldsBottom(height: bubble.morph?.from ?? 0, progress: 0),
+                                                    identity: HoldsBottom(height: bubble.morph?.from ?? 0, progress: 1))
+                                        // Without the dots before it (history, a pip): a fade, a little blurred.
+                                        : still ? .opacity.animation(.easeOut(duration: 0.2))
+                                        : .opacity.combined(with: .modifier(active: Blurred(radius: 4), identity: Blurred(radius: 0))),
+                                removal: still ? .opacity.animation(.easeOut(duration: 0.2)) : .opacity))
                             // After the transition, so the lab reads where the row is laid out, not a fade's offset.
                             .labProbe(String(m.text.prefix(while: \.isNumber)), .top)
-                            .labProbe(m.id == messages.last?.id && !showTyping ? "newest" : nil, .bottom)
+                            .labProbe(m.id == messages.last?.id && !showTyping && !composing ? "newest" : nil, .bottom)
                     }
                 }
                 // Right over the orb: what Otto is doing in Chrome, while it does it.
@@ -498,7 +501,7 @@ struct ChatView: View {
                 }
                 if showTyping {
                     Typing(status: thread.typingStatus, todos: thread.typingTodos, helpers: helpers, connected: thread.connected).padding(.top, 10).id("typing")
-                        .labProbe("newest", .bottom)
+                        .labProbe(composing ? nil : "newest", .bottom)
                         .threadRow("typing", scroller)
                         // Touch and hold what Otto is doing to stop it: only with a Mac that can (its hello says so).
                         .contextMenu { stopMenu }
@@ -525,6 +528,14 @@ struct ChatView: View {
                         .transition(still ? .opacity : .asymmetric(insertion: .scale(scale: 0.5, anchor: .bottomLeading).combined(with: .opacity),
                                                                    removal: .opacity.animation(.easeOut(duration: 0.15))))
                 }
+                // Otto writing its message, under whatever it's working through. The message takes its place.
+                if composing {
+                    ComposingDots().padding(.top, 10).id("composing")
+                        .labProbe("newest", .bottom)
+                        .threadRow("composing", scroller)
+                        // Gone at once when the message takes its place (drawn there at the dots' size); otherwise a quick fade.
+                        .transition(.asymmetric(insertion: .identity, removal: .opacity.animation(.easeOut(duration: 0.1))))
+                }
                 if !thread.isOtto {
                     ForEach(row?.activity ?? []) { a in
                         ActivityLine(member: a, withFace: isGroup) { store.pips.press($0, in: thread.conversationID) }
@@ -540,9 +551,9 @@ struct ChatView: View {
             // stays exactly still. Asked when the change is made; before the animations below, so it wins.
             .transaction { if !scroller.springsRows { $0.animation = nil } }
             // A burst (a catch-up) lands in one step rather than sliding the whole thread by all of it.
-            // A row going (Otto deleted it) fades and the rest close up; under Reduce Motion a short fade, no spring.
-            .animation(follows && thread.animated && !burst ? (still ? .easeOut(duration: 0.2) : ThreadScroller.follow) : nil,
-                       value: messages.count)
+            // A row going (Otto deleted it) fades and the rest close up. Under Reduce Motion the rows land in one step,
+            // as the scroller does, and only the rows' own fades play (they carry their animation).
+            .animation(follows && thread.animated && !burst && !still ? ThreadScroller.follow : nil, value: messages.count)
             // Under Reduce Motion these heights change in one step; the rows' own fades still play.
             .animation(springy, value: showTyping)
             .animation(springy, value: row?.activity.map(\.id))
@@ -634,10 +645,12 @@ struct ChatView: View {
         let from = counted.last.flatMap { id in ms.lastIndex { $0.id == id } }.map { $0 + 1 } ?? ms.count
         counted.last = ms.last?.id
         guard from < ms.count else { return }
+        // Your last message, when only Otto's follow it: a long answer stops with it at the top.
+        let answered = ms.lastIndex { $0.from == .me }.flatMap { $0 < from ? ms[$0].id.uuidString : nil }
         scroller.appended(ms[from...].map { m in
             ThreadScroll.Row(id: m.id.uuidString, mine: m.from == .me,
                              sentHere: m.from == .me && m.pending == true && Date.now.timeIntervalSince(m.date) < 1)
-        })
+        }, answering: answered)
     }
 
     static func sideStoreInstall(_ ipa: String) -> URL? {
@@ -873,14 +886,15 @@ struct Composer: View {
     @State private var showLibrary = false
     @State private var picked: [PhotosPickerItem] = []
     @State private var recorder = VoiceRecorder()
-    /// The field's blue flash as a message leaves it (Messages fills the field, then lets go).
-    @State private var flash = false
     /// The to-do pill opened into its list.
     @State private var todosOpen = ProcessInfo.processInfo.arguments.contains("-todosOpen")
-    /// Otto's open to-dos, over the box while it isn't working; the thinking bubble has them while it is.
-    private var todos: [TodoItem] { thread.isOtto && !thread.typing && recorder.started == nil ? store.openTodos : [] }
-    /// Otto's helpers still at it after the reply: the capsule over the box. The bubble has them while Otto works.
-    private var helpers: [Helper] { thread.isOtto && !thread.typing && recorder.started == nil ? store.helpers : [] }
+    /// Otto's open to-dos, over the box.
+    private var todos: [TodoItem] { thread.isOtto && recorder.started == nil ? store.openTodos : [] }
+    /// Otto's helpers still at it after the reply: the capsule over the box.
+    private var helpers: [Helper] { thread.isOtto && recorder.started == nil ? store.helpers : [] }
+    /// Otto at work: the thinking bubble has the to-dos and the helpers, and the pill and capsule keep their place
+    /// unseen. Taken out and put back with every reply, they bobbed the composer and the thread with it.
+    private var working: Bool { thread.typing }
     private var capsule: Bool { Helper.summary(helpers) != nil }
     @State private var helpersOpen = false
     /// An approval put off with Later. It needs you, so it takes the to-dos' place until it's answered.
@@ -922,8 +936,14 @@ struct Composer: View {
         } else if let lapsed {
             ApprovalPill(request: lapsed, lapsed: true) { store.lapsedApproval = nil }.transition(.opacity)
         } else {
-            if capsule { HelperCapsule(helpers: helpers) { helpersOpen = true }.transition(.opacity) }
-            if !todos.isEmpty { TodoPill(items: todos, open: $todosOpen).transition(.opacity) }
+            Group {
+                if capsule { HelperCapsule(helpers: helpers) { helpersOpen = true }.transition(.opacity) }
+                if !todos.isEmpty { TodoPill(items: todos, open: $todosOpen).transition(.opacity) }
+            }
+            .opacity(working ? 0 : 1)
+            .allowsHitTesting(!working)
+            .accessibilityHidden(working)
+            .animation(.easeOut(duration: 0.2), value: working)
         }
         HStack(alignment: .bottom, spacing: 12) {
             if thread.isOtto {
@@ -1017,7 +1037,6 @@ struct Composer: View {
             .animation(still ? nil : .snappy(duration: 0.22), value: canSend)
             .animation(still ? nil : .snappy(duration: 0.22), value: recorder.started != nil)
             .frame(minHeight: 40)
-            .background(Color.outgoingBubble.opacity(flash ? 0.9 : 0), in: .rect(cornerRadius: 20, style: .continuous))
             .glassEffect(.regular, in: .rect(cornerRadius: 20, style: .continuous))
         }
         }
@@ -1046,14 +1065,16 @@ struct Composer: View {
         // Re-measured: the bar's bottom padding changes with focus, and a stale height left the thread resting 12pt high.
         .onChange(of: focused) { ui.focused = focused; if focused { todosOpen = false }; ui.relayout() }
         .onChange(of: todos) { if todos.isEmpty { todosOpen = false }; ui.relayout() }
+        .onChange(of: working) { if working { todosOpen = false } }
         .onChange(of: todosOpen) { ui.relayout() }
         .onChange(of: capsule) { ui.relayout() }
-        // On the composer, not the capsule: the capsule goes when Otto starts typing or the last one finishes.
+        // On the composer, not the capsule: the capsule goes when the last one finishes.
         .sheet(isPresented: $helpersOpen) { HelperSheet() }
         .onChange(of: draft) { ui.relayout() }
         #if DEBUG || SCROLLLAB
         .onChange(of: store.demoDraft) { if let d = store.demoDraft { draft = d } }
         .onChange(of: store.demoFocus) { focused = store.demoFocus }
+        .onChange(of: store.demoSend) { send() }
         #endif
         .onChange(of: attachments.count) { ui.relayout() }
         .onChange(of: recorder.started != nil) { ui.recording = recorder.started != nil; ui.relayout() }
@@ -1210,9 +1231,8 @@ struct Composer: View {
         }
         if photos.isEmpty { thread.send(text) }
         withAnimation(still ? nil : .snappy) { attachments = [] }
+        // Empty at once, its placeholder back: the message is already a bubble on the field (Row's SendMorph).
         draft = ""
-        flash = true
-        withAnimation(.easeOut(duration: 0.2)) { flash = false }
     }
 }
 
@@ -1422,7 +1442,7 @@ private struct TerminalLine: View {
 extension Row: Equatable {
     static func == (a: Row, b: Row) -> Bool {
         a.thread === b.thread && a.message == b.message && a.quote == b.quote && a.quoteGone == b.quoteGone
-            && a.names == b.names && a.tail == b.tail && a.receipt == b.receipt && a.fresh == b.fresh && a.lift == b.lift
+            && a.names == b.names && a.tail == b.tail && a.receipt == b.receipt && a.fresh == b.fresh && a.grow == b.grow && a.lift == b.lift
             && a.highlighted == b.highlighted && a.still == b.still && a.plainReceipt == b.plainReceipt && a.inset == b.inset
     }
 }
@@ -1441,6 +1461,8 @@ private struct Row: View {
     let receipt: Bool?
     /// Just sent from the composer: the bubble starts as the text field and morphs into place.
     var fresh = false
+    /// Otto's, taking the dots' place: the bubble grows out of them (ComposingDots) and its words fade in last.
+    var grow = false
     /// From the bubble's bottom down to the text field's bottom, before the receipt line.
     var lift: CGFloat = 0
     /// Just jumped to from a quote.
@@ -1458,7 +1480,18 @@ private struct Row: View {
     /// The empty space beside the bubble. A group's bubble starts further in, past the face.
     var inset: CGFloat = 89
     @GestureState private var dragging = false
-    @State private var morph: Double = 1
+    // Where a fresh or growing bubble is on its way in. They start at the start, so the first frame drawn is there:
+    // set to it on appear and animated back in the same turn, SwiftUI saw no change and drew none of the way.
+    @State private var morph: Double = 0
+    @State private var narrowed: Double = 0
+    @State private var grownWidth: CGFloat = 0
+    @State private var grownHeight: CGFloat = 0
+    @State private var words: Double = 0
+    /// On its way in: from then on the bubble shows that progress, even once `fresh` or `grow` no longer hold.
+    @State private var sent = false
+    @State private var grew = false
+    /// How far a sent bubble still is from its own width (1: the field's).
+    private var sending: Double { mine && (fresh || sent) && !still ? 1 - narrowed : 0 }
     @State private var swipe: CGFloat = 0
     @State private var rowWidth: CGFloat = 0
     /// The message itself, so a swipe on the empty side of the row does nothing.
@@ -1799,14 +1832,17 @@ private struct Row: View {
                 // A chip that ends the bubble gets the same 14 under it as beside it.
                 .padding(.bottom, message.draft != nil || message.otp != nil || !(message.recorded ?? []).isEmpty || !(message.scheduled ?? []).isEmpty ? 14 : 9.5)
                 .foregroundStyle(mine ? .white : .primary)
+                .opacity(grow || grew ? words : 1)
+                .modifier(FromField(wide: sending))
                 .background {
                     if message.draft != nil {
                         RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.card)
                             .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Color.cardEdge, lineWidth: 0.5))
                     } else {
-                        BubbleShape(mine: mine, tail: tail).fill(mine ? Color.outgoingBubble : Color.incomingBubble)
+                        FieldWide(mine: mine, tail: tail, wide: sending).fill(mine ? Color.outgoingBubble : Color.incomingBubble)
                     }
                 }
+                .clipShape(OutOfDots(width: grow || grew ? grownWidth : 1, height: grow || grew ? grownHeight : 1, tail: tail))
                 // Before the menu, so the bubble lifts with its tapback (and its tail), as it looks in the thread.
                 .overlay(alignment: mine ? .topLeading : .topTrailing) {
                     if let r = message.reaction { Tapback(emoji: r, mine: mine) }
@@ -1815,12 +1851,22 @@ private struct Row: View {
                 .contentShape(.contextMenuPreview, BubblePreview(mine: mine, tail: tail, badge: message.reaction != nil))
                 // The field's width and place at 0, the bubble at 1: on the bubble itself, so the
                 // stretch is field width over bubble width (the row is as wide as the screen).
-                .modifier(SendMorph(progress: morph, lift: lift, still: still))
+                .modifier(SendMorph(progress: fresh || sent ? morph : 1, lift: lift, still: still))
                 .onAppear {
+                    if grow {
+                        // Wider first, on a quick spring; taller on the thread's own, so its top rises with the
+                        // thread; the words once it's nearly its size (Claude Duet, measured off a recording).
+                        grew = true
+                        withAnimation(.spring(response: 0.3, dampingFraction: 0.95)) { grownWidth = 1 }
+                        withAnimation(ThreadScroller.follow) { grownHeight = 1 }
+                        withAnimation(.easeOut(duration: 0.12).delay(0.22)) { words = 1 }
+                    }
                     guard fresh else { return }   // just sent: history and incoming messages are simply there
-                    morph = 0
-                    // Out of the field and into place, without overshoot; Reduce Motion fades it in where it lands.
-                    withAnimation(still ? .easeOut(duration: 0.2) : .spring(duration: 0.28, bounce: 0)) { morph = 1 }
+                    sent = true
+                    // Narrower on a quick spring that just settles past its width, up with the thread on its own
+                    // spring (Claude Duet, measured off a recording). Reduce Motion fades it in where it lands.
+                    if !still { withAnimation(.spring(response: 0.34, dampingFraction: 0.85)) { narrowed = 1 } }
+                    withAnimation(still ? .easeOut(duration: 0.2) : ThreadScroller.follow) { morph = 1 }
                 }
                 // Double-tap: ❤️ straight away, no menu. Again takes it off. Otto's only (see palette).
                 // Not attached on yours, so a tap on a link there doesn't wait to see if it's a double.
@@ -1903,6 +1949,8 @@ private struct Row: View {
                 ActionPills(buttons: message.buttons, press: press)
             }
 
+            // The caption fades in with a sent bubble rising out of the field, where it will stay.
+            Group {
             if message.pending == true && !thread.connected {
                 // Offline: it waits in the outbox and goes out on the next connection, as on the Mac.
                 Text("Will send when back online").font(size: 11, relativeTo: .caption2).foregroundStyle(.secondary)
@@ -1920,8 +1968,12 @@ private struct Row: View {
                 Text("Not delivered").font(size: 11, relativeTo: .caption2).foregroundStyle(Color.redInk)
                     .padding(.trailing, 4)
             } else if message.pending == true {
-                Text("Sending…").font(size: 11, relativeTo: .caption2).foregroundStyle(.secondary)
-                    .padding(.trailing, 4)
+                // As tall as the receipt that takes its place, so the thread doesn't move by the difference.
+                ZStack(alignment: .trailing) {
+                    Text("Delivered").font(size: 12, relativeTo: .caption).fontWeight(.semibold).hidden()
+                    Text("Sending…").font(size: 11, relativeTo: .caption2).foregroundStyle(.secondary)
+                }
+                .padding(.trailing, 4)
             } else if let receipt, plainReceipt {
                 Text(receipt ? "Read" : "Delivered").font(size: 11, relativeTo: .caption2).foregroundStyle(.secondary)
                     .padding(.trailing, 4).padding(.top, -2)   // 4: the same right edge as "Not delivered" and "Sending…"
@@ -1937,6 +1989,8 @@ private struct Row: View {
                 .contentTransition(.opacity)
                 .animation(.snappy, value: receipt)
             }
+            }
+            .opacity(fresh || sent ? morph : 1)
         }
         // On the row, not the bubble: a bare link's bubble gives way to its card, and the card shares too.
         .sheet(item: $sharing) { ShareSheet(items: [$0]).presentationDetents([.medium, .large]) }
@@ -2459,64 +2513,108 @@ extension View {
     }
 }
 
-/// A sent bubble on its way out of the composer: at 0 it covers the text field (its width,
-/// 40pt tall, about 50pt lower) with the words blurred; at 1 it is the bubble. It narrows toward
-/// the send button and rises into place on a 0.28 s spring with no bounce. Reduce Motion: it only fades in.
+/// A sent bubble rising out of the composer: at 0 it sits on the text field, at 1 in its place, on the thread's own
+/// spring so it moves with the thread. Its width is FieldWide's. Reduce Motion: it only fades in.
 struct SendMorph: ViewModifier, Animatable {
     var progress: Double
     /// From the row's bottom down to the text field's.
     var lift: CGFloat
     var still = false
     var animatableData: Double { get { progress } set { progress = newValue } }
+    /// The text field's width.
+    static var field: CGFloat { UIScreen.main.bounds.width - 82 }
     func body(content: Content) -> some View {
         let q = 1 - min(max(progress, 0), 1)
-        let lift = lift, m = still ? 0 : q   // m: how far from the bubble it is drawn; nothing moves under Reduce Motion
-        content.opacity(still ? 1 - q : 1).visualEffect { c, g in
-            let field = CGSize(width: max(g.size.width, UIScreen.main.bounds.width - 82), height: 40)
-            return c
-                .scaleEffect(x: 1 + (field.width / max(g.size.width, 1) - 1) * m,
-                             y: 1 + (field.height / max(g.size.height, 1) - 1) * m,
-                             anchor: .bottomTrailing)
-                .offset(y: lift * m)
-                .blur(radius: 5 * m)
-        }
+        content.opacity(still ? 1 - q : 1).offset(y: still ? 0 : lift * q)
+    }
+}
+
+/// A sent bubble's outline on its way out of the field: `wide` 1 is as wide as the field (grown to the left, the right
+/// edge where it ends), 0 its own width. Drawn, not laid out, so nothing around it moves.
+private struct FieldWide: Shape {
+    let mine: Bool
+    let tail: Bool
+    var wide: Double
+    var animatableData: Double { get { wide } set { wide = newValue } }
+    func path(in r: CGRect) -> Path {
+        let extra = max(0, SendMorph.field - r.width) * wide
+        return BubbleShape(mine: mine, tail: tail).path(in: CGRect(x: r.minX - extra, y: r.minY, width: r.width + extra, height: r.height))
+    }
+}
+
+/// The words of a sent bubble on its way out of the field: where the field had them (at its leading edge) at 1, in the
+/// bubble at 0, with FieldWide.
+private struct FromField: ViewModifier, Animatable {
+    var wide: Double
+    var animatableData: Double { get { wide } set { wide = newValue } }
+    func body(content: Content) -> some View {
+        content.visualEffect { [wide] c, g in c.offset(x: -max(0, SendMorph.field - g.size.width) * wide) }
     }
 }
 
 struct Blurred: ViewModifier { let radius: CGFloat; func body(content: Content) -> some View { content.blur(radius: radius) } }
 
-/// A reply taking the thinking bubble's place: drawn (not laid out) from the bubble's height up to its own, bottom
-/// edge fixed, so it grows out of the bubble while the scroller carries the thread above it on the same spring.
-/// A clip shape and a geometry effect, both sized by the row itself: a GeometryReader mask in a transition kept
-/// SwiftUI from animating the insertion at all (the reply came in whole, its bottom edge off the bubble's).
-struct GrowsFrom: ViewModifier, Animatable {
+/// A reply taking the place of rows `height` tall (the dots, and the thinking bubble going with them): drawn with its
+/// bottom edge where theirs was, while the scroller carries the thread to the new end on the same spring. A
+/// geometry effect sized by the row itself: a GeometryReader in a transition kept SwiftUI from animating it at all.
+struct HoldsBottom: GeometryEffect {
     let height: CGFloat
     var progress: CGFloat
     var animatableData: CGFloat { get { progress } set { progress = newValue } }
-    func body(content: Content) -> some View {
-        content
-            .clipShape(Visible(height: height, progress: progress))
-            .modifier(Shift(height: height, progress: progress))
+    func effectValue(size: CGSize) -> ProjectionTransform {
+        ProjectionTransform(CGAffineTransform(translationX: 0, y: -(size.height - height) * (1 - progress)))
     }
-    /// The part shown: the bottom `height` of the row, growing to all of it (wider than the row, so nothing
-    /// sideways is cut).
-    private struct Visible: Shape {
-        let height: CGFloat
+}
+
+/// Otto writing its message: a tangerine dot opens into the bubble of typing dots (Claude Duet's sequence). The
+/// message grows out of it when it lands (Row.grow); without one it fades. Reduce Motion: it fades in, open.
+struct ComposingDots: View {
+    /// Open: one line of a reply tall, three dots wide.
+    static let size = CGSize(width: 57, height: 38)
+    @State private var open: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    var body: some View {
+        Opening(progress: still ? 1 : open)
+            .frame(width: Self.size.width, height: Self.size.height)
+            .opacity(still ? open : 1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .onAppear { withAnimation(still ? .easeOut(duration: 0.2) : .spring(response: 0.45, dampingFraction: 0.9)) { open = 1 } }
+            .accessibilityElement()
+            .accessibilityLabel("Otto is writing")
+    }
+
+    /// Up to a quarter: the dot appears. Then it widens into the bubble, tangerine to the bubble's grey, and the
+    /// dots and the tail come in at the end.
+    private struct Opening: View, Animatable {
         var progress: CGFloat
         var animatableData: CGFloat { get { progress } set { progress = newValue } }
-        func path(in r: CGRect) -> Path {
-            let h = max(0, r.height - (r.height - height) * (1 - progress))
-            return Path(CGRect(x: r.minX - 200, y: r.maxY - h, width: r.width + 400, height: h))
+        var body: some View {
+            let p = min(max(progress, 0), 1), dot = 8 * min(1, p * 4), q = max(0, (p - 0.25) / 0.75)
+            let w = dot + (ComposingDots.size.width - dot) * q, h = dot + (ComposingDots.size.height - dot) * q
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.otto.mix(with: .incomingBubble, by: q)).frame(width: w, height: h)
+                BubbleShape(mine: false, tail: true).fill(.incomingBubble).opacity(max(0, (q - 0.7) / 0.3))
+                TypingDots().frame(width: 29, height: 7).padding(.leading, 14).opacity(max(0, (q - 0.6) / 0.4))
+            }
         }
     }
-    /// Moved so its bottom edge sits where the bubble's did, until it's its own height.
-    private struct Shift: GeometryEffect {
-        let height: CGFloat
-        var progress: CGFloat
-        var animatableData: CGFloat { get { progress } set { progress = newValue } }
-        func effectValue(size: CGSize) -> ProjectionTransform {
-            ProjectionTransform(CGAffineTransform(translationX: 0, y: -(size.height - height) * (1 - progress)))
-        }
+}
+
+/// A reply's bubble growing out of the dots: at 0 the dots' bubble on the reply's bottom-left corner, at 1 all of it.
+private struct OutOfDots: Shape {
+    var width: CGFloat
+    var height: CGFloat
+    let tail: Bool
+    var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { .init(width, height) }
+        set { width = newValue.first; height = newValue.second }
+    }
+    func path(in r: CGRect) -> Path {
+        guard width < 1 || height < 1 else { return Path(r.insetBy(dx: -400, dy: -400)) }
+        let from = ComposingDots.size
+        let w = from.width + (r.width - from.width) * width, h = from.height + (r.height - from.height) * height
+        return BubbleShape(mine: false, tail: tail).path(in: CGRect(x: r.minX, y: r.maxY - h, width: w, height: h))
     }
 }
 

@@ -253,6 +253,11 @@ final class OttoStore {
     var ottoStatus: String?
     /// Otto's to-do list for this reply, under the live line; empty for most replies.
     var ottoTodos: [TodoItem] = []
+    /// Otto is writing the message it's about to send: the thread shows the dots, and the message grows out of them.
+    /// Until the server says so (otto-core is adding the signal), a stand-in sets it just before a reply lands
+    /// (the live loop below). The server's signal goes where `backend.typing` sets `ottoTyping`, and holds it on
+    /// until the message itself arrives, so the message lands in the same update that turns it off.
+    var ottoComposing = false
     /// Otto's open to-dos while it isn't working: the pill over the composer.
     var openTodos: [TodoItem] = []
     /// Otto's helpers (Helpers.swift), as the Mac last listed them less the done ones past their 6 s. Not tied to
@@ -376,6 +381,8 @@ final class OttoStore {
     /// `-scriptDemo` types through these, so the real composer shows the words going in.
     var demoDraft: String?
     var demoFocus = false
+    /// Bumped to press the composer's send button (the scroll lab).
+    var demoSend = 0
     #endif
 
     /// Asks the Mac for its jobs. A miss keeps what's on screen; a second ask while one is out waits for it.
@@ -948,6 +955,8 @@ final class OttoStore {
         // `-searchCheck`: the drawer's search filter (Pips.swift).
         if ProcessInfo.processInfo.arguments.contains("-searchCheck") { PipSearchCheck.run() }
         #endif
+        // `-composing`: Otto writing a message that never lands, for the dots.
+        if ProcessInfo.processInfo.arguments.contains("-composing") { ottoComposing = true }
         // `-thinking`: Otto stuck mid-reply, for the typing avatar.
         if ProcessInfo.processInfo.arguments.contains("-thinking") { ottoTyping = true; ottoStatus = UserDefaults.standard.string(forKey: "thinkingStatus") ?? "Reading ChatView.swift"
             if ProcessInfo.processInfo.arguments.contains("-todos") {
@@ -1107,6 +1116,14 @@ final class OttoStore {
             }
         }
         for await m in backend.incoming {
+            // STAND-IN for the server's composing signal (see `ottoComposing`): a new message of Otto's, with the
+            // thread on screen, first shows the dots for a moment, then lands in the update that ends them. Later
+            // messages wait their turn behind it, so each one of a burst gets its own. Delete once the server sends it.
+            if foreground, animated, m.from == .otto, !m.text.isEmpty, !messages.contains(where: { $0.wireID == m.wireID }) {
+                ottoComposing = true
+                try? await Task.sleep(for: .seconds(0.6))
+            }
+            defer { ottoComposing = false }
             if !serverTyping && m.from == .otto { ottoTyping = false }
             // VoiceOver: a reply that lands while the app is in front is read out, as Messages reads a new message.
             if foreground, animated, m.from == .otto, !m.text.isEmpty, UIAccessibility.isVoiceOverRunning {

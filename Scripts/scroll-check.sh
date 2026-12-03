@@ -290,6 +290,18 @@ do {
     check(!s.pinned && s.handle(.appended([otto2])) == .hold, "one that lands up the thread holds what lands next")
 }
 
+// An answer taller than the screen: the thread stops with your message at the top instead of following, not pinned
+do {
+    var s = S(); _ = s.handle(.appended([otto]))
+    check(s.handle(.answerOverflowed("m1")) == .park("m1") && !s.pinned, "a long answer parks, not pinned")
+    check(s.handle(.appended([otto2])) == .hold && s.unread?.count == 1, "what lands next waits below, counted")
+    check(s.handle(.endTapped) == .follow(animated: true) && s.pinned, "the way back pins again")
+    s = reading()
+    check(s.handle(.answerOverflowed("m1")) == .hold, "a reader up the thread isn't moved")
+    s = S(); _ = s.handle(.touchBegan)
+    check(s.handle(.answerOverflowed("m1")) == .hold && s.touch == .touching, "nor one with a finger down")
+}
+
 // Every sequence of three events, from every alphabet entry: the rules that must hold whatever came before.
 do {
     let alphabet: [S.Event] = [
@@ -297,11 +309,12 @@ do {
         .touchBegan, .touchEnded(coasting: false, distance: near), .touchEnded(coasting: false, distance: far),
         .touchEnded(coasting: true, distance: far), .coastEnded(distance: near), .coastEnded(distance: far),
         .moved(distance: near), .moved(distance: far), .toTop, .jump("o2"), .unreadTapped(atEnd: false), .unreadTapped(atEnd: true), .endTapped, .becameActive,
+        .answerOverflowed("m1"),
     ]
     let automatic: (S.Event) -> Bool = {
         switch $0 {
         case .appended(let rows): return !rows.contains(where: \.sentHere)
-        case .endChanged, .layoutChanged, .coverChanged, .becameActive: return true
+        case .endChanged, .layoutChanged, .coverChanged, .becameActive, .answerOverflowed: return true
         default: return false
         }
     }
@@ -325,6 +338,7 @@ do {
             }
             // A jump always leaves the thread not pinned; your send always pins it.
             if case .jump = d, s.pinned { bad += 1; print("FAIL jump left it pinned: \(before) \(e)") }
+            if case .park = d, s.pinned || !before.pinned || before.touch != .none { bad += 1; print("FAIL park: \(before) \(e) -> \(s)") }
             if case .appended(let rows) = e, rows.contains(where: \.sentHere), !s.pinned { bad += 1; print("FAIL send left it unpinned: \(before)") }
             // Nothing owed once the thread is at rest with no finger.
             if s.touch == .none, s.owed != .none { bad += 1; print("FAIL owed at rest: \(before) \(e) -> \(s)") }

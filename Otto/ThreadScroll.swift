@@ -52,6 +52,9 @@ struct ThreadScroll: Equatable {
         case endTapped
         /// The app came back to the front.
         case becameActive
+        /// Otto's answer, followed to the end, would take the message it answers (that row) up out of view: the
+        /// thread stops with that message at the top and the answer under it instead (Claude, ChatGPT).
+        case answerOverflowed(String)
     }
 
     enum Decision: Equatable {
@@ -61,6 +64,8 @@ struct ThreadScroll: Equatable {
         case follow(animated: Bool)
         /// To that row; the thread is no longer pinned.
         case jump(String)
+        /// That row to the top of what's visible; the thread is no longer pinned.
+        case park(String)
     }
 
     private(set) var pinned = true
@@ -161,6 +166,13 @@ struct ThreadScroll: Equatable {
 
         case .becameActive:
             return pinned && touch == .none ? .follow(animated: false) : .hold
+
+        case .answerOverflowed(let id):
+            // Only instead of a follow: a finger on the glass, or a reader up the thread, was never going there.
+            guard pinned, touch == .none else { return .hold }
+            pinned = false
+            owed = .none
+            return .park(id)
         }
     }
 

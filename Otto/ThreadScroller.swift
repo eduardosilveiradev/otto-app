@@ -50,7 +50,7 @@ import SwiftUI
 
     /// The one motion this class makes: a critically damped spring on the distance left to a target. Toward the
     /// end of the thread the target is re-read every frame, so rows landing mid-flight just extend it.
-    private enum Target { case end, row(String) }
+    private enum Target { case end, row(String), top(String) }
     @ObservationIgnored private var target: Target?
     @ObservationIgnored private var left: CGFloat = 0
     @ObservationIgnored private var speed: CGFloat = 0
@@ -147,6 +147,12 @@ import SwiftUI
     /// Room past the end kept while a finger is down: the end came up under it (the bubble gone, a reply shorter
     /// than it), or a collapse was still springing when it landed. Taken back when the finger lets go.
     @ObservationIgnored private var heldRoom: CGFloat = 0
+    /// Your message Otto is answering, while the answer could still take it out of view (see `parkGoal`).
+    @ObservationIgnored private var answering: String?
+    /// Stopped for a long answer: the way back shows however little is left below.
+    @ObservationIgnored private var parked = false
+    /// Between the header and your message, parked.
+    private static let parkGap: CGFloat = 8
 
     /// The hosting view's height: taller than any thread, and fixed. A hosting controller centres its root, so a
     /// host resized with every message slid the rows by half of it, and sprang them back, whenever something laid
@@ -171,7 +177,10 @@ import SwiftUI
         let follows = brain.pinned && brain.touch == .none
         let glues = first || instant || trimming || reduceMotion || CACurrentMediaTime() < reflowing
         var springs = false
-        if follows, !glues, abs(maxOffset - before) > 0.01 {
+        // Otto's answer would take your message up out of view: the thread stops with it at the top instead.
+        let park = follows && !glues && !first ? answering.flatMap { id in rows[id].flatMap { parkGoal($0, from: y0) }.map { _ in id } } : nil
+        if park != nil { answering = nil }
+        if park == nil, follows, !glues, abs(maxOffset - before) > 0.01 {
             // The end moved: what's on screen stays put this frame, and the spring takes it from there. It's linear,
             // so a second bubble landing mid-flight just adds its distance: one continuous motion. From rest, it
             // starts where the thread is (pinned allows up to `slack` short of the old end).
@@ -195,10 +204,19 @@ import SwiftUI
             if !trimming { rest() }   // a catch-up or a history load: at rest at the end already
         }
         if springs { set(y0); run() }
+        if let park { handle(.answerOverflowed(park)) }
         trimming = false
         instant = false
         updateVisibility()
         publish()
+    }
+
+    /// Where the thread would stop for your message `r` at the top, when following to the end would take it up out
+    /// of view. Nil when the end shows it anyway, or it wasn't all in view to begin with (nothing to keep there).
+    private func parkGoal(_ r: CGRect, from y0: CGFloat) -> CGFloat? {
+        guard r.minY >= y0 + view.contentInset.top - 0.5 else { return nil }
+        let g = max(minOffset, r.minY - view.contentInset.top - Self.parkGap)
+        return g < maxOffset - ThreadScroll.slack ? g : nil
     }
 
     /// A row's laid-out height (the thinking bubble's, for the reply that takes its place).
@@ -258,7 +276,11 @@ import SwiftUI
 
     // MARK: Events
 
-    func appended(_ rows: [ThreadScroll.Row]) { handle(.appended(rows)) }
+    /// `answering`: your message Otto's new rows answer (the last of yours, with only Otto's after it).
+    func appended(_ rows: [ThreadScroll.Row], answering: String?) {
+        self.answering = answering
+        handle(.appended(rows))
+    }
     func endChanged() { handle(.endChanged) }
     func layoutChanged() { handle(.layoutChanged) }
     func becameActive() { handle(.becameActive) }
@@ -284,6 +306,7 @@ import SwiftUI
         case .follow(let animated):
             if animated { follow(.end) } else if isEnd, link != nil { glue() } else { stop(); glue(); rest() }
         case .jump(let id): follow(.row(id))
+        case .park(let id): parked = true; follow(.top(id))
         }
         publish()
     }
@@ -291,7 +314,8 @@ import SwiftUI
     private func publish() {
         if pinned != brain.pinned { pinned = brain.pinned }
         if unread != brain.unread { unread = brain.unread }
-        let far = distance > 400
+        if brain.pinned { parked = false }
+        let far = distance > 400 || (parked && distance > ThreadScroll.slack)
         if farFromEnd != far { farFromEnd = far }
         if following { anchor = nil } else if anchor == nil { pickAnchor() }
     }
@@ -312,6 +336,8 @@ import SwiftUI
             guard let r = rows[id] else { return nil }
             let visible = view.bounds.height - view.contentInset.top - cover
             return min(maxOffset, max(minOffset, r.midY - view.contentInset.top - visible / 2))
+        case .top(let id):
+            return rows[id].map { min(maxOffset, max(minOffset, $0.minY - view.contentInset.top - Self.parkGap)) }
         }
     }
 
@@ -481,6 +507,8 @@ import SwiftUI
     var labAnchor: String? { anchor?.id }
     /// A row's top on screen, from the top of the scroll view.
     func labTop(_ id: String) -> CGFloat? { rows[id].map { $0.minY - view.contentOffset.y } }
+    /// A row's frame in the content, as SwiftUI last laid it out.
+    func labFrame(_ id: String) -> CGRect? { rows[id] }
     /// A finger resting on the thread, as the touch watcher reports one (no drag).
     @ObservationIgnored private(set) var labPressed = false
     func labPress(_ down: Bool) {
@@ -597,16 +625,18 @@ struct ThreadScrollContainer<Content: View>: UIViewControllerRepresentable {
     @ViewBuilder let content: () -> Content
 
     func makeUIViewController(context: Context) -> Controller {
-        Controller(scroller: scroller, root: root)
+        let c = Controller(scroller: scroller)
+        c.rows.view = root
+        return c
     }
     /// The thread closed: the rows' callbacks hold the scroller, and the scroller holds the rows' host.
     static func dismantleUIViewController(_ c: Controller, coordinator: ()) {
         c.scroller.closed()
         c.host.view.removeFromSuperview()
-        c.host.rootView = AnyView(EmptyView())
+        c.rows.view = AnyView(EmptyView())
     }
     func updateUIViewController(_ c: Controller, context: Context) {
-        c.host.rootView = root
+        c.rows.view = root
         scroller.view.isScrollEnabled = scrollEnabled
         scroller.reduceMotion = context.environment.accessibilityReduceMotion
     }
@@ -622,12 +652,23 @@ struct ThreadScrollContainer<Content: View>: UIViewControllerRepresentable {
             .environment(store))
     }
 
+    /// The rows reach the host through an observed box, not as a new `rootView`. A new root lands in the host
+    /// outside any SwiftUI transaction: part of it was laid out before the host's next transaction and the rest
+    /// inside it, so a change's animation was used up by the first half and the frames jumped (the thinking
+    /// step stopped rolling, the bubble popped in). Through observation the change lands in one transaction.
+    @MainActor @Observable final class Rows { var view = AnyView(EmptyView()) }
+    struct Hosted: View {
+        let rows: Rows
+        var body: some View { rows.view }
+    }
+
     final class Controller: UIViewController {
         let scroller: ThreadScroller
-        let host: UIHostingController<AnyView>
-        init(scroller: ThreadScroller, root: AnyView) {
+        let rows = Rows()
+        let host: UIHostingController<Hosted>
+        init(scroller: ThreadScroller) {
             self.scroller = scroller
-            host = UIHostingController(rootView: root)
+            host = UIHostingController(rootView: Hosted(rows: rows))
             super.init(nibName: nil, bundle: nil)
         }
         required init?(coder: NSCoder) { fatalError() }
@@ -674,15 +715,22 @@ extension View {
     @ObservationIgnored private var newest: (id: UUID, date: Date)?
     @ObservationIgnored private var primed = false
     @ObservationIgnored private var wake: Task<Void, Never>?
-    /// The reply that took the bubble's place, and the bubble's height then: it grows out of the bubble.
+    @ObservationIgnored private var dots = false
+    /// The reply that took the dots' place, and the height of the rows it replaced (the dots', and the bubble's
+    /// when it goes in the same update): it grows out of the dots with its bottom edge where theirs was.
     @ObservationIgnored private(set) var morph: (id: UUID, from: CGFloat)?
 
     /// Whether the bubble is on screen. `newest`: Otto's newest message; a newer one is a reply landing (the one
-    /// before a deleted message isn't). `height`: the bubble's laid-out height, while it shows.
-    func visible(typing: Bool, newest m: Message?, height: CGFloat?) -> Bool {
+    /// before a deleted message isn't). `height`: the bubble's laid-out height, while it shows. `composing` and
+    /// `dotsHeight`: the dots, and their row's height.
+    func visible(typing: Bool, composing: Bool, newest m: Message?, height: CGFloat?, dotsHeight: CGFloat?) -> Bool {
         _ = tick
         let reply = primed && m.map { $0.id != newest?.id && $0.date >= newest?.date ?? .distantPast } == true
-        if reply, show.shown, let m, let height { morph = (m.id, height) }
+        // Only a short answer grows out of the dots: a long one stops the thread above it (ThreadScroller.parkGoal) and
+        // fades in under your message, as in ChatGPT.
+        let short = m.map { $0.text.count <= 400 && $0.text.filter(\.isNewline).count < 8 } == true
+        if reply, dots, !composing, short, let m, let dotsHeight { morph = (m.id, dotsHeight + (show.shown ? height ?? 0 : 0)) }
+        dots = composing
         newest = m.map { ($0.id, $0.date) }
         primed = true
         let now = CACurrentMediaTime()
