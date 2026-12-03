@@ -301,8 +301,10 @@ import SwiftUI
 
     @objc private func tick(_ l: CADisplayLink) {
         guard let t = target, let g = goal(t) else { stop(); return }
-        // The first frame is one frame long, not the time since the decision (which drew a double step).
-        let dt = CGFloat(min(1.0 / 30, max(0, last == 0 ? l.targetTimestamp - l.timestamp : l.targetTimestamp - last)))
+        // The first frame is one frame long, not the time since the decision (which drew a double step). After a
+        // slow frame it catches up by the time that passed, as SwiftUI's own animations do: a row growing on the
+        // same spring stays in step with the thread, so a reply taking the bubble's place keeps its bottom edge.
+        let dt = CGFloat(min(0.25, max(0, last == 0 ? l.targetTimestamp - l.timestamp : l.targetTimestamp - last)))
         last = l.targetTimestamp
         // Critically damped, solved exactly for the step: no overshoot past the end, velocity carried over.
         let w = 2 * .pi / Self.response, e = exp(-w * dt)
