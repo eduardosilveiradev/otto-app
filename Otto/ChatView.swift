@@ -107,6 +107,7 @@ struct ChatView: View {
     /// top lays out another page.
     @State private var shown = Self.page
     private static let page = 60
+    @ScaledMetric(relativeTo: .subheadline) private var chevron: CGFloat = 16
 
     private var lastMine: Message.ID? { thread.messages.last(where: { $0.from == .me })?.id }
     /// A message sent from this screen starts out pending; one of yours that came in from elsewhere doesn't.
@@ -322,8 +323,8 @@ struct ChatView: View {
                     HStack(spacing: 4) {
                         // Nods down when something new lands below you.
                         Image(systemName: "chevron.down")
-                            // Grows with the count beside it at larger text sizes (the same 16 pt at the default).
-                            .font(size: 16, weight: .semibold, relativeTo: .subheadline)
+                            // With a count, it grows with the number beside it at larger text sizes (16 pt at the default).
+                            .font(.system(size: unread > 0 ? chevron : 16, weight: .semibold))
                             .symbolEffect(.bounce.down, value: still ? 0 : messages.count)
                         if unread > 0 {
                             Text(unread > 99 ? "99+" : "\(unread)")
@@ -411,7 +412,7 @@ struct ChatView: View {
         let byWire = quoted.isEmpty ? [:] : Dictionary(messages.lazy.filter { quoted.contains($0.wireID) }.map { ($0.wireID, $0) },
                                                        uniquingKeysWith: { a, _ in a })
         let names = authorNames, lastMine = self.lastMine
-        let showTyping = bubble.visible(typing: thread.typing, newest: newestOtto?.id, height: scroller.height(of: "typing"))
+        let showTyping = bubble.visible(typing: thread.typing, newest: newestOtto, height: scroller.height(of: "typing"))
         // Pinned, rows grow on the scroller's own spring while it carries the end along on the same one, so whatever
         // grows at the bottom stays at the bottom. Reading up the thread, nothing animates: the row being read is
         // then held to the point.
@@ -428,11 +429,12 @@ struct ChatView: View {
                     let newBlock = prev.map { m.date.timeIntervalSince($0.date) > 3600 } ?? true
                     if newBlock { Stamp(date: m.date) }
                     if m.isPipLine {
-                        PipLine(message: m, afterLine: !newBlock && prev?.isPipLine == true, highlighted: flashed == m.id).id(m.id).transition(.opacity)
+                        PipLine(message: m, afterLine: !newBlock && prev?.isPipLine == true, highlighted: flashed == m.id).id(m.id)
+                            .threadRow(m.id.uuidString, scroller).transition(.opacity)
                     } else if let record = m.call {
-                        CallLine(record: record, date: m.date, afterStamp: newBlock).id(m.id).transition(.opacity)
+                        CallLine(record: record, date: m.date, afterStamp: newBlock).id(m.id).threadRow(m.id.uuidString, scroller).transition(.opacity)
                     } else if m.from == .terminal {
-                        TerminalLine(message: m, afterStamp: newBlock).id(m.id).transition(.opacity)
+                        TerminalLine(message: m, afterStamp: newBlock).id(m.id).threadRow(m.id.uuidString, scroller).transition(.opacity)
                     } else {
                         let quote = m.replyTo.flatMap { byWire[$0] }
                         let runEnds = next?.author != m.author || next.map { $0.date.timeIntervalSince(m.date) > 3600 } ?? true
@@ -544,6 +546,8 @@ struct ChatView: View {
             // A new step's line can wrap to two, or back to one: the bubble's height follows smoothly.
             .animation(springy, value: thread.typingStatus)
             .animation(springy, value: messages.map(\.reaction))
+            // A row whose height changes late (a link's card) grows on the thread's spring while it follows.
+            .environment(\.threadFollows, follows && !still)
             // Tapping anywhere in the thread puts the keyboard away; buttons still win their own taps.
             .contentShape(.rect)
             .onTapGesture { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
@@ -552,9 +556,9 @@ struct ChatView: View {
         .ignoresSafeArea(.container)
         // After this update's other handlers have run, so they all still see a burst as one.
         .onChange(of: messages.count, initial: true) { old, n in
-            // Unless the thread is following, the pages above stay laid out: the window grows with what lands
-            // rather than sliding up past the reader, or under a finger (rows going off the top move the rest).
-            if !scroller.following, n > old { shown += n - old }
+            // The window grows with what lands: rows going off the top would move every row under them. The pages
+            // above go only at rest at the end (`trim`), where nothing on screen moves for it.
+            if n > old { shown += n - old }
             Task { counted.rows = n }
         }
         .onChange(of: messages.last?.id, initial: true) { reportAppended() }
@@ -565,12 +569,16 @@ struct ChatView: View {
         .onChange(of: messages.count) { if store.landOn != nil { land() } }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in scroller.becameActive() }
         // Back at the newest: drop the pages read on the way up (the end stays put, so nothing on screen moves).
-        .onChange(of: scroller.pinned) { if scroller.pinned { shown = Self.page } }
+        .onChange(of: scroller.pinned) { if scroller.pinned { trim(over: 0) } }
         .onAppear {
+            // And now and then while following, once a follow has landed, so a long session stays a page or so.
+            scroller.onRest = { trim(over: 20) }
             scroller.onNearTop = { if shown < thread.messages.count { shown += Self.page } }
             scroller.onPullDown = openSearch
             scroller.onLanded = { id in if let m = UUID(uuidString: id), m == lightUp { lightUp = nil; flash(m) } }
         }
+        // They hold this view (and so the scroller itself): let go when the thread closes.
+        .onDisappear { scroller.onNearTop = {}; scroller.onPullDown = {}; scroller.onLanded = { _ in }; scroller.onRest = {} }
         // Felt for a message sent from here (it starts out pending), not for one of yours that arrived from the
         // share sheet, the Mac or another device.
         .sensoryFeedback(.impact(weight: .light), trigger: lastMine, condition: sentFromHere)
@@ -594,9 +602,17 @@ struct ChatView: View {
 
     /// The message a tapped notification was for. The newest one is just the end of the thread.
     private func land() {
-        guard thread.isOtto, let w = store.landOn, let m = thread.messages.last(where: { $0.wireID == w }) else { return }
+        guard let w = store.landOn, let m = thread.messages.last(where: { $0.wireID == w || $0.wireID == Message.wire(w) }) else { return }
         store.landOn = nil
         if m.id == thread.messages.last?.id { scroller.endTapped() } else { jump(to: m.id) }
+    }
+
+    /// Drops the laid-out rows above the newest page once there are more than `over` extra. Only while pinned: the
+    /// scroller keeps the end exactly where it is on screen through it.
+    private func trim(over extra: Int) {
+        guard scroller.pinned, shown > Self.page + extra, thread.messages.count > Self.page else { return }
+        scroller.trimming = true
+        shown = Self.page
     }
 
     /// New rows at the end of the thread, told to ThreadScroller: yours sent from here go to the end from anywhere.
@@ -1445,6 +1461,7 @@ private struct Row: View {
     @State private var whyShown = false
     @State private var preview: LPLinkMetadata?
     @Environment(\.openURL) private var openURL
+    @Environment(\.threadFollows) private var follows
     private var mine: Bool { message.from == .me }
     private var text: AttributedString { Self.linked(message.text) }
 
@@ -1912,8 +1929,11 @@ private struct Row: View {
         .sheet(item: $sharing) { ShareSheet(items: [$0]).presentationDetents([.medium, .large]) }
         .task(id: message.text) {
             guard let u = Self.previewURL(message) else { preview = nil; return }   // an edit that dropped the link drops its card
-            preview = LinkMeta.cached(u)
-            if preview == nil { preview = await LinkMeta.load(u) }
+            // Late, it changes the row's height: on the thread's spring while the thread follows, so the end
+            // stays put; reading up the thread, at once, so the row being read is held exactly.
+            let cached = LinkMeta.cached(u)
+            withAnimation(follows ? ThreadScroller.follow : nil) { preview = cached }
+            if cached == nil { let p = await LinkMeta.load(u); withAnimation(follows ? ThreadScroller.follow : nil) { preview = p } }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { bubbleWidth = $0 }
         .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)

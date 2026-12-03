@@ -186,7 +186,9 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         let conversation = info["conversation"] as? String
         // A reminder (Reminders.swift) opens Otto's own thread, where its message lands once the Mac is up.
         if let open = conversation ?? (info["reminder"] != nil ? "app" : nil), response.actionIdentifier == UNNotificationDefaultActionIdentifier {
-            Task { @MainActor in LaunchMorph.skip(); OttoStore.shared.pips.open(open); done() }
+            // A conversation's message: its thread opens on it (Pips.notify posts under the message's id).
+            let id = conversation == nil ? nil : response.notification.request.identifier
+            Task { @MainActor in LaunchMorph.skip(); if let id { OttoStore.shared.landOn = id }; OttoStore.shared.pips.open(open); done() }
             return
         }
         // One of Otto's own messages: its thread, wherever the app was left (a pip's thread, the drawer, a card page).

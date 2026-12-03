@@ -238,11 +238,54 @@ do {
     s = S(); _ = s.handle(.touchBegan); _ = s.handle(.touchEnded(coasting: true, distance: far))
     check(s.handle(.endTapped) == .follow(animated: true) && s.touch == .none, "way back stops a coasting flick")
     s = S()
-    check(s.handle(.jump("o1")) == .jump("o1") && !s.pinned, "a jump unpins")
+    check(s.handle(.jump("o1")) == .jump("o1") && !s.pinned, "a jump unpins, wherever it lands")
     _ = s.handle(.moved(distance: 0))
-    check(s.pinned, "a jump that lands at the end (the row was the last) leaves the reader pinned")
+    check(s.pinned, "scrolling back to the end after a jump pins again")
     s = S(); _ = s.handle(.jump("o1")); _ = s.handle(.moved(distance: far))
     check(!s.pinned && s.handle(.appended([otto2])) == .hold, "one that lands up the thread holds what lands next")
+}
+
+// Every sequence of three events, from every alphabet entry: the rules that must hold whatever came before.
+do {
+    let alphabet: [S.Event] = [
+        .appended([otto]), .appended([mineElsewhere]), .appended([sent]), .endChanged, .layoutChanged, .coverChanged,
+        .touchBegan, .touchEnded(coasting: false, distance: near), .touchEnded(coasting: false, distance: far),
+        .touchEnded(coasting: true, distance: far), .coastEnded(distance: near), .coastEnded(distance: far),
+        .moved(distance: near), .moved(distance: far), .toTop, .jump("o2"), .unreadTapped, .endTapped, .becameActive,
+    ]
+    let automatic: (S.Event) -> Bool = {
+        switch $0 {
+        case .appended(let rows): return !rows.contains(where: \.sentHere)
+        case .endChanged, .layoutChanged, .coverChanged, .becameActive: return true
+        default: return false
+        }
+    }
+    var bad = 0, runs = 0
+    for a in alphabet { for b in alphabet { for c in alphabet {
+        var s = S()
+        for e in [a, b, c] {
+            let before = s
+            let d = s.handle(e)
+            runs += 1
+            // A finger on the glass or a flick still coasting: nothing automatic moves the thread.
+            if before.touch != .none, automatic(e), d != .hold { bad += 1; print("FAIL moved under a finger: \(before) \(e) -> \(d)") }
+            // Not pinned and nothing touching: nothing automatic moves it either.
+            if before.touch == .none, !before.pinned, automatic(e), d != .hold { bad += 1; print("FAIL moved a reader: \(before) \(e) -> \(d)") }
+            // Pinned and still: what lands is followed.
+            if before.touch == .none, before.pinned, case .appended = e, d != .follow(animated: true) { bad += 1; print("FAIL didn't follow: \(before) \(e) -> \(d)") }
+            // The count shows only away from the end, and never counts your own.
+            if s.showsUnread && s.pinned { bad += 1; print("FAIL count while pinned: \(s)") }
+            if case .appended(let rows) = e, rows.allSatisfy(\.mine), s.unread?.count != before.unread?.count, !rows.contains(where: \.sentHere) {
+                bad += 1; print("FAIL counted yours: \(before) \(e) -> \(s)")
+            }
+            // A jump always leaves the thread not pinned; your send always pins it.
+            if case .jump = d, s.pinned { bad += 1; print("FAIL jump left it pinned: \(before) \(e)") }
+            if case .appended(let rows) = e, rows.contains(where: \.sentHere), !s.pinned { bad += 1; print("FAIL send left it unpinned: \(before)") }
+            // Nothing owed once the thread is at rest with no finger.
+            if s.touch == .none, s.owed != .none { bad += 1; print("FAIL owed at rest: \(before) \(e) -> \(s)") }
+        }
+    } } }
+    check(bad == 0, "\(runs) steps over every three-event sequence keep the rules")
 }
 
 print("\(passed) passed, \(failed) failed")
