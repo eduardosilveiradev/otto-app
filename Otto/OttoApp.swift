@@ -1023,14 +1023,17 @@ final class OttoStore {
                                                     held: kind == "control" && ProcessInfo.processInfo.arguments.contains("-browserHold")), shot: shot)
         }
         // `-openTodos`: two open to-dos for the pill over the composer (`-todosOpen` opens it);
-        // `-openTodos one` just one, `-openTodos many` the server's cap of 30, the one in progress at its 120 characters.
+        // `-openTodos one` just one, `-openTodos many` the server's cap of 30, the one in progress at its 120 characters,
+        // `-openTodos 9` that many.
         if let i = ProcessInfo.processInfo.arguments.firstIndex(of: "-openTodos") {
             let args = ProcessInfo.processInfo.arguments, kind = i + 1 < args.count ? args[i + 1] : ""
-            openTodos = kind == "one" ? [TodoItem(text: "Book the boiler service", status: .pending)]
+            openTodos = if let n = Int(kind) { (1...max(1, n)).map { TodoItem(text: "To-do \($0) of \(n)", status: .pending) } } else {
+                kind == "one" ? [TodoItem(text: "Book the boiler service", status: .pending)]
                 : kind == "many" ? (1...29).map { TodoItem(text: "Follow up on invoice #\($0)", status: .pending) }
                     + [TodoItem(text: "Reconciling the March and April statements against the receipts folder, then flagging anything without a match", status: .in_progress)]
                 : [TodoItem(text: "Book the boiler service", status: .pending),
                    TodoItem(text: "Drafting the reply to the landlord", status: .in_progress)]
+            }
         }
         seedPins()
         #endif

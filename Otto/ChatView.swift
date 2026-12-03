@@ -938,8 +938,6 @@ struct Composer: View {
     /// going mid-turn, they bobbed the composer and the thread with it.
     private var working: Bool { thread.typing }
     @State private var asWorkBegan: (todos: [TodoItem], helpers: [Helper])?
-    private var pillTodos: [TodoItem] { asWorkBegan?.todos ?? todos }
-    private var pillHelpers: [Helper] { asWorkBegan?.helpers ?? helpers }
     private var capsule: Bool { Helper.summary(helpers) != nil }
     @State private var helpersOpen = false
     /// An approval put off with Later. It needs you, so it takes the to-dos' place until it's answered.
@@ -981,14 +979,19 @@ struct Composer: View {
         } else if let lapsed {
             ApprovalPill(request: lapsed, lapsed: true) { store.lapsedApproval = nil }.transition(.opacity)
         } else {
-            Group {
-                if Helper.summary(pillHelpers) != nil { HelperCapsule(helpers: pillHelpers) { helpersOpen = true }.transition(.opacity) }
-                if !pillTodos.isEmpty { TodoPill(items: pillTodos, open: $todosOpen).transition(.opacity) }
+            if let held = asWorkBegan {
+                // Otto at work: glassless copies of them as they were, hidden, keeping their room (the swap is one frame,
+                // no fade, so the room never holds both). Not the real ones at opacity 0: in the glass container their
+                // glass and words were still drawn, and a pill you could see took no taps.
+                VStack(alignment: .leading, spacing: 8) {
+                    if Helper.summary(held.helpers) != nil { HelperCapsule(helpers: held.helpers, ghost: true) {} }
+                    if !held.todos.isEmpty { TodoPill(items: held.todos, open: .constant(false), ghost: true) }
+                }
+                .hidden()
+            } else {
+                if capsule { HelperCapsule(helpers: helpers) { helpersOpen = true }.transition(.opacity) }
+                if !todos.isEmpty { TodoPill(items: todos, open: $todosOpen).transition(.opacity) }
             }
-            .opacity(working ? 0 : 1)
-            .allowsHitTesting(!working)
-            .accessibilityHidden(working)
-            .animation(.easeOut(duration: 0.2), value: working)
         }
         HStack(alignment: .bottom, spacing: 12) {
             if thread.isOtto {
@@ -1116,8 +1119,11 @@ struct Composer: View {
         .onChange(of: focused) { ui.focused = focused; if focused { todosOpen = false }; ui.relayout() }
         .onChange(of: todos) { if todos.isEmpty { todosOpen = false }; ui.relayout() }
         .onChange(of: working, initial: true) {
-            asWorkBegan = working ? (todos, helpers) : nil
-            if working { todosOpen = false }
+            var t = Transaction(); t.disablesAnimations = true
+            withTransaction(t) {
+                asWorkBegan = working ? (todos, helpers) : nil
+                if working { todosOpen = false }
+            }
         }
         .onChange(of: todosOpen) { ui.relayout() }
         .onChange(of: capsule) { ui.relayout() }
@@ -3317,6 +3323,8 @@ private struct Tick: Shape {
 struct TodoPill: View {
     let items: [TodoItem]
     @Binding var open: Bool
+    /// No glass: the composer's stand-in while Otto works, hidden, for its room only.
+    var ghost = false
     @Environment(\.accessibilityReduceMotion) private var still
 
     var body: some View {
@@ -3357,7 +3365,7 @@ struct TodoPill: View {
             }
         }
         .padding(.horizontal, 12)
-        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 17, style: .continuous))
+        .glassEffect(ghost ? .identity : .regular.interactive(), in: .rect(cornerRadius: 17, style: .continuous))
         .sensoryFeedback(.selection, trigger: open)
     }
 }
