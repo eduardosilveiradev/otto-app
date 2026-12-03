@@ -63,17 +63,9 @@ import SwiftUI
         func cue(_ word: String) {
             try? word.write(to: FileManager.default.temporaryDirectory.appending(path: "scroll-lab-cue"), atomically: true, encoding: .utf8)
         }
-        /// The keyboard and the draft, through the store's demo hooks (DEBUG only: a Release lab build has neither).
-        func focus(_ on: Bool) {
-            #if DEBUG
-            store.demoFocus = on
-            #endif
-        }
-        func draft(_ text: String) {
-            #if DEBUG
-            store.demoDraft = text
-            #endif
-        }
+        /// The keyboard and the draft, through the store's demo hooks.
+        func focus(_ on: Bool) { store.demoFocus = on }
+        func draft(_ text: String) { store.demoDraft = text }
         /// The reader up the thread by `by` points, as if they had scrolled there.
         func scrollUp(_ by: CGFloat) { scroller.labScroll(by: -by) }
     }
@@ -178,6 +170,20 @@ import SwiftUI
         "finger": { l in
             await l.wait(for: "go")
             for i in 0..<100 { await l.step("message \(i) under the finger", after: 0.35) { l.otto("lands while you touch the thread \(i)") } }
+        },
+        // The new-messages control at its worst realistic counts, shot from outside on each cue (break-ui).
+        "count": { l in
+            await l.step("scroll up", after: 0.5) { l.scrollUp(700) }
+            for (n, add) in [(1, 1), (9, 8), (10, 1), (99, 89), (100, 1), (1284, 1184)] {
+                await l.step("\(n) unread", after: 0.6) { for i in 0..<add { l.otto("new while you read \(n).\(i)") } }
+                await l.step("shot \(n)", after: 0.9) { l.cue("shot\(n)") }
+            }
+            try? await Task.sleep(for: .seconds(1))
+        },
+        // Messages landing through two flicks, away from the newest and back (driven from outside with agent-device).
+        "flick": { l in
+            await l.wait(for: "go")
+            for i in 0..<18 { await l.step("message \(i) during a flick", after: 0.4) { l.otto("lands mid-flick \(i)") } }
         },
         // The status bar tapped (driven from outside with agent-device): to the top, unpinned, so a reply holds.
         "totop": { l in

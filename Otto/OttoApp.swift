@@ -372,7 +372,7 @@ final class OttoStore {
     var connected = false
     /// The message a swipe picked to answer; the composer shows it until you send or cancel.
     var replyingTo: Message.ID?
-    #if DEBUG
+    #if DEBUG || SCROLLLAB
     /// `-scriptDemo` types through these, so the real composer shows the words going in.
     var demoDraft: String?
     var demoFocus = false

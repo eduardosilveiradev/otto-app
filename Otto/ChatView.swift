@@ -402,7 +402,13 @@ struct ChatView: View {
 
     @ViewBuilder private var threadList: some View {
         let messages = thread.messages
-        let byWire = Dictionary(messages.map { ($0.wireID, $0) }, uniquingKeysWith: { a, _ in a })
+        // Only the rows laid out, and only what they quote: a whole long thread copied on every message was a
+        // hitch that grew with the thread.
+        let window = messages.indices.suffix(shown)
+        let quoted = Set(messages[window].compactMap(\.replyTo))
+        let byWire = quoted.isEmpty ? [:] : Dictionary(messages.lazy.filter { quoted.contains($0.wireID) }.map { ($0.wireID, $0) },
+                                                       uniquingKeysWith: { a, _ in a })
+        let names = authorNames, lastMine = self.lastMine
         let showTyping = bubble.visible(typing: thread.typing, newest: newestOtto?.id, height: scroller.height(of: "typing"))
         // Pinned, rows grow on the scroller's own spring while it carries the end along on the same one, so whatever
         // grows at the bottom stays at the bottom. Reading up the thread, nothing animates: the row being read is
@@ -414,7 +420,7 @@ struct ChatView: View {
             // Not lazy: rows materialised lazily went blank while UIKit animated the
             // thread's frame with the keyboard. A chat is short enough to lay out whole.
             VStack(spacing: 0) {
-                ForEach(Array(messages.enumerated()).suffix(shown), id: \.element.id) { i, m in
+                ForEach(window.map { (offset: $0, element: messages[$0]) }, id: \.element.id) { i, m in
                     let prev = i > 0 ? messages[i - 1] : nil
                     let next = i + 1 < messages.count ? messages[i + 1] : nil
                     let newBlock = prev.map { m.date.timeIntervalSince($0.date) > 3600 } ?? true
@@ -432,7 +438,7 @@ struct ChatView: View {
                         GroupChrome(on: isGroup && m.from != .me, author: m.author, member: row?.memberStates.first { $0.id == m.author }, showName: runStarts, showFace: runEnds) {
                         Row(thread: thread, message: m,
                             quote: quote, quoteGone: quote == nil && m.replyGone == true,
-                            names: authorNames,
+                            names: names,
                             tail: runEnds,
                             receipt: m.id == lastMine && m.pending != true && m.failed != true ? receipt(for: i, in: messages) : nil,
                             fresh: m.from == .me && m.pending == true && Date.now.timeIntervalSince(m.date) < 1,
@@ -444,6 +450,8 @@ struct ChatView: View {
                             onTap: { thread.tap($0, on: m.id) },
                             plainReceipt: pipsOn,
                             inset: isGroup && m.from != .me ? 41 : 89)
+                            // Only the rows whose message or place changed run again when one lands.
+                            .equatable()
                         }
                             .padding(.top, gap(group: isGroup && m.from != .me, runStarts: runStarts, stamped: newBlock || prev?.from == .terminal, sameAuthor: prev?.author == m.author,
                                           captioned: prev?.failed == true || prev?.pending == true))
@@ -1008,7 +1016,7 @@ struct Composer: View {
         // On the composer, not the capsule: the capsule goes when Otto starts typing or the last one finishes.
         .sheet(isPresented: $helpersOpen) { HelperSheet() }
         .onChange(of: draft) { ui.relayout() }
-        #if DEBUG
+        #if DEBUG || SCROLLLAB
         .onChange(of: store.demoDraft) { if let d = store.demoDraft { draft = d } }
         .onChange(of: store.demoFocus) { focused = store.demoFocus }
         #endif
@@ -1371,6 +1379,16 @@ private struct TerminalLine: View {
             .padding(.horizontal, 24)
             .padding(.top, afterStamp ? 0 : 14).padding(.bottom, 8)
             .accessibilityLabel("You, in the terminal at \(message.date.formatted(date: .omitted, time: .shortened)): \(message.text)")
+    }
+}
+
+/// A row runs again only when what it shows changes; its closures don't count (they call into the thread, the
+/// same however often they're made).
+extension Row: Equatable {
+    static func == (a: Row, b: Row) -> Bool {
+        a.thread === b.thread && a.message == b.message && a.quote == b.quote && a.quoteGone == b.quoteGone
+            && a.names == b.names && a.tail == b.tail && a.receipt == b.receipt && a.fresh == b.fresh && a.lift == b.lift
+            && a.highlighted == b.highlighted && a.still == b.still && a.plainReceipt == b.plainReceipt && a.inset == b.inset
     }
 }
 
