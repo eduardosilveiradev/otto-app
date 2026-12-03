@@ -218,14 +218,19 @@ private let basilAnswer = "Here’s how:\n\n" + [
                 l.expect(top != nil && abs(top! - want) < 1 && l.scroller.unread?.count == 1, "held there, one new below")
             }
         },
-        // Three of Otto's at once through the live loop. While the first one's dots show, the server edits the second and
-        // deletes the third, both still queued behind it; then you send during the second one's dots. The second lands
-        // as edited, the third never does, and the reply the dots held lands before what you sent.
+        // Three of Otto's at once through the live loop, in one composing span closed as the last goes out (the server's
+        // order). While the first one's dots show, the server edits the second and deletes the third, both still queued
+        // behind it; then you send during the second one's dots. The second lands as edited, the third never does, and
+        // the reply the dots held lands before what you sent.
         "composequeue": { l in
             guard let mock = l.store.backend as? MockBackend else { l.expect(false, "needs the mock backend"); return }
             let a = Message(from: .otto, text: "first, with its dots"), b = Message(from: .otto, text: "second, before its edit"),
                 c = Message(from: .otto, text: "third, deleted before it lands")
-            await l.step("three at once", after: 1) { mock.labSay([a, b, c]) }
+            await l.step("three at once", after: 1) {
+                l.store.heardComposing(true)
+                defer { l.store.heardComposing(false) }
+                mock.labSay([a, b, c])
+            }
             await l.step("edit and delete, queued", after: 0.3) { mock.labEdit(b.wireID, "second, as edited"); mock.labDelete(c.wireID) }
             await l.step("send during the second's dots", after: 0.75) { l.store.send("sent while Otto writes") }
             await l.step("rest", after: 2.5) {
