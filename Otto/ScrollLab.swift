@@ -18,6 +18,7 @@ import SwiftUI
         guard let name = on else { return }
         guard let script = cases[name] else { print("LAB cases: \(cases.keys.sorted().joined(separator: " "))"); return }
         let rec = FrameLog(name, scroller)
+        rec.probeName = { id in store.messages.first { $0.id.uuidString == id }.map { String($0.text.prefix(while: \.isNumber)) } }
         if name == "open" {
             // A cold open of the thread the last run left on disk: recorded from the first frame, nothing seeded.
             rec.start()
@@ -54,6 +55,8 @@ import SwiftUI
             f()
         }
         func otto(_ text: String) { store.messages.append(Message(from: .otto, text: text)) }
+        /// A case's own assertion, reported with the frame invariants.
+        func expect(_ ok: Bool, _ what: String) { if !ok { rec.expected.append("FAIL expect [\(rec.step)] \(what)") } }
         /// Waits for the script driving the simulator (it touches `tmp/scroll-lab-<word>`), up to a minute.
         func wait(for word: String) async {
             let url = FileManager.default.temporaryDirectory.appending(path: "scroll-lab-\(word)")
@@ -181,10 +184,38 @@ import SwiftUI
             }
             try? await Task.sleep(for: .seconds(1))
         },
+        // Older pages laid out on the way up, then back to the end: the pages go, and nothing on screen moves.
+        "repage": { l in
+            l.store.messages = seed(200)
+            await l.step("near the top", after: 1.5) { l.scroller.labScroll(toOffset: 400 - l.scroller.view.contentInset.top) }
+            await l.step("older page goes in", after: 0.5) { l.scrollUp(80) }
+            await l.step("back to the end", after: 1.5) { l.scroller.labScroll(by: l.scroller.distance) }
+            await l.step("reply at the end", after: 1.5) { l.otto("and a reply once you're back") }
+            for i in 0..<4 { await l.step("more \(i)", after: 0.5) { l.otto("one more after the pages went \(i)") } }
+        },
         // Messages landing through two flicks, away from the newest and back (driven from outside with agent-device).
         "flick": { l in
             await l.wait(for: "go")
             for i in 0..<18 { await l.step("message \(i) during a flick", after: 0.4) { l.otto("lands mid-flick \(i)") } }
+        },
+        // Away to another app and back while messages land (driven from outside with simctl): pinned, then reading up.
+        "background": { l in
+            @MainActor func away() async {
+                l.cue("away")
+                while UIApplication.shared.applicationState == .active { try? await Task.sleep(for: .milliseconds(50)) }
+                for i in 0..<3 { l.otto("arrived while away \(i)") }
+                while UIApplication.shared.applicationState != .active { try? await Task.sleep(for: .milliseconds(50)) }
+            }
+            await l.step("away while pinned", after: 1) {}
+            await away()
+            await l.step("back, pinned", after: 0.5) { l.expect(l.scroller.pinned && abs(l.scroller.distance) < 0.5, "back at the end, pinned") }
+            await l.step("scroll up", after: 1.5) { l.scrollUp(700) }
+            await l.step("away while reading", after: 1) {}
+            await away()
+            await l.step("back, reading", after: 0.5) {
+                l.expect(!l.scroller.pinned && l.scroller.unread?.count == 3, "kept its place, and the count shows the three")
+            }
+            try? await Task.sleep(for: .seconds(1.5))
         },
         // The status bar tapped (driven from outside with agent-device): to the top, unpinned, so a reply holds.
         "totop": { l in
@@ -204,9 +235,18 @@ import SwiftUI
             await l.step("back to the end", after: 1.5) { l.scroller.endTapped() }
         },
         // A quote or search result: to a row far up, lit; then a reply doesn't pull back down.
+        // Through the thread's own path (what a tapped notification sets): lands on the row, lit up, not pinned.
+        // Then a jump to a row the thread hasn't laid out yet, made while another is still moving.
         "jump": { l in
-            await l.step("jump to 8", after: 1) { if let m = l.store.messages.first(where: { $0.text.hasPrefix("8 ·") }) { l.scroller.jump(to: m.id.uuidString) } }
-            await l.step("reply after the jump", after: 1.5) { l.otto("a reply while you look at an old one") }
+            l.store.messages = seed(150)
+            @MainActor func row(_ n: Int) -> Message? { l.store.messages.first { $0.text.hasPrefix("\(n) ·") } }
+            @MainActor func landed(_ n: Int) { l.expect(row(n).map { l.scroller.labVisible($0.id.uuidString) } == true && !l.scroller.pinned, "on row \(n), not pinned") }
+            await l.step("jump to 120", after: 1.5) { l.store.landOn = row(120)?.wireID }
+            await l.step("landed", after: 1.2) { landed(120) }
+            await l.step("reply after the jump", after: 0.3) { l.otto("a reply while you look at an old one") }
+            await l.step("jump to 140, then 30", after: 1.5) { l.store.landOn = row(140)?.wireID }
+            await l.step("jump to 30 mid-flight", after: 0.08) { l.store.landOn = row(30)?.wireID }
+            await l.step("landed far up", after: 1.5) { landed(30) }
         },
         // Leaves a thread on disk for "open": 40 rows and a photo of yours near the end (its size settles late).
         "seedopen": { l in
@@ -247,7 +287,7 @@ import SwiftUI
 @MainActor final class FrameLog: NSObject {
     let name: String
     let scroller: ThreadScroller
-    var step = "start" { didSet { watched = nil } }
+    var step = "start"
     /// The system moves the thread in this step (see `Lab.step`).
     var system = false
     private var link: CADisplayLink?
@@ -259,43 +299,47 @@ import SwiftUI
     private struct Frame {
         var t: Double, step: String, watch: String, y: CGFloat, pinned: Bool, touch: Bool, springing: Bool
         var animating: Bool, cover: CGFloat, distance: CGFloat, shown: CGFloat, lab: Int, system: Bool
+        var field: CGFloat, newest: CGFloat
     }
     private var frames: [Frame] = []
     private var fought0 = 0
+    /// What a case asserted along the way (`Lab.expect`), failures only.
+    var expected: [String] = []
+    /// A row's probe name (its number) from its id, for following the scroller's held row.
+    var probeName: (String) -> String? = { _ in nil }
 
-    /// The thread: the biggest scroll view on screen that isn't a text view.
-    var view: UIScrollView? {
-        guard let window = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first else { return nil }
-        var best: UIScrollView?
-        func walk(_ v: UIView) {
-            if let s = v as? UIScrollView, !(s is UITextView), s.bounds.width * s.bounds.height > (best.map { $0.bounds.width * $0.bounds.height } ?? 0) { best = s }
-            v.subviews.forEach(walk)
-        }
-        walk(window)
-        return best
-    }
+    var view: UIScrollView? { scroller.view.window == nil ? nil : scroller.view }
 
-    /// The composer's text field top in window points, from the presentation tree.
+    /// The composer's text field top in window points, from the presentation tree. Found once, not every frame:
+    /// the log itself mustn't cost the frames it measures.
+    private weak var field: UITextView?
     private var fieldTop: CGFloat? {
         guard let window = view?.window, let wl = window.layer.presentation() else { return nil }
-        var field: UITextView?
-        func walk(_ v: UIView) { if let t = v as? UITextView, t.isEditable, t.window != nil { field = t }; v.subviews.forEach(walk) }
-        walk(window)
+        if field?.window == nil {
+            func walk(_ v: UIView) { if let t = v as? UITextView, t.isEditable, t.window != nil { field = t }; v.subviews.forEach(walk) }
+            walk(window)
+        }
         guard let f = field, let p = f.layer.presentation() else { return nil }
         return p.convert(p.bounds, to: wl).minY
     }
 
     /// Where SwiftUI actually drew the probed rows this frame (window points, presentation tree): the newest
-    /// row's bottom, and one watched row's top, picked at each step as the one nearest the middle of the screen.
+    /// row's bottom, and one watched row's top: the one nearest the middle of the screen, kept until it leaves it.
     private var watched: String?
     private func probes() -> (newest: CGFloat, watched: CGFloat) {
         guard let wl = view?.window?.layer else { return (-1, -1) }
         let root = wl.presentation() ?? wl
         func y(_ p: ProbeView) -> CGFloat { let l = p.layer.presentation() ?? p.layer; return l.convert(l.bounds, to: root).minY }
         let all = ProbeView.all.allObjects.filter { $0.window != nil }
+        let height = view?.window?.bounds.height ?? 0
+        let shown = all.filter { $0.id != "newest" && (0...height).contains(y($0)) }
+        // Reading up the thread: the row the scroller holds. Otherwise the probed row nearest the middle, kept
+        // until it leaves the screen; none on screen, nothing watched.
+        if !scroller.pinned, let a = scroller.labAnchor, let n = probeName(a), shown.contains(where: { $0.id == n }) { watched = n }
+        if let w = watched, !shown.contains(where: { $0.id == w }) { watched = nil }
         if watched == nil {
             let mid = (view.map { $0.convert(CGPoint(x: 0, y: $0.bounds.midY), to: nil).y }) ?? 400
-            watched = all.filter { $0.id != "newest" }.min { abs(y($0) - mid) < abs(y($1) - mid) }?.id
+            watched = shown.min { abs(y($0) - mid) < abs(y($1) - mid) }?.id
         }
         let newest = all.filter { $0.id == "newest" }.map(y).max() ?? -1
         return (newest, all.first { $0.id == watched }.map(y) ?? -1)
@@ -337,7 +381,9 @@ import SwiftUI
         frames.append(Frame(t: l.timestamp - t0, step: step, watch: watched ?? "-", y: p.watched, pinned: scroller.pinned,
                             touch: st.touch || v.isTracking || v.isDecelerating, springing: st.springing,
                             animating: v.layer.animationKeys()?.isEmpty == false, cover: st.cover, distance: scroller.distance,
-                            shown: shown, lab: scroller.labMoves, system: system))
+                            // Away in another app, nobody sees the thread: what it does then isn't checked.
+                            shown: shown, lab: scroller.labMoves, system: system || UIApplication.shared.applicationState != .active,
+                            field: field, newest: p.newest))
         rows.append(String(format: "%.4f\t%@\t%.2f\t%.2f\t%.2f\t%.2f\t%.2f\t%.2f\t%d\t%d\t%d\t%.2f\t%.2f\t%.2f\t%@\t%.2f",
                            l.timestamp - t0, step, v.contentOffset.y, shown, v.contentSize.height, v.bounds.height,
                            i.top, i.bottom, v.isTracking ? 1 : 0, v.isDragging ? 1 : 0, v.isDecelerating ? 1 : 0, field, end,
@@ -359,25 +405,30 @@ import SwiftUI
     /// - smooth: no frame moves it more than 8 pt and 3× both neighbouring frames, in distance and in speed (a
     ///   one-frame jump; a slow frame in a Debug build isn't one). Not under Reduce Motion, which moves in one;
     /// - twitch: within a step, the row doesn't leave its place in the content by more than 4 pt and come back;
-    /// - settled: each step that ends pinned and at rest ends at the end of the thread (0.5 pt);
+    /// - settled: each step that ends pinned and at rest ends at the end of the thread (0.5 pt), with the newest
+    ///   line clear of the composer's field;
     /// - finger: the scroller made no following move while a finger was on the glass.
     /// The first step ("start", the thread put in place all at once) is setup, not checked.
     private func verdict() -> [String] {
         var bad: [String] = []
         let f = frames
         func speed(_ i: Int) -> CGFloat { (f[i].y - f[i - 1].y) / max(1.0 / 120, f[i].t - f[i - 1].t) }
-        func same(_ i: Int, _ j: Int) -> Bool { j >= 0 && j < f.count && f[j].step == f[i].step && f[j].watch == f[i].watch }
-        for i in 1..<max(1, f.count) where same(i, i - 1) && f[i].watch != "-" && f[i].step != "start" {
+        // Across steps too: a step's first frame is where its change lands.
+        func same(_ i: Int, _ j: Int) -> Bool { j >= 0 && j < f.count && f[j].watch == f[i].watch }
+        func sameStep(_ i: Int, _ j: Int) -> Bool { same(i, j) && f[j].step == f[i].step }
+        for i in 1..<max(1, f.count) where same(i, i - 1) && f[i].watch != "-" && f[i - 1].step != "start" {
             let d = f[i].y - f[i - 1].y
             // A move can draw a frame after it's made: the finger's last, the lab's own, the spring's landing.
             let lifted = f[i - 1].touch || (i > 1 && f[i - 2].touch)
             let labbed = f[i].lab != f[i - 1].lab || (i > 1 && f[i].lab != f[i - 2].lab)
-            let still = !f[i].pinned && !f[i].touch && !lifted && !labbed && !f[i].system && !f[i].springing && !f[i - 1].springing
+            // The system's own move (the status bar), or the app away and just back: not ours to judge.
+            let system = f[i].system || f[i - 1].system || (i > 1 && f[i - 2].system)
+            let still = !f[i].pinned && !f[i].touch && !lifted && !labbed && !system && !f[i].springing && !f[i - 1].springing
                 && !f[i].animating && f[i].cover == f[i - 1].cover
             if still, abs(d) > 0.5 { bad.append(String(format: "FAIL held %.2fs [%@] row %@ moved %.1f pt while reading", f[i].t, f[i].step, f[i].watch, d)) }
             // A jump is far out of line with both neighbouring frames by distance and by speed: distance alone
             // flags a slow frame in a Debug build, speed alone flags two display links sampled out of step.
-            if !scroller.reduceMotion, !f[i].touch, !lifted, !labbed, same(i, i - 2), same(i, i + 1), f[i + 1].lab == f[i].lab, abs(d) > 8,
+            if !scroller.reduceMotion, !f[i].touch, !lifted, !labbed, !system, same(i, i - 2), same(i, i + 1), f[i + 1].lab == f[i].lab, abs(d) > 8,
                abs(d) > 3 * max(abs(f[i - 1].y - f[i - 2].y), abs(f[i + 1].y - f[i].y)),
                abs(speed(i)) > 3 * max(abs(speed(i - 1)), abs(speed(i + 1))) {
                 bad.append(String(format: "FAIL smooth %.2fs [%@] row %@ jumped %.1f pt in one frame", f[i].t, f[i].step, f[i].watch, d))
@@ -385,7 +436,7 @@ import SwiftUI
         }
         // Where the row sits in the content (on screen, plus the offset drawn): a dip that springs back is a twitch.
         var start = 0
-        for i in 0..<f.count where i + 1 == f.count || !same(i, i + 1) {
+        for i in 0..<f.count where i + 1 == f.count || !sameStep(i, i + 1) {
             let run = f[start...i].filter { $0.watch != "-" && $0.y >= 0 && $0.step != "start" }
             start = i + 1
             guard let a = run.first, let z = run.last else { continue }
@@ -398,8 +449,13 @@ import SwiftUI
             if fr.pinned, !fr.touch, !fr.springing, abs(fr.distance) > 0.5 {
                 bad.append(String(format: "FAIL settled [%@] ended pinned %.1f pt from the end", fr.step, fr.distance))
             }
+            // Clear: pinned and at rest, the newest line ends above the composer's field, not under it.
+            if fr.pinned, !fr.touch, !fr.springing, fr.field > 0, fr.newest > 0, fr.newest > fr.field + 0.5 {
+                bad.append(String(format: "FAIL clear [%@] the newest line ends %.1f pt under the field", fr.step, fr.newest - fr.field))
+            }
         }
         if scroller.fought != fought0 { bad.append("FAIL finger: \(scroller.fought - fought0) following moves under a finger") }
+        bad += expected
         return bad.isEmpty ? ["PASS \(name): \(f.count) frames"] : Array(bad.prefix(20))
     }
 }

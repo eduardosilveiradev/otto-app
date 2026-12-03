@@ -933,12 +933,17 @@ final class LiveBackend: OttoBackend {
     /// Server timestamps are ISO 8601 with milliseconds; loop dues may be a bare date.
     static func date(_ s: String?) -> Date? {
         guard let s else { return nil }
-        for opts: ISO8601DateFormatter.Options in [[.withInternetDateTime, .withFractionalSeconds], [.withInternetDateTime], [.withFullDate]] {
-            let f = ISO8601DateFormatter()
-            f.formatOptions = opts
-            if opts == [.withFullDate] { f.timeZone = .current }
-            if let d = f.date(from: s) { return d }
-        }
+        for f in isoFormatters { if let d = f.date(from: s) { return d } }
         return nil
     }
+    /// Made once: the thread's header reads a date on every message, and three new formatters each time was a
+    /// visible share of the frame a message lands in.
+    private static let isoFormatters: [ISO8601DateFormatter] = {
+        [[.withInternetDateTime, .withFractionalSeconds], [.withInternetDateTime], [.withFullDate]].map { (opts: ISO8601DateFormatter.Options) in
+            let f = ISO8601DateFormatter()
+            f.formatOptions = opts
+            if opts == [.withFullDate] { f.timeZone = .autoupdatingCurrent }
+            return f
+        }
+    }()
 }
