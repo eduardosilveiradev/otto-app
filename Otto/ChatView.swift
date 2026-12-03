@@ -3666,6 +3666,8 @@ final class KeyboardDock: UIViewController, UIGestureRecognizerDelegate {
     private let scroller: ThreadScroller
     private var composerHeight: NSLayoutConstraint!
     private var glowBottom: NSLayoutConstraint!
+    /// How far the bar was sunk below its frame (Composer's offset) at the last layout.
+    private var lastSink: CGFloat = 12
     private let onPan: ((UIPanGestureRecognizer) -> Void)?
 
     init(store: OttoStore, thread chat: any ChatThread, onDrawer: (() -> Void)? = nil, onPan: ((UIPanGestureRecognizer) -> Void)? = nil) {
@@ -3769,16 +3771,27 @@ final class KeyboardDock: UIViewController, UIGestureRecognizerDelegate {
             if abs(glowBottom.constant - gap) > 0.5 { glowBottom.constant = gap }
         }
         // Less the 12 the bar has sunk below its frame with the keyboard down (Composer's offset).
-        let covered = max(0, view.bounds.maxY - composer.view.frame.minY - view.safeAreaInsets.bottom - (ui.focused ? 0 : 12))
+        let sink: CGFloat = ui.focused ? 0 : 12
+        let covered = max(0, view.bounds.maxY - composer.view.frame.minY - view.safeAreaInsets.bottom - sink)
         // Inside the keyboard's (or the composer's) animation block when they animate: the thread's offset change
-        // is then part of the same animation, curve and all, so the newest line rides the composer exactly.
-        scroller.setCover(covered)
+        // is then part of the same animation, curve and all, so the newest line rides the composer exactly. The sink
+        // changing in a pass of its own (focus comes a moment before the keyboard moves) goes on the keyboard's
+        // curve too: at once, the thread jumped 12pt.
+        let resunk = sink != lastSink && UIView.inheritedAnimationDuration == 0
+        lastSink = sink
+        if resunk {
+            let a = UIViewPropertyAnimator(duration: 0, timingParameters: UISpringTimingParameters(mass: 3, stiffness: 1000, damping: 500, initialVelocity: .zero))
+            a.addAnimations { self.scroller.setCover(covered) }
+            a.startAnimation()
+        } else {
+            scroller.setCover(covered)
+        }
         guard abs(ui.bottomInset - covered) > 0.5 else { return }
         // Inside the keyboard's animation block this runs once, with the final frame; a
         // drag-to-dismiss calls it every frame outside any block. On the keyboard's curve, so what
         // SwiftUI sizes from it (the fade behind the composer, in black or white) rises with the
         // composer instead of jumping to the end at once, over the to-dos and the newest bubbles.
-        ui.insetAnimated = UIView.inheritedAnimationDuration > 0
+        ui.insetAnimated = UIView.inheritedAnimationDuration > 0 || resunk
         withAnimation(ui.insetAnimated ? ComposerUI.keyboard : nil) { ui.bottomInset = covered }
     }
 }
