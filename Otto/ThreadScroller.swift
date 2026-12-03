@@ -171,10 +171,11 @@ import SwiftUI
         view.host?.frame = CGRect(x: 0, y: 0, width: view.bounds.width, height: max(h, Self.room))
         if follows, glues {
             glue()
-            if link == nil, !trimming { onRest() }   // a catch-up or a history load: at rest at the end already
+            if !trimming { rest() }   // a catch-up or a history load: at rest at the end already
         }
         if springs { set(y0); run() }
         trimming = false
+        instant = false
         updateVisibility()
     }
 
@@ -249,7 +250,7 @@ import SwiftUI
         switch d {
         case .hold: break
         case .follow(let animated):
-            if animated { follow(.end) } else { stop(); glue(); onRest() }
+            if animated { follow(.end) } else if isEnd, link != nil { glue() } else { stop(); glue(); rest() }
         case .jump(let id): follow(.row(id))
         }
         publish()
@@ -321,9 +322,23 @@ import SwiftUI
         let t = target
         stop()
         if let t, let g = goal(t) { set(g) }
-        if case .row(let id)? = t { onLanded(id); pickAnchor() } else if brain.pinned { onRest() }
+        if case .row(let id)? = t { onLanded(id); pickAnchor() } else {
+            // Carried to the end without being pinned (a reader just short of it when the end came up): the machine
+            // hears where the thread is now, as it would from a scroll.
+            if !brain.pinned { _ = brain.handle(.moved(distance: distance)) }
+            rest()
+        }
         updateVisibility()
         publish()
+    }
+
+    /// At rest at the end: once this turn's layout has run (a follow that just started may still be about to move),
+    /// and only if it's still still.
+    private func rest() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.link == nil, self.target == nil, self.following else { return }
+            self.onRest()
+        }
     }
 
     /// The thread went away: nothing more to move.
@@ -434,6 +449,8 @@ extension ThreadScroller: UIScrollViewDelegate, UIGestureRecognizerDelegate {
     }
 
     func scrollViewDidEndDragging(_ v: UIScrollView, willDecelerate: Bool) {
+        // A drag cut short with the finger still down (a reply swipe turns scrolling off): the lift reports it.
+        guard touches == 0 else { return }
         handle(.touchEnded(coasting: willDecelerate, distance: settleDistance))
     }
 
@@ -499,7 +516,7 @@ private final class TouchWatcher: UIGestureRecognizer {
         for _ in 0..<min(n, down) { down -= 1; ended() }
         if down == 0 { state = .failed }
     }
-    override func reset() { down = 0 }
+    override func reset() { for _ in 0..<down { ended() }; down = 0 }
 }
 
 /// The scroll view in SwiftUI, with the thread's rows (SwiftUI, unchanged) hosted inside it.
@@ -551,6 +568,7 @@ struct ThreadScrollContainer<Content: View>: UIViewControllerRepresentable {
             host.view.backgroundColor = .clear
             host.safeAreaRegions = []
             addChild(host)
+            scroller.view.host?.removeFromSuperview()
             scroller.view.addSubview(host.view)
             scroller.view.host = host.view
             host.didMove(toParent: self)
