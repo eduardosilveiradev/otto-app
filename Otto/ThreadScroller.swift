@@ -151,8 +151,10 @@ import SwiftUI
     @ObservationIgnored private var answering: String?
     /// Stopped for a long answer: the way back shows however little is left below.
     @ObservationIgnored private var parked = false
-    /// Between the header and your message, parked.
+    /// Between the header and your message, parked: 8 pt, or less when following had already taken it closer (a park
+    /// never takes the thread back down).
     private static let parkGap: CGFloat = 8
+    @ObservationIgnored private var parkedGap = parkGap
 
     /// The hosting view's height: taller than any thread, and fixed. A hosting controller centres its root, so a
     /// host resized with every message slid the rows by half of it, and sprang them back, whenever something laid
@@ -180,8 +182,8 @@ import SwiftUI
         // Otto's answer would take your message up out of view: the thread stops with it at the top instead (under
         // Reduce Motion too, landing there without travel).
         let park = follows && !first && !instant && !trimming && CACurrentMediaTime() >= reflowing
-            ? answering.flatMap { id in rows[id].flatMap { parkGoal($0, from: y0) }.map { _ in id } } : nil
-        if park != nil { answering = nil }
+            ? answering.flatMap { id in rows[id].flatMap { parkGoal($0, from: y0) }.map { (id, $0) } } : nil
+        if case let (id, g)? = park { answering = nil; parkedGap = rows[id].map { $0.minY - view.contentInset.top - g } ?? Self.parkGap }
         if park == nil, follows, !glues, abs(maxOffset - before) > 0.01 {
             // The end moved: what's on screen stays put this frame, and the spring takes it from there. It's linear,
             // so a second bubble landing mid-flight just adds its distance: one continuous motion. From rest, it
@@ -206,7 +208,7 @@ import SwiftUI
             if !trimming { rest() }   // a catch-up or a history load: at rest at the end already
         }
         if springs { set(y0); run() }
-        if let park { handle(.answerOverflowed(park)) }
+        if case let (id, _)? = park { handle(.answerOverflowed(id)) }
         trimming = false
         instant = false
         updateVisibility()
@@ -217,7 +219,7 @@ import SwiftUI
     /// of view. Nil when the end shows it anyway, or it wasn't all in view to begin with (nothing to keep there).
     private func parkGoal(_ r: CGRect, from y0: CGFloat) -> CGFloat? {
         guard r.minY >= y0 + view.contentInset.top - 0.5 else { return nil }
-        let g = max(minOffset, r.minY - view.contentInset.top - Self.parkGap)
+        let g = max(minOffset, y0, r.minY - view.contentInset.top - Self.parkGap)
         return g < maxOffset - ThreadScroll.slack ? g : nil
     }
 
@@ -342,7 +344,7 @@ import SwiftUI
             let visible = view.bounds.height - view.contentInset.top - cover
             return min(maxOffset, max(minOffset, r.midY - view.contentInset.top - visible / 2))
         case .top(let id):
-            return rows[id].map { min(maxOffset, max(minOffset, $0.minY - view.contentInset.top - Self.parkGap)) }
+            return rows[id].map { min(maxOffset, max(minOffset, $0.minY - view.contentInset.top - parkedGap)) }
         }
     }
 

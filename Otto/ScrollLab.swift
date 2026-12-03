@@ -234,8 +234,10 @@ import SwiftUI
             await l.step("keyboard up mid-growth", after: 0.1) { l.focus(true) }
             await l.step("dots again", after: 1.2) { l.store.ottoComposing = true }
             await l.step("second reply", after: 0.6) { l.store.ottoComposing = false; l.otto("and a second, a little longer than the first one") }
+            // The finger stops the thread where it is (nothing moves under it); short of the end, it stays there.
             await l.step("finger mid-growth", after: 0.1) { l.scroller.labPress(true) }
             await l.step("lift", after: 0.8) { l.scroller.labPress(false) }
+            await l.step("way back", after: 1) { l.scroller.endTapped() }
             await l.step("rest", after: 1.2) { l.expect(l.scroller.pinned && abs(l.scroller.distance) < 0.5, "at the end, pinned") }
             await l.step("keyboard down", after: 0.3) { l.focus(false) }
         },

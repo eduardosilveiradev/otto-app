@@ -530,7 +530,12 @@ struct ChatView: View {
                 }
                 // Otto writing its message, under whatever it's working through. The message takes its place.
                 if composing {
-                    ComposingDots().padding(.top, 10).id("composing")
+                    // With the gap the message will have, so one a line long takes its place without moving the thread.
+                    let last = messages.last
+                    ComposingDots().padding(.top, showTyping ? 10 : gap(group: false, runStarts: last?.from != .otto, stamped: false,
+                                                                        sameAuthor: last?.from == .otto,
+                                                                        captioned: last?.failed == true || last?.pending == true))
+                        .id("composing")
                         .labProbe("newest", .bottom)
                         .threadRow("composing", scroller)
                         // Gone at once when the message takes its place (drawn there at the dots' size); otherwise a quick fade.
@@ -1961,7 +1966,8 @@ private struct Row: View {
                 ActionPills(buttons: message.buttons, press: press)
             }
 
-            // The caption fades in with a sent bubble rising out of the field, where it will stay.
+            // The caption rises out of the field under a sent bubble, with it (it would show before the bubble otherwise:
+            // the bubble starts behind the composer).
             Group {
             if message.pending == true && !thread.connected {
                 // Offline: it waits in the outbox and goes out on the next connection, as on the Mac.
@@ -2002,7 +2008,7 @@ private struct Row: View {
                 .animation(.snappy, value: receipt)
             }
             }
-            .opacity((fresh && textShown) || sent ? morph : 1)
+            .modifier(SendMorph(progress: (fresh && textShown) || sent ? morph : 1, lift: lift, still: still))
         }
         // On the row, not the bubble: a bare link's bubble gives way to its card, and the card shares too.
         .sheet(item: $sharing) { ShareSheet(items: [$0]).presentationDetents([.medium, .large]) }
@@ -2581,14 +2587,19 @@ struct HoldsBottom: GeometryEffect {
 /// Otto writing its message: a tangerine dot opens into the bubble of typing dots (Claude Duet's sequence). The
 /// message grows out of it when it lands (Row.grow); without one it fades. Reduce Motion: it fades in, open.
 struct ComposingDots: View {
-    /// Open: one line of a reply tall, three dots wide.
-    static let size = CGSize(width: 57, height: 38)
+    /// Open: three dots wide, and one line of a reply tall (`body`).
+    static let width: CGFloat = 57
+    /// One line of a reply's bubble, for the reply growing out of the dots (OutOfDots); the dots measure theirs.
+    static var lineHeight: CGFloat { UIFont.preferredFont(forTextStyle: .body).lineHeight + 19 }
     @State private var open: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var still
 
     var body: some View {
-        Opening(progress: still ? 1 : open)
-            .frame(width: Self.size.width, height: Self.size.height)
+        // As tall as a one-line reply (its words' font and padding, unseen): one taking the dots' place leaves the
+        // thread where it is.
+        Text(verbatim: "A").font(.body.leading(.tight)).padding(.vertical, 9.5).hidden()
+            .frame(width: Self.width)
+            .overlay(alignment: .leading) { Opening(progress: still ? 1 : open) }
             .opacity(still ? open : 1)
             .frame(maxWidth: .infinity, alignment: .leading)
             .onAppear { withAnimation(still ? .easeOut(duration: 0.2) : .spring(response: 0.45, dampingFraction: 0.9)) { open = 1 } }
@@ -2602,13 +2613,22 @@ struct ComposingDots: View {
         var progress: CGFloat
         var animatableData: CGFloat { get { progress } set { progress = newValue } }
         var body: some View {
-            let p = min(max(progress, 0), 1), dot = 8 * min(1, p * 4), q = max(0, (p - 0.25) / 0.75)
-            let w = dot + (ComposingDots.size.width - dot) * q, h = dot + (ComposingDots.size.height - dot) * q
+            let p = min(max(progress, 0), 1), q = max(0, (p - 0.25) / 0.75)
             ZStack(alignment: .leading) {
-                Capsule().fill(Color.otto.mix(with: .incomingBubble, by: q)).frame(width: w, height: h)
+                Widening(dot: 8 * min(1, p * 4), open: q).fill(Color.otto.mix(with: .incomingBubble, by: q))
                 BubbleShape(mine: false, tail: true).fill(.incomingBubble).opacity(max(0, (q - 0.7) / 0.3))
                 TypingDots().frame(width: 29, height: 7).padding(.leading, 14).opacity(max(0, (q - 0.6) / 0.4))
             }
+        }
+    }
+
+    /// The dot, `dot` wide, opened `open` of the way into a capsule as big as its frame, from its leading edge.
+    private struct Widening: Shape {
+        let dot: CGFloat
+        let open: CGFloat
+        func path(in r: CGRect) -> Path {
+            let w = dot + (r.width - dot) * open, h = dot + (r.height - dot) * open
+            return Path(roundedRect: CGRect(x: r.minX, y: r.midY - h / 2, width: w, height: h), cornerRadius: h / 2)
         }
     }
 }
@@ -2624,8 +2644,8 @@ private struct OutOfDots: Shape {
     }
     func path(in r: CGRect) -> Path {
         guard width < 1 || height < 1 else { return Path(r.insetBy(dx: -400, dy: -400)) }
-        let from = ComposingDots.size
-        let w = from.width + (r.width - from.width) * width, h = from.height + (r.height - from.height) * height
+        let fw = ComposingDots.width, fh = min(r.height, ComposingDots.lineHeight)
+        let w = fw + (r.width - fw) * width, h = fh + (r.height - fh) * height
         return BubbleShape(mine: false, tail: tail).path(in: CGRect(x: r.minX, y: r.maxY - h, width: w, height: h))
     }
 }
