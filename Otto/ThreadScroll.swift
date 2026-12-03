@@ -119,7 +119,8 @@ struct ThreadScroll: Equatable {
             return settle(distance, animated)
 
         case .coastEnded(let distance):
-            guard touch != .none else { return .hold }
+            // Only the coast still under way: a finger that landed since owns the thread until it lifts.
+            guard touch == .coasting else { return .hold }
             return settle(distance, animated)
 
         case .moved(let distance):

@@ -248,8 +248,7 @@ struct ChatView: View {
         // ponytail: older than the 200 a thread loads, it lands alone in date order; history has no `before` to page with.
         if found() == nil { (thread as? PipThread)?.upsert(w) }
         guard let id = found() else { return }
-        try? await Task.sleep(for: .seconds(0.45))   // the push finishing, and the rows that just loaded
-        jump(to: id)
+        jump(to: id)   // the scroller waits for the row, and just after opening it lands there without travel
     }
 
     var body: some View {
@@ -344,7 +343,7 @@ struct ChatView: View {
                     .padding(2).contentShape(.rect).padding(-2)   // 44pt to tap, drawn at 40
                 }
                 .tint(.primary)
-                .accessibilityLabel(unread > 0 ? String(localized: "^[\(unread) new message](inflect: true)") : String(localized: "Scroll to bottom"))
+                .accessibilityLabel(unread > 0 ? Text("^[\(unread) new message](inflect: true)") : Text("Scroll to bottom"))
                 .accessibilityHint(unread > 0 ? String(localized: "Goes to the first one") : "")
                 .padding(.trailing, 16)
                 .padding(.bottom, ui.bottomInset + 12)
