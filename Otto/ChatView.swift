@@ -982,12 +982,15 @@ struct Composer: View {
             if let held = asWorkBegan {
                 // Otto at work: glassless copies of them as they were, hidden, keeping their room (the swap is one frame,
                 // no fade, so the room never holds both). Not the real ones at opacity 0: in the glass container their
-                // glass and words were still drawn, and a pill you could see took no taps.
-                VStack(alignment: .leading, spacing: 8) {
-                    if Helper.summary(held.helpers) != nil { HelperCapsule(helpers: held.helpers, ghost: true) {} }
-                    if !held.todos.isEmpty { TodoPill(items: held.todos, open: .constant(false), ghost: true) }
+                // glass and words were still drawn, and a pill you could see took no taps. Nothing held, nothing here:
+                // an empty stack would still take the stack's 8pt.
+                if Helper.summary(held.helpers) != nil || !held.todos.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        if Helper.summary(held.helpers) != nil { HelperCapsule(helpers: held.helpers, ghost: true) {} }
+                        if !held.todos.isEmpty { TodoPill(items: held.todos, open: .constant(false), ghost: true) }
+                    }
+                    .hidden()
                 }
-                .hidden()
             } else {
                 if capsule { HelperCapsule(helpers: helpers) { helpersOpen = true }.transition(.opacity) }
                 if !todos.isEmpty { TodoPill(items: todos, open: $todosOpen).transition(.opacity) }

@@ -14,10 +14,23 @@ alive() { local l; l=$(xcrun simctl spawn "$DEV" launchctl list 2>/dev/null); [[
 if [ "$WHAT" != todos ]; then
   for s in pip-empty pip-short pip-long group-empty group-short group-long; do
     # From nothing: the app keeps each thread it has opened (Pips.swift), so a shorter run's messages would show too.
-    xcrun simctl terminate "$DEV" $ID >/dev/null 2>&1; rm -rf "$(xcrun simctl get_app_container "$DEV" $ID data)/Library/Application Support/"pips-*
+    xcrun simctl terminate "$DEV" $ID >/dev/null 2>&1
+    DATA=$(xcrun simctl get_app_container "$DEV" $ID data 2>/dev/null)
+    [ -n "$DATA" ] && [ -d "$DATA" ] && rm -rf "$DATA/Library/Application Support/"pips-*
     launch -pipsFixture -pipsScreen $s; sleep 6
     xcrun simctl io "$DEV" screenshot "$OUT/$s.png" >/dev/null 2>&1
     if alive; then echo "PASS $s open, running"; else echo "FAIL $s: not running"; FAIL=1; fi
+    if [ $s = group-short ]; then
+      $AD open $ID --platform ios --udid "$DEV" >/dev/null 2>&1
+      $AD press "$($AD snapshot --udid "$DEV" 2>&1 | grep -m1 'text-view' | grep -o '@e[0-9]*')" --udid "$DEV" >/dev/null 2>&1
+      $AD type "Sent from the check" --udid "$DEV" >/dev/null 2>&1
+      $AD press "$($AD snapshot --udid "$DEV" 2>&1 | grep -m1 '"Send"' | grep -o '@e[0-9]*')" --udid "$DEV" >/dev/null 2>&1; sleep 2
+      $AD snapshot --udid "$DEV" > "$OUT/group-send.txt" 2>&1
+      xcrun simctl io "$DEV" screenshot "$OUT/group-send.png" >/dev/null 2>&1
+      $AD close >/dev/null 2>&1
+      last=$(grep -o '"[^"]*Message 4 of 4[^"]*"\|"[^"]*Sent from the check[^"]*"' "$OUT/group-send.txt" | tail -1)
+      if [[ "$last" == *"Sent from the check"* ]]; then echo "PASS group-short: a send lands at the end"; else echo "FAIL group-short: the send isn't the last message ($last)"; FAIL=1; fi
+    fi
   done
 fi
 if [ "$WHAT" != pips ]; then
@@ -82,6 +95,14 @@ def walk(o):
         r = walk(v)
         if r is not None: return r
 print(walk(d))' "$1" 2>/dev/null; }
+  for k in idle0 working0; do
+    [ $k = idle0 ] && launch || launch -thinking; sleep 4
+    $AD open $ID --platform ios --udid "$DEV" >/dev/null 2>&1
+    $AD snapshot -i --json --udid "$DEV" > "$OUT/$k.json" 2>&1
+    $AD close >/dev/null 2>&1
+  done
+  z0=$(fieldy "$OUT/idle0.json"); z1=$(fieldy "$OUT/working0.json")
+  if [ -n "$z0" ] && [ "$z0" != None ] && [ "$z0" = "$z1" ]; then echo "PASS no to-dos: the field stays at y $z0 when Otto starts working"; else echo "FAIL no to-dos: field at $z0 idle, $z1 working"; FAIL=1; fi
   yi=$(fieldy "$OUT/idle.json"); yw=$(fieldy "$OUT/working.json")
   if [ -n "$yi" ] && [ "$yi" != None ] && [ "$yi" = "$yw" ]; then echo "PASS working: the field stays at y $yi (the pill's room is kept)"; else echo "FAIL working: field at $yi idle, $yw working"; FAIL=1; fi
 fi
