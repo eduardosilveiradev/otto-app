@@ -50,9 +50,14 @@ do {
     _ = s.handle(.appended([otto2, otto3]))
     check(s.unread == S.Unread(first: "o1", count: 3), "the first unread stays the first; the count adds up")
     check(s.handle(.appended([mineElsewhere])) == .hold && s.unread?.count == 3, "yours from another device: held, not counted")
-    check(s.handle(.unreadTapped) == .jump("o1"), "tapping goes to the first unread")
+    check(s.handle(.unreadTapped(atEnd: false)) == .jump("o1"), "tapping goes to the first unread")
     check(s.unread == nil && !s.showsUnread && !s.pinned, "then it clears, and the thread isn't pinned")
-    check(s.handle(.unreadTapped) == .hold, "a second tap with nothing new does nothing")
+    check(s.handle(.unreadTapped(atEnd: false)) == .hold, "a second tap with nothing new does nothing")
+    s = reading(); _ = s.handle(.appended([otto]))
+    check(s.handle(.unreadTapped(atEnd: true)) == .follow(animated: true) && s.pinned && s.unread == nil,
+          "all of it in view from the end: to the end, pinned, cleared")
+    s = reading(); _ = s.handle(.appended([otto]))
+    check(s.handle(.unreadTapped(atEnd: true), reduceMotion: true) == .follow(animated: false), "and without travel under Reduce Motion")
 }
 
 // When unread resets
@@ -271,7 +276,7 @@ do {
         .appended([otto]), .appended([mineElsewhere]), .appended([sent]), .endChanged, .layoutChanged, .coverChanged,
         .touchBegan, .touchEnded(coasting: false, distance: near), .touchEnded(coasting: false, distance: far),
         .touchEnded(coasting: true, distance: far), .coastEnded(distance: near), .coastEnded(distance: far),
-        .moved(distance: near), .moved(distance: far), .toTop, .jump("o2"), .unreadTapped, .endTapped, .becameActive,
+        .moved(distance: near), .moved(distance: far), .toTop, .jump("o2"), .unreadTapped(atEnd: false), .unreadTapped(atEnd: true), .endTapped, .becameActive,
     ]
     let automatic: (S.Event) -> Bool = {
         switch $0 {

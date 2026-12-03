@@ -45,8 +45,9 @@ struct ThreadScroll: Equatable {
         case toTop
         /// A search result, a quote, a pin or a notification: to that row.
         case jump(String)
-        /// The new-messages control was tapped.
-        case unreadTapped
+        /// The new-messages control was tapped. `atEnd`: the first new message is in view from the end (or gone),
+        /// so going to it is going to the end.
+        case unreadTapped(atEnd: Bool)
         /// The way-back button: to the end, whatever is unread.
         case endTapped
         /// The app came back to the front.
@@ -140,8 +141,10 @@ struct ThreadScroll: Equatable {
             touch = .none
             return .jump(id)
 
-        case .unreadTapped:
+        case .unreadTapped(let atEnd):
             guard let first = unread?.first else { return .hold }
+            // All of what's new shows from the end: that's the way back, pinned, so what lands next is followed.
+            if atEnd { return handle(.endTapped, reduceMotion: reduceMotion) }
             unread = nil
             pinned = false
             owed = .none
