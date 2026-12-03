@@ -1,0 +1,422 @@
+#if DEBUG || SCROLLLAB
+import SwiftUI
+
+/// `-scrollCase <case>`: one way the thread moves on its own, replayed with invented messages, while a display
+/// link writes the thread's scroll position for every frame to `tmp/scroll-lab-<case>.tsv` in the app's container.
+/// Each step's name goes in the rows from the moment it runs, so a recording and the numbers line up.
+/// `-scrollCase list` prints the cases. Columns: t, step, offset, shown offset (the presentation layer's),
+/// content height, view height, insets top and bottom, tracking, dragging, decelerating.
+@MainActor enum ScrollLab {
+    static var on: String? {
+        let a = ProcessInfo.processInfo.arguments
+        guard let i = a.firstIndex(of: "-scrollCase"), i + 1 < a.count else { return nil }
+        return a[i + 1]
+    }
+
+    static func run(_ store: OttoStore, _ scroller: ThreadScroller) async {
+        guard let name = on else { return }
+        guard let script = cases[name] else { print("LAB cases: \(cases.keys.sorted().joined(separator: " "))"); return }
+        let rec = FrameLog(name, scroller)
+        if name == "open" {
+            // A cold open of the thread the last run left on disk: recorded from the first frame, nothing seeded.
+            rec.start()
+        } else {
+            store.messages = seed(40)
+            try? await Task.sleep(for: .seconds(2))   // laid out, at the bottom, nothing moving
+            rec.start()
+        }
+        await script(Lab(store: store, scroller: scroller, rec: rec))
+        try? await Task.sleep(for: .seconds(1.5))
+        rec.stop()
+    }
+
+    /// Invented, generic, numbered so a jump can't hide behind repeats.
+    static func seed(_ n: Int, from start: Int = 1) -> [Message] {
+        let t = Date.now.addingTimeInterval(-600)
+        let words = ["the train is at nine", "can you move the dentist to friday", "done, it’s friday at four now",
+                     "what’s the weather like tomorrow", "sunny, 21 degrees, light wind in the afternoon",
+                     "remind me to water the plants", "set for 7pm", "and the parcel?", "out for delivery, before noon"]
+        return (0..<n).map { i in
+            Message(from: i % 3 == 1 ? .me : .otto, text: "\(start + i) · \(words[i % words.count])", date: t, read: true)
+        }
+    }
+
+    @MainActor struct Lab {
+        let store: OttoStore
+        let scroller: ThreadScroller
+        let rec: FrameLog
+        /// `system`: the system moves the thread in this step (the status bar's scroll to the top), so it isn't held.
+        func step(_ name: String, after s: Double = 0, system: Bool = false, _ f: () -> Void = {}) async {
+            if s > 0 { try? await Task.sleep(for: .seconds(s)) }
+            rec.step = name
+            rec.system = system
+            f()
+        }
+        func otto(_ text: String) { store.messages.append(Message(from: .otto, text: text)) }
+        /// Waits for the script driving the simulator (it touches `tmp/scroll-lab-<word>`), up to a minute.
+        func wait(for word: String) async {
+            let url = FileManager.default.temporaryDirectory.appending(path: "scroll-lab-\(word)")
+            for _ in 0..<240 where !FileManager.default.fileExists(atPath: url.path) { try? await Task.sleep(for: .milliseconds(250)) }
+            try? FileManager.default.removeItem(at: url)
+        }
+        /// Asks the script driving the simulator to do something now (it polls `tmp/scroll-lab-cue`).
+        func cue(_ word: String) {
+            try? word.write(to: FileManager.default.temporaryDirectory.appending(path: "scroll-lab-cue"), atomically: true, encoding: .utf8)
+        }
+        /// The keyboard and the draft, through the store's demo hooks (DEBUG only: a Release lab build has neither).
+        func focus(_ on: Bool) {
+            #if DEBUG
+            store.demoFocus = on
+            #endif
+        }
+        func draft(_ text: String) {
+            #if DEBUG
+            store.demoDraft = text
+            #endif
+        }
+        /// The reader up the thread by `by` points, as if they had scrolled there.
+        func scrollUp(_ by: CGFloat) { scroller.labScroll(by: -by) }
+    }
+
+    static let cases: [String: @MainActor (Lab) async -> Void] = [
+        "reply": { l in
+            await l.step("reply", after: 1) { l.otto("one reply, pinned") }
+        },
+        "burst": { l in
+            await l.step("burst 1", after: 1) { l.otto("first of three") }
+            await l.step("burst 2", after: 0.3) { l.otto("second, a moment later") }
+            await l.step("burst 3", after: 0.35) { l.otto("third, and a longer one that wraps onto a second line to change the height") }
+        },
+        "reading": { l in
+            await l.step("scroll up", after: 0.5) { l.scrollUp(700) }
+            await l.step("reply while up", after: 1) { l.otto("lands while you read above") }
+            await l.step("thinking while up", after: 1) { l.store.ottoTyping = true }
+            await l.step("reply ends thinking while up", after: 1.5) { l.store.ottoTyping = false; l.otto("and the answer") }
+        },
+        "think": { l in
+            await l.step("thinking on", after: 1) { l.store.ottoTyping = true; l.store.ottoStatus = "Reading" }
+            await l.step("status wraps", after: 1.2) { l.store.ottoStatus = "Searching the mail for the receipt from the hardware shop last week" }
+            await l.step("todos", after: 1.2) {
+                l.store.ottoTodos = [TodoItem(text: "Find the receipt", status: .completed), TodoItem(text: "Log it", status: .in_progress), TodoItem(text: "Reply", status: .pending)]
+            }
+            await l.step("reply replaces", after: 1.5) { l.store.ottoTyping = false; l.otto("found it, 17 euro, logged") }
+        },
+        "linger": { l in
+            await l.step("thinking on", after: 1) { l.store.ottoTyping = true; l.store.ottoStatus = "Thinking" }
+            await l.step("reply", after: 1.5) { l.otto("here’s the answer, typing still on") }
+            await l.step("thinking off", after: 0.15) { l.store.ottoTyping = false }
+        },
+        "flicker": { l in
+            for i in 0..<5 {
+                await l.step("on \(i)", after: 0.25) { l.store.ottoTyping = true }
+                await l.step("off \(i)", after: 0.12) { l.store.ottoTyping = false }
+            }
+        },
+        "noreply": { l in
+            await l.step("thinking on", after: 1) { l.store.ottoTyping = true; l.store.ottoStatus = "Checking" }
+            await l.step("thinking off, nothing said", after: 2) { l.store.ottoTyping = false }
+        },
+        "twice": { l in
+            await l.step("thinking 1", after: 1) { l.store.ottoTyping = true }
+            await l.step("reply 1", after: 1.2) { l.store.ottoTyping = false; l.otto("first answer") }
+            await l.step("thinking 2", after: 0.4) { l.store.ottoTyping = true }
+            await l.step("reply 2", after: 1.2) { l.store.ottoTyping = false; l.otto("second answer, a little longer than the first one was") }
+        },
+        "keyboard": { l in
+            await l.step("keyboard up", after: 1) { l.focus(true) }
+            await l.step("reply mid-keyboard", after: 0.1) { l.otto("arrives while the keyboard rises") }
+            await l.step("reply, keyboard up", after: 1.5) { l.otto("and one with it up") }
+            await l.step("keyboard down", after: 1.5) { l.focus(false) }
+            await l.step("reply mid-close", after: 0.1) { l.otto("arrives while it closes") }
+        },
+        "composer": { l in
+            await l.step("keyboard up", after: 1) { l.focus(true) }
+            for n in [2, 3, 5, 3, 1] {
+                await l.step("draft \(n) lines", after: 1) { l.draft(Array(repeating: "a line of a draft that is long enough", count: n).joined(separator: "\n")) }
+            }
+            await l.step("cleared", after: 1) { l.draft("") }
+            await l.step("keyboard down", after: 1) { l.focus(false) }
+        },
+        "send": { l in
+            await l.step("scroll up", after: 0.5) { l.scrollUp(900) }
+            await l.step("send from above", after: 1) { l.store.messages.append(Message(from: .me, text: "sent while reading up there", pending: true)) }
+        },
+        "prepend": { l in
+            l.store.messages = seed(200)
+            await l.step("near the top", after: 1.5) { l.scroller.labScroll(toOffset: 650 - l.scroller.view.contentInset.top) }
+            await l.step("older page goes in", after: 0.2) { l.scrollUp(80) }
+        },
+        "above": { l in
+            await l.step("scroll up", after: 0.5) { l.scrollUp(300) }
+            // ~30 rows from the end sit well above what's on screen; ~10 from the end are on it.
+            await l.step("tapback above", after: 1) { let i = l.store.messages.count - 30; l.store.messages[i].reaction = "❤️" }
+            await l.step("edit above", after: 1) { let i = l.store.messages.count - 29; l.store.messages[i].text += ", and a much longer version of it now, wrapping onto more lines than before" }
+            await l.step("delete above", after: 1) { l.store.messages.remove(at: l.store.messages.count - 31) }
+            await l.step("tapback in view", after: 1) { let i = l.store.messages.count - 10; l.store.messages[i].reaction = "👍" }
+            await l.step("receipt below", after: 1) { if let i = l.store.messages.lastIndex(where: { $0.from == .me }) { l.store.messages[i].read = false } }
+        },
+        "short": { l in
+            l.store.messages = Array(seed(2))
+            for i in 0..<16 { await l.step("grow \(i)", after: 0.7) { l.otto("message \(i + 3), the thread fills up") } }
+        },
+        // A reader a little way up (less than a screen): nothing that lands below should move them.
+        "nearby": { l in
+            await l.step("scroll up 250", after: 0.5) { l.scrollUp(250) }
+            await l.step("thinking on", after: 1) { l.store.ottoTyping = true }
+            await l.step("thinking off, nothing said", after: 1.5) { l.store.ottoTyping = false }
+            await l.step("thinking on again", after: 1) { l.store.ottoTyping = true }
+            await l.step("reply ends it", after: 1.5) { l.store.ottoTyping = false; l.otto("an answer while you’re a little way up") }
+        },
+        // Up far enough to lay out older pages, then back down near (not at) the newest.
+        "unpage": { l in
+            l.store.messages = seed(200)
+            await l.step("near the top", after: 1.5) { l.scroller.labScroll(toOffset: 650 - l.scroller.view.contentInset.top) }
+            await l.step("older page goes in", after: 0.2) { l.scrollUp(80) }
+            await l.step("back near the newest", after: 1.5) { l.scroller.labScroll(by: l.scroller.distance - 300) }
+        },
+        // Messages keep landing while a finger drags and then flicks (driven from outside with agent-device).
+        "finger": { l in
+            await l.wait(for: "go")
+            for i in 0..<100 { await l.step("message \(i) under the finger", after: 0.35) { l.otto("lands while you touch the thread \(i)") } }
+        },
+        // The status bar tapped (driven from outside with agent-device): to the top, unpinned, so a reply holds.
+        "totop": { l in
+            await l.wait(for: "go")
+            await l.step("status bar tapped", system: true)
+            await l.step("reply at the top", after: 3) { l.otto("lands while you're at the top") }
+            await l.step("rest", after: 1.5)
+        },
+        // Reading up the thread while replies land: the control counts them; tapped, to the first; then home.
+        "unread": { l in
+            await l.step("scroll up", after: 0.5) { l.scrollUp(700) }
+            await l.step("three replies while up", after: 1) { l.otto("first while you read") }
+            await l.step("second", after: 0.4) { l.otto("second while you read") }
+            await l.step("third", after: 0.4) { l.otto("third while you read, a longer one that wraps onto two lines") }
+            await l.step("tap the control", after: 1.5) { l.scroller.unreadTapped() }
+            await l.step("one more", after: 1.5) { l.otto("and one more") }
+            await l.step("back to the end", after: 1.5) { l.scroller.endTapped() }
+        },
+        // A quote or search result: to a row far up, lit; then a reply doesn't pull back down.
+        "jump": { l in
+            await l.step("jump to 8", after: 1) { if let m = l.store.messages.first(where: { $0.text.hasPrefix("8 ·") }) { l.scroller.jump(to: m.id.uuidString) } }
+            await l.step("reply after the jump", after: 1.5) { l.otto("a reply while you look at an old one") }
+        },
+        // Leaves a thread on disk for "open": 40 rows and a photo of yours near the end (its size settles late).
+        "seedopen": { l in
+            let jpeg = UIGraphicsImageRenderer(size: CGSize(width: 600, height: 450)).jpegData(withCompressionQuality: 0.8) { ctx in
+                UIColor.systemTeal.setFill(); ctx.fill(CGRect(x: 0, y: 0, width: 600, height: 450))
+            }
+            l.store.messages += [Message(from: .me, text: "", image: jpeg, read: true), Message(from: .otto, text: "nice view")]
+            try? await Task.sleep(for: .seconds(1))
+        },
+        "open": { l in
+            await l.step("opened", after: 0) {}
+            try? await Task.sleep(for: .seconds(3))
+        },
+        // Still frames for comparing builds: at rest at the end, then 300 pt up the thread (cue "shoot" each time).
+        "still": { l in
+            await l.step("rest", after: 1) { l.rec.dump("rest"); l.cue("shoot1") }
+            await l.step("up 300", after: 3) { l.scrollUp(300) }
+            await l.step("up 300 shot", after: 1) { l.rec.dump("up"); l.cue("shoot2") }
+            try? await Task.sleep(for: .seconds(3))
+        },
+        // A long thread: a reply every 0.7 s on top of thousands of messages, for the frame clock.
+        "long": { l in
+            l.store.messages = seed(3000)
+            try? await Task.sleep(for: .seconds(3))
+            for i in 0..<10 { await l.step("long reply \(i)", after: 0.7) { l.otto("reply \(i) on a long thread") } }
+        },
+        // The text size changes while reading up the thread (driven from outside with simctl ui content_size).
+        "typesize": { l in
+            await l.step("scroll up", after: 0.5) { l.scrollUp(600) }
+            await l.step("size up", after: 1) { l.cue("bigger") }
+            await l.step("size down", after: 3) { l.cue("smaller") }
+            try? await Task.sleep(for: .seconds(3))
+        },
+    ]
+}
+
+/// Every frame of the thread's scroll view, from a display link at the screen's full rate.
+@MainActor final class FrameLog: NSObject {
+    let name: String
+    let scroller: ThreadScroller
+    var step = "start" { didSet { watched = nil } }
+    /// The system moves the thread in this step (see `Lab.step`).
+    var system = false
+    private var link: CADisplayLink?
+    private var rows: [String] = []
+    private var t0: CFTimeInterval = 0
+    init(_ name: String, _ scroller: ThreadScroller) { self.name = name; self.scroller = scroller }
+
+    /// One frame, for the invariants checked at the end (`verdict`).
+    private struct Frame {
+        var t: Double, step: String, watch: String, y: CGFloat, pinned: Bool, touch: Bool, springing: Bool
+        var animating: Bool, cover: CGFloat, distance: CGFloat, shown: CGFloat, lab: Int, system: Bool
+    }
+    private var frames: [Frame] = []
+    private var fought0 = 0
+
+    /// The thread: the biggest scroll view on screen that isn't a text view.
+    var view: UIScrollView? {
+        guard let window = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first else { return nil }
+        var best: UIScrollView?
+        func walk(_ v: UIView) {
+            if let s = v as? UIScrollView, !(s is UITextView), s.bounds.width * s.bounds.height > (best.map { $0.bounds.width * $0.bounds.height } ?? 0) { best = s }
+            v.subviews.forEach(walk)
+        }
+        walk(window)
+        return best
+    }
+
+    /// The composer's text field top in window points, from the presentation tree.
+    private var fieldTop: CGFloat? {
+        guard let window = view?.window, let wl = window.layer.presentation() else { return nil }
+        var field: UITextView?
+        func walk(_ v: UIView) { if let t = v as? UITextView, t.isEditable, t.window != nil { field = t }; v.subviews.forEach(walk) }
+        walk(window)
+        guard let f = field, let p = f.layer.presentation() else { return nil }
+        return p.convert(p.bounds, to: wl).minY
+    }
+
+    /// Where SwiftUI actually drew the probed rows this frame (window points, presentation tree): the newest
+    /// row's bottom, and one watched row's top, picked at each step as the one nearest the middle of the screen.
+    private var watched: String?
+    private func probes() -> (newest: CGFloat, watched: CGFloat) {
+        guard let wl = view?.window?.layer else { return (-1, -1) }
+        let root = wl.presentation() ?? wl
+        func y(_ p: ProbeView) -> CGFloat { let l = p.layer.presentation() ?? p.layer; return l.convert(l.bounds, to: root).minY }
+        let all = ProbeView.all.allObjects.filter { $0.window != nil }
+        if watched == nil {
+            let mid = (view.map { $0.convert(CGPoint(x: 0, y: $0.bounds.midY), to: nil).y }) ?? 400
+            watched = all.filter { $0.id != "newest" }.min { abs(y($0) - mid) < abs(y($1) - mid) }?.id
+        }
+        let newest = all.filter { $0.id == "newest" }.map(y).max() ?? -1
+        return (newest, all.first { $0.id == watched }.map(y) ?? -1)
+    }
+
+    /// Every probed row's drawn top, by id, to `tmp/scroll-lab-<case>-<tag>.txt`: for comparing two builds' layouts.
+    func dump(_ tag: String) {
+        guard let wl = view?.window?.layer else { return }
+        let root = wl.presentation() ?? wl
+        let lines = ProbeView.all.allObjects.filter { $0.window != nil }.map { p -> String in
+            let l = p.layer.presentation() ?? p.layer
+            return "\(p.id)\t\(l.convert(l.bounds, to: root).minY)"
+        }.sorted()
+        try? lines.joined(separator: "\n").write(to: FileManager.default.temporaryDirectory.appending(path: "scroll-lab-\(name)-\(tag).txt"), atomically: true, encoding: .utf8)
+    }
+
+    func start() {
+        t0 = CACurrentMediaTime()
+        fought0 = scroller.fought
+        let l = CADisplayLink(target: self, selector: #selector(tick))
+        l.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        l.add(to: .main, forMode: .common)
+        link = l
+    }
+
+    @objc private func tick(_ l: CADisplayLink) {
+        guard let v = view else { return }
+        let shown = v.layer.presentation()?.bounds.origin.y ?? v.contentOffset.y
+        let i = v.adjustedContentInset
+        // Where the composer's field is on screen this frame (its presentation, so mid-animation too), and where the
+        // thread's content ends on screen: the gap between them is what a reader sees above the composer.
+        let field = fieldTop.map { $0 } ?? -1
+        let end = (v.window.map { v.convert(CGPoint(x: 0, y: v.contentSize.height), to: $0).y } ?? 0) + v.contentOffset.y - shown
+        let p = probes()
+        let st = scroller.labState
+        // The hosting view, model and drawn: where UIKit has it against where it is on screen this frame.
+        let h = scroller.view.host, hp = h?.layer.presentation()
+        let host = String(format: "\t%.2f\t%.2f\t%.2f\t%.2f", h?.frame.minY ?? -1, hp?.frame.minY ?? -1, h?.frame.height ?? -1, hp?.frame.height ?? -1)
+        frames.append(Frame(t: l.timestamp - t0, step: step, watch: watched ?? "-", y: p.watched, pinned: scroller.pinned,
+                            touch: st.touch || v.isTracking || v.isDecelerating, springing: st.springing,
+                            animating: v.layer.animationKeys()?.isEmpty == false, cover: st.cover, distance: scroller.distance,
+                            shown: shown, lab: scroller.labMoves, system: system))
+        rows.append(String(format: "%.4f\t%@\t%.2f\t%.2f\t%.2f\t%.2f\t%.2f\t%.2f\t%d\t%d\t%d\t%.2f\t%.2f\t%.2f\t%@\t%.2f",
+                           l.timestamp - t0, step, v.contentOffset.y, shown, v.contentSize.height, v.bounds.height,
+                           i.top, i.bottom, v.isTracking ? 1 : 0, v.isDragging ? 1 : 0, v.isDecelerating ? 1 : 0, field, end,
+                           p.newest, watched ?? "-", p.watched) + host)
+    }
+
+    func stop() {
+        link?.invalidate()
+        let url = FileManager.default.temporaryDirectory.appending(path: "scroll-lab-\(name).tsv")
+        try? (["t\tstep\toffset\tshown\tcontent\tview\ttop\tbottom\ttracking\tdragging\tdecel\tfield\tend\tnewest\twatch\twatched\thosty\thostyshown\thosth\thosthshown"] + rows).joined(separator: "\n").write(to: url, atomically: true, encoding: .utf8)
+        let v = verdict()
+        try? v.joined(separator: "\n").write(to: FileManager.default.temporaryDirectory.appending(path: "scroll-lab-\(name)-verdict.txt"), atomically: true, encoding: .utf8)
+        print("LAB done \(name) \(rows.count) frames -> \(url.path)"); v.forEach { print("LAB \($0)") }; fflush(stdout)
+    }
+
+    /// The position invariants, frame by frame, on the row being watched (where it was drawn):
+    /// - held: not pinned, no finger (nor the frame it lifted), nothing of ours or the lab's moving and the cover
+    ///   still, the row doesn't move (0.5 pt);
+    /// - smooth: no frame moves it more than 8 pt and 3× both neighbouring frames, in distance and in speed (a
+    ///   one-frame jump; a slow frame in a Debug build isn't one). Not under Reduce Motion, which moves in one;
+    /// - twitch: within a step, the row doesn't leave its place in the content by more than 4 pt and come back;
+    /// - settled: each step that ends pinned and at rest ends at the end of the thread (0.5 pt);
+    /// - finger: the scroller made no following move while a finger was on the glass.
+    /// The first step ("start", the thread put in place all at once) is setup, not checked.
+    private func verdict() -> [String] {
+        var bad: [String] = []
+        let f = frames
+        func speed(_ i: Int) -> CGFloat { (f[i].y - f[i - 1].y) / max(1.0 / 120, f[i].t - f[i - 1].t) }
+        func same(_ i: Int, _ j: Int) -> Bool { j >= 0 && j < f.count && f[j].step == f[i].step && f[j].watch == f[i].watch }
+        for i in 1..<max(1, f.count) where same(i, i - 1) && f[i].watch != "-" && f[i].step != "start" {
+            let d = f[i].y - f[i - 1].y
+            // A move can draw a frame after it's made: the finger's last, the lab's own, the spring's landing.
+            let lifted = f[i - 1].touch || (i > 1 && f[i - 2].touch)
+            let labbed = f[i].lab != f[i - 1].lab || (i > 1 && f[i].lab != f[i - 2].lab)
+            let still = !f[i].pinned && !f[i].touch && !lifted && !labbed && !f[i].system && !f[i].springing && !f[i - 1].springing
+                && !f[i].animating && f[i].cover == f[i - 1].cover
+            if still, abs(d) > 0.5 { bad.append(String(format: "FAIL held %.2fs [%@] row %@ moved %.1f pt while reading", f[i].t, f[i].step, f[i].watch, d)) }
+            // A jump is far out of line with both neighbouring frames by distance and by speed: distance alone
+            // flags a slow frame in a Debug build, speed alone flags two display links sampled out of step.
+            if !scroller.reduceMotion, !f[i].touch, !lifted, !labbed, same(i, i - 2), same(i, i + 1), f[i + 1].lab == f[i].lab, abs(d) > 8,
+               abs(d) > 3 * max(abs(f[i - 1].y - f[i - 2].y), abs(f[i + 1].y - f[i].y)),
+               abs(speed(i)) > 3 * max(abs(speed(i - 1)), abs(speed(i + 1))) {
+                bad.append(String(format: "FAIL smooth %.2fs [%@] row %@ jumped %.1f pt in one frame", f[i].t, f[i].step, f[i].watch, d))
+            }
+        }
+        // Where the row sits in the content (on screen, plus the offset drawn): a dip that springs back is a twitch.
+        var start = 0
+        for i in 0..<f.count where i + 1 == f.count || !same(i, i + 1) {
+            let run = f[start...i].filter { $0.watch != "-" && $0.y >= 0 && $0.step != "start" }
+            start = i + 1
+            guard let a = run.first, let z = run.last else { continue }
+            let c = { (fr: Frame) in fr.y + fr.shown }
+            if let far = run.max(by: { abs(c($0) - c(a)) < abs(c($1) - c(a)) }), abs(c(far) - c(a)) > 4, abs(c(z) - c(a)) < 1 {
+                bad.append(String(format: "FAIL twitch %.2fs [%@] row %@ left its place by %.1f pt and came back", far.t, a.step, a.watch, c(far) - c(a)))
+            }
+        }
+        for (i, fr) in f.enumerated() where i + 1 == f.count || f[i + 1].step != fr.step {
+            if fr.pinned, !fr.touch, !fr.springing, abs(fr.distance) > 0.5 {
+                bad.append(String(format: "FAIL settled [%@] ended pinned %.1f pt from the end", fr.step, fr.distance))
+            }
+        }
+        if scroller.fought != fought0 { bad.append("FAIL finger: \(scroller.fought - fought0) following moves under a finger") }
+        return bad.isEmpty ? ["PASS \(name): \(f.count) frames"] : Array(bad.prefix(20))
+    }
+}
+
+/// A 1 pt UIKit marker the lab hangs on rows, so it can read where they were drawn from the presentation tree.
+final class ProbeView: UIView {
+    static let all = NSHashTable<ProbeView>.weakObjects()
+    var id = ""
+}
+
+struct LabProbe: UIViewRepresentable {
+    let id: String
+    func makeUIView(context: Context) -> ProbeView { let v = ProbeView(); v.isUserInteractionEnabled = false; ProbeView.all.add(v); return v }
+    func updateUIView(_ v: ProbeView, context: Context) { v.id = id }
+}
+#endif
+
+extension View {
+    /// The scroll lab's row marker (ScrollLab.swift); nothing at all unless a lab case is running.
+    @ViewBuilder func labProbe(_ id: String?, _ edge: Alignment) -> some View {
+        #if DEBUG || SCROLLLAB
+        if let id, !id.isEmpty, ScrollLab.on != nil { overlay(alignment: edge) { LabProbe(id: id).frame(width: 1, height: 1).allowsHitTesting(false) } } else { self }
+        #else
+        self
+        #endif
+    }
+}
