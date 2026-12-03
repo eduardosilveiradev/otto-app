@@ -102,10 +102,14 @@ struct ChatView: View {
     private var seenDate: Date? {
         thread.isOtto && store.foreground && scroller.watchedVisible ? newestOtto?.date : nil
     }
-    /// How many of the newest messages are laid out. The thread isn't lazy (see below), so a
-    /// long one laid out whole made every change cost a pass over all of it; reaching the
-    /// top lays out another page.
-    @State private var shown = Self.page
+    /// The first message laid out. The thread isn't lazy (see below), so a long one laid out whole made every
+    /// change cost a pass over all of it; reaching the top lays out another page, and back at the end the pages
+    /// go (`trim`). A message rather than a count from the end: what lands joins the window without a state change
+    /// (one made in the update that inserts a row took the row's insertion animation) and without sliding it.
+    @State private var windowTop: Message.ID?
+    private func windowStart(_ messages: [Message]) -> Int {
+        windowTop.flatMap { id in messages.firstIndex { $0.id == id } } ?? max(0, messages.count - Self.page)
+    }
     private static let page = 60
     @ScaledMetric(relativeTo: .subheadline) private var chevron: CGFloat = 16
 
@@ -185,7 +189,7 @@ struct ChatView: View {
         let messages = thread.messages
         guard let i = messages.firstIndex(where: { $0.id == id }) else { return }
         // A page above it, so the jump never ends near the top, where the next page going in would move it.
-        if messages.count - i + Self.page > shown { shown = messages.count - i + Self.page }
+        if i - Self.page < windowStart(messages) { windowTop = messages[max(0, i - Self.page)].id }
         lightUp = id
         scroller.jump(to: id.uuidString)
     }
@@ -406,7 +410,7 @@ struct ChatView: View {
         let messages = thread.messages
         // Only the rows laid out, and only what they quote: a whole long thread copied on every message was a
         // hitch that grew with the thread.
-        let window = messages.indices.suffix(shown)
+        let window = windowStart(messages)..<messages.count
         let rows: [(offset: Int, element: Message)] = window.map { ($0, messages[$0]) }
         let quoted = Set(rows.compactMap(\.element.replyTo))
         let byWire = quoted.isEmpty ? [:] : Dictionary(messages.lazy.filter { quoted.contains($0.wireID) }.map { ($0.wireID, $0) },
@@ -555,10 +559,10 @@ struct ChatView: View {
         // Under the header and the composer, edge to edge: the scroller insets the rows itself.
         .ignoresSafeArea(.container)
         // After this update's other handlers have run, so they all still see a burst as one.
-        .onChange(of: messages.count, initial: true) { old, n in
-            // The window grows with what lands: rows going off the top would move every row under them. The pages
-            // above go only at rest at the end (`trim`), where nothing on screen moves for it.
-            if n > old { shown += n - old }
+        .onChange(of: messages.count, initial: true) { _, n in
+            if windowTop.flatMap({ id in thread.messages.contains { $0.id == id } }) != true {
+                windowTop = thread.messages.isEmpty ? nil : thread.messages[windowStart(thread.messages)].id
+            }
             Task { counted.rows = n }
         }
         .onChange(of: messages.last?.id, initial: true) { reportAppended() }
@@ -573,7 +577,10 @@ struct ChatView: View {
         .onAppear {
             // And now and then while following, once a follow has landed, so a long session stays a page or so.
             scroller.onRest = { trim(over: 20) }
-            scroller.onNearTop = { if shown < thread.messages.count { shown += Self.page } }
+            scroller.onNearTop = {
+                let start = windowStart(thread.messages)
+                if start > 0 { windowTop = thread.messages[max(0, start - Self.page)].id }
+            }
             scroller.onPullDown = openSearch
             scroller.onLanded = { id in if let m = UUID(uuidString: id), m == lightUp { lightUp = nil; flash(m) } }
         }
@@ -610,9 +617,10 @@ struct ChatView: View {
     /// Drops the laid-out rows above the newest page once there are more than `over` extra. Only while pinned: the
     /// scroller keeps the end exactly where it is on screen through it.
     private func trim(over extra: Int) {
-        guard scroller.pinned, shown > Self.page + extra, thread.messages.count > Self.page else { return }
+        let messages = thread.messages
+        guard scroller.pinned, messages.count - windowStart(messages) > Self.page + extra else { return }
         scroller.trimming = true
-        shown = Self.page
+        windowTop = messages[messages.count - Self.page].id
     }
 
     /// New rows at the end of the thread, told to ThreadScroller: yours sent from here go to the end from anywhere.
@@ -2471,21 +2479,36 @@ struct Blurred: ViewModifier { let radius: CGFloat; func body(content: Content) 
 
 /// A reply taking the thinking bubble's place: drawn (not laid out) from the bubble's height up to its own, bottom
 /// edge fixed, so it grows out of the bubble while the scroller carries the thread above it on the same spring.
+/// A clip shape and a geometry effect, both sized by the row itself: a GeometryReader mask in a transition kept
+/// SwiftUI from animating the insertion at all (the reply came in whole, its bottom edge off the bubble's).
 struct GrowsFrom: ViewModifier, Animatable {
     let height: CGFloat
     var progress: CGFloat
     var animatableData: CGFloat { get { progress } set { progress = newValue } }
     func body(content: Content) -> some View {
         content
-            .mask(alignment: .bottom) {
-                GeometryReader { g in
-                    Rectangle().frame(height: max(0, g.size.height - (g.size.height - height) * (1 - progress)))
-                        .frame(maxHeight: .infinity, alignment: .bottom)
-                }
-            }
-            .visualEffect { [height, progress] effect, proxy in
-                effect.offset(y: -(proxy.size.height - height) * (1 - progress))
-            }
+            .clipShape(Visible(height: height, progress: progress))
+            .modifier(Shift(height: height, progress: progress))
+    }
+    /// The part shown: the bottom `height` of the row, growing to all of it (wider than the row, so nothing
+    /// sideways is cut).
+    private struct Visible: Shape {
+        let height: CGFloat
+        var progress: CGFloat
+        var animatableData: CGFloat { get { progress } set { progress = newValue } }
+        func path(in r: CGRect) -> Path {
+            let h = max(0, r.height - (r.height - height) * (1 - progress))
+            return Path(CGRect(x: r.minX - 200, y: r.maxY - h, width: r.width + 400, height: h))
+        }
+    }
+    /// Moved so its bottom edge sits where the bubble's did, until it's its own height.
+    private struct Shift: GeometryEffect {
+        let height: CGFloat
+        var progress: CGFloat
+        var animatableData: CGFloat { get { progress } set { progress = newValue } }
+        func effectValue(size: CGSize) -> ProjectionTransform {
+            ProjectionTransform(CGAffineTransform(translationX: 0, y: -(size.height - height) * (1 - progress)))
+        }
     }
 }
 
