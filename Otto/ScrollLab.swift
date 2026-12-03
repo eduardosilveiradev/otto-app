@@ -1,5 +1,6 @@
-#if DEBUG || SCROLLLAB
 import SwiftUI
+
+#if DEBUG || SCROLLLAB
 
 /// `-scrollCase <case>`: one way the thread moves on its own, replayed with invented messages, while a display
 /// link writes the thread's scroll position for every frame to `tmp/scroll-lab-<case>.tsv` in the app's container.

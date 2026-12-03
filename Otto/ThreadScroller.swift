@@ -79,6 +79,8 @@ import SwiftUI
     private var maxOffset: CGFloat { max(minOffset, contentHeight + cover - view.bounds.height) }
     /// From the end of the thread to the bottom of what's visible, in points; 0 at the end.
     var distance: CGFloat { maxOffset - view.contentOffset.y }
+    /// Pinned with no finger on the glass: what lands now is followed.
+    var following: Bool { brain.pinned && brain.touch == .none }
 
     /// `holding`: keeping the row being read still (allowed under a finger: nothing moves for the reader).
     private func set(_ y: CGFloat, holding: Bool = false) {
