@@ -149,6 +149,8 @@ import SwiftUI
         guard abs(h - contentHeight) > 0.01 else { return }
         let first = contentHeight == 0
         let before = maxOffset, y0 = view.contentOffset.y
+        // Pinned with a finger down: the end moved (a card loading, a row growing), owed for when it lets go.
+        if brain.pinned, brain.touch != .none, h > contentHeight { _ = brain.handle(.endChanged) }
         contentHeight = h
         let follows = brain.pinned && brain.touch == .none
         let glues = first || instant || trimming || reduceMotion || CACurrentMediaTime() < reflowing
@@ -210,8 +212,9 @@ import SwiftUI
         switch brain.handle(.coverChanged) {
         case .follow: glue()
         default:
-            // Not pinned: the same messages stay above the composer.
+            // Not pinned: the same messages stay above the composer. A jump under way re-aims from there.
             if brain.touch == .none { set(min(maxOffset, max(minOffset, view.contentOffset.y + c - old)), holding: true) }
+            if case .row? = target, link != nil, let t = target, let g = goal(t) { left = g - view.contentOffset.y }
         }
         updateVisibility()
     }
@@ -261,7 +264,7 @@ import SwiftUI
         if unread != brain.unread { unread = brain.unread }
         let far = distance > 400
         if farFromEnd != far { farFromEnd = far }
-        if brain.pinned { anchor = nil } else if anchor == nil { pickAnchor() }
+        if following { anchor = nil } else if anchor == nil { pickAnchor() }
     }
 
     /// Pinned and still: the end of the thread sits at the bottom of what's visible (minus a follow under way).
@@ -354,8 +357,10 @@ import SwiftUI
 
     /// The row in the middle of what's visible: the one held still when content changes while reading. The middle
     /// rather than the top, so a reflow (a new text size, a rotation) keeps the reader's place, not the screen's edge.
+    /// Whenever the thread isn't simply following: reading up, or a finger or a flick on it (one that started at the
+    /// end can still reach the top, where older pages go in above it).
     private func pickAnchor() {
-        guard !brain.pinned else { anchor = nil; return }
+        guard !following else { anchor = nil; return }
         let mid = view.contentOffset.y + view.contentInset.top + (view.bounds.height - view.contentInset.top - cover) / 2
         var best: (id: String, top: CGFloat, off: CGFloat)?
         for (id, r) in rows {
