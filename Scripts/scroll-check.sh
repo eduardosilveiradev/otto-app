@@ -266,6 +266,14 @@ do {
     check(s.handle(.touchEnded(coasting: false, distance: 0)) == .hold && s.pinned, "a lift right at the end, nothing owed: nothing to do")
 }
 
+// A finger landing on a coasting flick owns the thread: the coast's late end settles nothing
+do {
+    var s = S(); _ = s.handle(.touchBegan); _ = s.handle(.touchEnded(coasting: true, distance: far))
+    _ = s.handle(.touchBegan)
+    check(s.handle(.coastEnded(distance: 0)) == .hold && s.touch == .touching, "a coast's late end under a new finger: still the finger's")
+    check(s.handle(.appended([otto])) == .hold, "and what lands waits for it")
+}
+
 // The way-back button, and where a jump leaves the reader
 do {
     var s = reading(); _ = s.handle(.appended([otto]))
