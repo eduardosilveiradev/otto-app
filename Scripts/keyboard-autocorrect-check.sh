@@ -7,7 +7,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 T=$(mktemp -d)
 cp OttoKeyboard/words-*.txt "$T/"
-{ echo 'import AppKit'
+{ echo 'import AppKit'; echo 'import NaturalLanguage'
   cat <<'SWIFT'
 final class UITextChecker {
     func rangeOfMisspelledWord(in s: String, range: NSRange, startingAt: Int, wrap: Bool, language: String) -> NSRange {
