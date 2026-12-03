@@ -262,7 +262,7 @@ final class OttoStore {
     func showHelpers(_ list: [Helper]) {
         // Animated here rather than by the thread: its modifier chain is already all the type checker will take.
         // Rows coming, going or wrapping to a new step move the bubble's height, and the thread with it.
-        withAnimation(UIAccessibility.isReduceMotionEnabled ? nil : .spring(response: 0.3, dampingFraction: 0.8)) { helpers = Helper.shown(list, at: .now) }
+        withAnimation(UIAccessibility.isReduceMotionEnabled ? nil : ThreadScroller.follow) { helpers = Helper.shown(list, at: .now) }
         helperSweep?.cancel()
         guard let next = helpers.compactMap(\.leavesAt).min() else { return }
         helperSweep = Task { [weak self] in
@@ -330,6 +330,8 @@ final class OttoStore {
     /// A contact-card page a door asked for ("Packages", from the Arriving today widget): Otto's thread opens the
     /// card and the card goes to the page, taking it once (DetailsView).
     var openPage: String?
+    /// A notification for one of Otto's messages was tapped: the thread opens on it (its wire id).
+    var landOn: String?
     /// A person tapped in iPhone Search, by name: the contact card opens on their page, and clears it.
     var openPerson: String?
     /// Memories you asked Otto to forget from their page, marked on their rows while they're still listed.
@@ -370,7 +372,7 @@ final class OttoStore {
     var connected = false
     /// The message a swipe picked to answer; the composer shows it until you send or cancel.
     var replyingTo: Message.ID?
-    #if DEBUG
+    #if DEBUG || SCROLLLAB
     /// `-scriptDemo` types through these, so the real composer shows the words going in.
     var demoDraft: String?
     var demoFocus = false
@@ -869,9 +871,6 @@ final class OttoStore {
                     try? await Task.sleep(for: .seconds(2)); send("test send")
                 }
             }
-            // `-shiftLab`: every thing that can move the thread, one at a time, two seconds apart,
-            // to record and look for jumps. Each step prints "LAB <seconds> <what>".
-            if ProcessInfo.processInfo.arguments.contains("-shiftLab") { Task { await shiftLab() } }
         }
         // `-e2eSend <text>` / `-e2eTapLast`: once connected, send a message or tap the newest button,
         // through the real paths, for the delivery tests against a throwaway server.
@@ -1205,31 +1204,6 @@ final class OttoStore {
     /// `-scriptDemo`: one continuous session, recorded from the simulator for the launch film.
     /// Everything goes straight into the thread, never through the backend, so the mock's
     /// canned "(mock) …" replies can't appear. Timings are tuned for a ~40 s take.
-    private func shiftLab() async {
-        let t0 = Date.now
-        func step(_ what: String, _ f: () -> Void) async {
-            try? await Task.sleep(for: .seconds(2))
-            print(String(format: "LAB %.2f %@", Date.now.timeIntervalSince(t0), what)); fflush(stdout)
-            f()
-        }
-        await step("keyboard open") { demoFocus = true }
-        await step("send") { send("one") }
-        await step("typing on") { ottoTyping = true; ottoStatus = "Reading" }
-        await step("status change") { ottoStatus = "Searching mail for the receipt" }
-        await step("todos appear") { ottoTodos = [TodoItem(text: "Find the receipt", status: .completed), TodoItem(text: "Log it", status: .in_progress), TodoItem(text: "Tell them", status: .pending)] }
-        await step("otto message while typing") { messages.append(Message(from: .otto, text: "found it, €17 at lux")) }
-        await step("second otto message while typing") { messages.append(Message(from: .otto, text: "logged")) }
-        await step("todos cleared") { ottoTodos = [] }
-        await step("typing off") { ottoTyping = false; ottoStatus = nil }
-        await step("reaction on mine") { if let m = messages.last(where: { $0.from == .me }) { react("❤️", on: m.id) } }
-        await step("read receipt") { if let i = messages.lastIndex(where: { $0.from == .me }) { messages[i].read = true } }
-        await step("keyboard close") { demoFocus = false }
-        await step("otto message, idle") { messages.append(Message(from: .otto, text: "anything else?")) }
-        await step("typing on, idle") { ottoTyping = true; ottoStatus = "Thinking" }
-        await step("otto message replaces dots") { ottoTyping = false; ottoStatus = nil; messages.append(Message(from: .otto, text: "done")) }
-        await step("end") {}
-    }
-
     private func scriptDemo() async {
         func wait(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
         func type(_ text: String) async {

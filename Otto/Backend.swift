@@ -71,7 +71,7 @@ struct ActionButton: Identifiable, Hashable, Codable {
     var copy: String? = nil
 }
 
-struct Message: Identifiable, Codable {
+struct Message: Identifiable, Codable, Equatable {
     var id = UUID()
     let from: Sender
     var text: String

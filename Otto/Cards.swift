@@ -6,7 +6,7 @@ import Charts
 // card from a newer server (a block type this build doesn't know, a field it can't read)
 // loses that block, never the message.
 
-struct Card: Codable {
+struct Card: Codable, Equatable {
     var title: String?
     var blocks: [Block]
     var actions: [ActionButton]?
@@ -24,19 +24,19 @@ struct Card: Codable {
     var shown: [Block] { Array(blocks.filter { if case .unknown = $0 { false } else { true } }.prefix(12)) }
 }
 
-enum Block: Codable {
-    struct Stat: Codable { var value: String; var label: String?; var delta: String?; var tone: String? }
-    struct ListItem: Codable { var title: String; var detail: String?; var trailing: String?; var icon: String? }
-    struct Table: Codable { var columns: [String]; var rows: [[String]] }
-    struct Bar: Codable { var label: String; var value: Double }
-    struct Bars: Codable { var items: [Bar]; var unit: String? }
-    struct Sparkline: Codable { var values: [Double]; var label: String? }
-    struct Progress: Codable { var value: Double; var label: String; var detail: String? }
-    struct Moment: Codable { var time: String; var title: String; var detail: String?; var done: Bool? }
-    struct Pair: Codable { var key: String; var value: String }
-    struct Check: Codable { var text: String; var done: Bool }
-    struct Picture: Codable { var file: String?; var url: String?; var alt: String }
-    struct Words: Codable { var text: String; var style: String? }
+enum Block: Codable, Equatable {
+    struct Stat: Codable, Equatable { var value: String; var label: String?; var delta: String?; var tone: String? }
+    struct ListItem: Codable, Equatable { var title: String; var detail: String?; var trailing: String?; var icon: String? }
+    struct Table: Codable, Equatable { var columns: [String]; var rows: [[String]] }
+    struct Bar: Codable, Equatable { var label: String; var value: Double }
+    struct Bars: Codable, Equatable { var items: [Bar]; var unit: String? }
+    struct Sparkline: Codable, Equatable { var values: [Double]; var label: String? }
+    struct Progress: Codable, Equatable { var value: Double; var label: String; var detail: String? }
+    struct Moment: Codable, Equatable { var time: String; var title: String; var detail: String?; var done: Bool? }
+    struct Pair: Codable, Equatable { var key: String; var value: String }
+    struct Check: Codable, Equatable { var text: String; var done: Bool }
+    struct Picture: Codable, Equatable { var file: String?; var url: String?; var alt: String }
+    struct Words: Codable, Equatable { var text: String; var style: String? }
     struct Items<T: Codable>: Codable { var items: [T] }
 
     case stat(Stat), list([ListItem]), table(Table), bars(Bars), sparkline(Sparkline), progress(Progress)
