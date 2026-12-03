@@ -13,6 +13,8 @@ launch() { xcrun simctl terminate "$DEV" $ID >/dev/null 2>&1; sleep 1; xcrun sim
 alive() { local l; l=$(xcrun simctl spawn "$DEV" launchctl list 2>/dev/null); [[ "$l" == *"UIKitApplication:$ID"* ]]; }
 if [ "$WHAT" != todos ]; then
   for s in pip-empty pip-short pip-long group-empty group-short group-long; do
+    # From nothing: the app keeps each thread it has opened (Pips.swift), so a shorter run's messages would show too.
+    xcrun simctl terminate "$DEV" $ID >/dev/null 2>&1; rm -rf "$(xcrun simctl get_app_container "$DEV" $ID data)/Library/Application Support/"pips-*
     launch -pipsFixture -pipsScreen $s; sleep 6
     xcrun simctl io "$DEV" screenshot "$OUT/$s.png" >/dev/null 2>&1
     if alive; then echo "PASS $s open, running"; else echo "FAIL $s: not running"; FAIL=1; fi

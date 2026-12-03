@@ -238,7 +238,7 @@ enum PipFixture {
     private static func thread(_ id: String) -> [ConversationMessage] {
         if let (open, size) = sized, open == id {
             let n = ["empty": 0, "short": 4, "long": 200][size]!, who = id == "code" ? ["code", "user"] : ["planner", "user", "inbox", "otto"]
-            return (0..<n).map { say("n\($0)", id, who[$0 % who.count], "Message \($0 + 1) of \(n).", Date.now.addingTimeInterval(Double($0 - n) * 90).formatted(.iso8601)) }
+            return (0..<n).map { say("\(size)\($0)", id, who[$0 % who.count], "Message \($0 + 1) of \(n).", Date.now.addingTimeInterval(Double($0 - n) * 90).formatted(.iso8601)) }
         }
         let h = histories[id] ?? []
         guard screen == "jump", let last = h.last else { return h }
