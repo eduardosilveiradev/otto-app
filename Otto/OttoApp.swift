@@ -408,7 +408,7 @@ final class OttoStore {
         dotsLater = Task { [weak self] in
             try? await Task.sleep(for: .seconds(left))
             guard !Task.isCancelled, let self, !serverComposing, heldBack == nil else { return }
-            ottoComposing = false
+            doneComposing()   // and a "typing off" held for a message that never came goes through
         }
     }
 
