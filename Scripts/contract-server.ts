@@ -15,7 +15,12 @@
  *   curl -X POST 'localhost:<port>/test/settle?id=a-cal'     settle it as the Mac would
  *   add &quiet=1 to either to send no socket frame, so only GET /app/approvals can tell the phone
  *   curl -X POST 'localhost:<port>/test/browser'             show a page Otto is stuck on, that it will hand over
- *   curl -X POST 'localhost:<port>/test/working'             Otto starts a turn ("Reading your mail"): the bubble that Stop is on
+ *   curl -X POST 'localhost:<port>/test/working'             Otto starts a turn ("Reading your mail"): the header that Stop is on
+ *   curl -X POST 'localhost:<port>/test/turn?todos=9&bubbles=1'  a whole turn as otto-core sends it (PR #298): steps with their
+ *                                                            `short`, the list ticked through, then the `composing` span
+ *                                                            around the reply's bubbles (&compose= or COMPOSE_MS ms before
+ *                                                            each, 900; 0 for a span of a few ms). `old` sends no `short` and no `composing`.
+ *                                                            TURN_ON_SEND=<todos> plays one for every message you send.
  *
  * Talk (otto-core's otto/talk.ts), unless `old`: talk.start is answered, the turn's audio is taken and dropped, and
  * talk.end gets a transcript, then an answer whose voice is the WAV clips in TALK_CLIPS (a folder of s<sentence>-<n>.wav,
@@ -78,6 +83,31 @@ function takeIn(id: string, how: string): boolean {
   return true
 }
 /** Otto's answer as a thread message, to whoever is connected and to history. */
+const turnSteps: [string, string][] = [['Reading ShareViewController.swift', 'Reading ShareViewController'], ['Searching for "pendingShare"', 'Searching the code'],
+  ['Editing ShareInbox.swift', 'Editing ShareInbox'], ['Writing ShareInboxTests.swift', 'Writing the tests'], ['Running the full test suite', 'Running the tests'],
+  ['Building Otto for iPhone', 'Building for iPhone'], ['Opening a pull request', 'Opening a pull request']]
+const turnTodos = ['Read the share-sheet code', 'Find where shares get dropped', 'Echo shares to the open app', 'Keep the share as a draft when the app is closed',
+  'Add a test for a share with two photos', 'Run the full test suite', 'Build for the phone', 'Try it with a real share', 'Open the pull request']
+async function turn(todos: number, bubbles: number, compose = Number(process.env.COMPOSE_MS ?? 900)) {
+  const all = (f: object) => { log('send', JSON.stringify(f).slice(0, 120)); for (const ws of sockets) ws.send(JSON.stringify(f)) }
+  const wait = (ms: number) => new Promise(r => setTimeout(r, ms))
+  const step = (i: number) => { const [text, short] = turnSteps[i % turnSteps.length]; all(old ? { type: 'status', text } : { type: 'status', text, short }) }
+  const items = Array.from({ length: todos }, (_, i) => turnTodos[i % turnTodos.length] + (i >= turnTodos.length ? ` (${i + 1})` : ''))
+  const list = (at: number) => items.map((text, j) => ({ text, status: j < at ? 'completed' : j === at ? 'in_progress' : 'pending' }))
+  all({ type: 'typing', on: true }); step(0); await wait(1500)
+  for (let i = 0; i < todos; i++) { all({ type: 'todos', items: list(i) }); await wait(500); step(i + 1); await wait(900) }
+  if (todos) { all({ type: 'todos', items: list(todos) }); await wait(700) }
+  if (!old) all({ type: 'composing', on: true })
+  await wait(compose)
+  for (let b = 0; b < bubbles; b++) {
+    const m = { type: 'message', id: crypto.randomUUID().slice(0, 8), text: b ? 'and the tests pass.' : 'done: shares now reach the open app.', ts: new Date().toISOString() }
+    rows.push({ dir: 'out', ...m }); all(m)
+    if (b + 1 < bubbles) await wait(compose)
+  }
+  if (!old) all({ type: 'composing', on: false })
+  all({ type: 'typing', on: false }); all({ type: 'todos', items: [] })
+}
+
 function answer(to: string) {
   const m = { type: 'message', id: crypto.randomUUID().slice(0, 8), text: answerText, ts: new Date().toISOString(), voice: null, reply_to: to }
   log('answer as a message to', to)
@@ -180,6 +210,7 @@ Bun.serve({
     if (p === '/app/settings') return Response.json({ toggles: [] })
     if (old) return new Response('not found', { status: 404 })
     if (p === '/app/approvals') return Response.json([...approvals.values()])
+    if (p === '/test/turn') { void turn(Number(u.searchParams.get('todos') ?? 9), Number(u.searchParams.get('bubbles') ?? 1), Number(u.searchParams.get('compose') ?? process.env.COMPOSE_MS ?? 900)); return Response.json({ ok: true }) }
     if (p === '/test/working') { for (const ws of sockets) { ws.send(JSON.stringify({ type: 'typing', on: true })); ws.send(JSON.stringify({ type: 'status', text: 'Reading your mail' })) }; return Response.json({ ok: true }) }
     if (p === '/test/browser') { browsing = true; held = false; for (const ws of sockets) ws.send(browserFrame()); return Response.json({ ok: true }) }
     if (p === '/app/browser/hold') { held = (await req.json() as { hold: boolean }).hold === true; for (const ws of sockets) ws.send(browserFrame()); return Response.json({ held }) }
@@ -253,7 +284,10 @@ Bun.serve({
           return
         }
         if (f.type === 'approval_alerted') { alerted.add(f.id); return }
-        if (f.type === 'message' && typeof f.id === 'string') rows.push({ dir: 'in', text: f.text ?? '', ts: new Date().toISOString(), id: f.id })
+        if (f.type === 'message' && typeof f.id === 'string') {
+          rows.push({ dir: 'in', text: f.text ?? '', ts: new Date().toISOString(), id: f.id })
+          if (process.env.TURN_ON_SEND) setTimeout(() => void turn(Number(process.env.TURN_ON_SEND), 1), 600)
+        }
         if (f.type === 'stop') {
           // The turn ends: typing off, and a word in the thread about where it got to.
           for (const s of sockets) { s.send(JSON.stringify({ type: 'typing', on: false })); s.send(JSON.stringify({ type: 'todos', items: [] })) }

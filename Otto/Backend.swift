@@ -261,7 +261,8 @@ protocol OttoBackend: AnyObject {
     /// Otto's tapbacks: (wireID of the message, emoji).
     var reactions: AsyncStream<(String, String)> { get }
     /// What Otto is doing right now ("Reading ChatView.swift"), while a reply is on its way.
-    var statuses: AsyncStream<String> { get }
+    /// `short` is the same step in at most four words, for the header; nil from an older server.
+    var statuses: AsyncStream<(String, String?)> { get }
     /// Otto's to-do list for the reply on its way, whole each time; empty when it's over.
     var todoLists: AsyncStream<[TodoItem]> { get }
     /// Otto's open to-dos (pending, in progress) between turns too, whole each time; empty when none.
@@ -273,6 +274,8 @@ protocol OttoBackend: AnyObject {
     var desktopSync: DesktopSync? { get }
     /// Whether Otto is working on something you sent, as the server sees it.
     var typing: AsyncStream<Bool> { get }
+    /// Otto's reply tool is writing a message for the app (one span for several bubbles): the typing dots.
+    var composing: AsyncStream<Bool> { get }
     /// Approval screens the server raised, and ones it settled or dropped.
     var approvalUpdates: AsyncStream<ApprovalUpdate> { get }
     /// A reply's voice, landing after its text: (wireID, the clip, or nil when none is coming).
@@ -390,6 +393,7 @@ extension OttoBackend {
     func gate() async -> GateReply? { nil }
     func stamps() async -> StampsReply? { nil }
     var typing: AsyncStream<Bool> { AsyncStream { _ in } }
+    var composing: AsyncStream<Bool> { AsyncStream { _ in } }
     var approvalUpdates: AsyncStream<ApprovalUpdate> { AsyncStream { _ in } }
     func decide(approval id: String, approve: Bool, scope: ApprovalScope) async -> ApprovalOutcome { .done }
     func pendingApprovals(background: Bool) async -> [ApprovalRequest]? { nil }
@@ -437,7 +441,7 @@ final class MockBackend: OttoBackend {
     let connections = 0
     let incoming: AsyncStream<Message>
     let reactions = AsyncStream<(String, String)> { _ in }
-    let statuses = AsyncStream<String> { _ in }
+    let statuses = AsyncStream<(String, String?)> { _ in }
     let todoLists = AsyncStream<[TodoItem]> { _ in }
     let reads = AsyncStream<[String]> { _ in }
     private let out: AsyncStream<Message>.Continuation

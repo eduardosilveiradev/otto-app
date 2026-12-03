@@ -427,19 +427,29 @@ struct HeaderTitle<Face: View>: View {
     let name: String
     /// A line under the name, for something true of the whole conversation (the Mac out of reach).
     var status: String? = nil
+    /// What Otto is doing, in a few words: in the name's place while it works, one line, cut at the end.
+    var step: String? = nil
     @ViewBuilder let face: () -> Face
+    @Environment(\.accessibilityReduceMotion) private var still
 
     var body: some View {
         VStack(spacing: -6) {
             VStack(spacing: -6) {
                 face()
                 HStack(spacing: 4) {
-                    Text(name).font(size: 15, weight: .semibold, relativeTo: .subheadline).lineLimit(1)
+                    // The same view, re-texted: name to step and step to step roll letter by letter, as the step
+                    // line in the thinking bubble did. One line at the name's size, so the bar never changes height.
+                    Text(step ?? name).font(size: 15, weight: .semibold, relativeTo: .subheadline).lineLimit(1)
+                        .foregroundStyle(step == nil ? .primary : .secondary)
+                        .contentTransition(still ? .opacity : .numericText())
+                        .accessibilityLabel(name)
+                        .accessibilityValue(step ?? "")
                     Image(systemName: "chevron.right").font(size: 11, weight: .semibold, relativeTo: .caption2).foregroundStyle(.secondary)
                 }
                 .padding(.horizontal, 12).padding(.vertical, 6)
                 .glassEffect(.regular.interactive(), in: .capsule)
                 .frame(maxWidth: 240)
+                .animation(still ? .easeOut(duration: 0.2) : .snappy, value: step)
             }
             // The bar's buttons line up with the face and name, so a status line doesn't drag them down.
             .alignmentGuide(.headerRow) { $0[VerticalAlignment.center] }
