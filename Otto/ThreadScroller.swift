@@ -661,12 +661,15 @@ struct ThreadScrollContainer<Content: View>: UIViewControllerRepresentable {
         c.rows.view = root
         return c
     }
-    /// The thread closed: the rows' callbacks hold the scroller, and the scroller holds the rows' host.
+    /// This container's rows let go (the host's graph too, of what it last drew). If it still has the scroller, the
+    /// thread closed: the rows' callbacks hold the scroller, and the scroller holds the rows' host. A newer container
+    /// that already took the scroller (SwiftUI can make one before it lets go of the old) keeps it as it is.
     static func dismantleUIViewController(_ c: Controller, coordinator: ()) {
+        c.rows.view = AnyView(EmptyView())
+        c.host.rootView = Hosted(rows: Rows())
+        guard c.scroller.view.superview === c.view else { return }
         c.scroller.closed()
         c.host.view.removeFromSuperview()
-        c.rows.view = AnyView(EmptyView())
-        c.host.rootView = Hosted(rows: Rows())   // and the host's graph lets go of what it last drew
     }
     func updateUIViewController(_ c: Controller, context: Context) {
         c.rows.view = root
@@ -705,16 +708,24 @@ struct ThreadScrollContainer<Content: View>: UIViewControllerRepresentable {
             super.init(nibName: nil, bundle: nil)
         }
         required init?(coder: NSCoder) { fatalError() }
-        override func loadView() { view = scroller.view }
+        /// A view of its own with the scroller's inside it, not the scroller's as its view: SwiftUI can make a second
+        /// container for the same thread before it lets go of the first (opening a pip's or a group's thread did), and
+        /// a view belongs to one controller at most (UIKit raised, and the app went down).
+        override func loadView() { view = UIView() }
         override func viewDidLoad() {
             super.viewDidLoad()
             view.backgroundColor = .clear
+            let v = scroller.view
+            v.removeFromSuperview()
+            v.frame = view.bounds
+            v.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            view.addSubview(v)
             host.view.backgroundColor = .clear
             host.safeAreaRegions = []
             addChild(host)
-            scroller.view.host?.removeFromSuperview()
-            scroller.view.addSubview(host.view)
-            scroller.view.host = host.view
+            v.host?.removeFromSuperview()
+            v.addSubview(host.view)
+            v.host = host.view
             host.didMove(toParent: self)
         }
     }
