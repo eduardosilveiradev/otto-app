@@ -537,6 +537,9 @@ struct ChatView: View {
             .padding(.horizontal, 16)
             // Past the composer's 16pt fade, so the newest line ("Will send when back online", "Read") sits clear of it.
             .padding(.bottom, 18)
+            // A finger on the thread (or one just opened): a height change lands at once, so the row held under it
+            // stays exactly still. Asked when the change is made; before the animations below, so it wins.
+            .transaction { if !scroller.springsRows { $0.animation = nil } }
             // A burst (a catch-up) lands in one step rather than sliding the whole thread by all of it.
             // A row going (Otto deleted it) fades and the rest close up; under Reduce Motion a short fade, no spring.
             .animation(follows && thread.animated && !burst ? (still ? .easeOut(duration: 0.2) : ThreadScroller.follow) : nil,
@@ -552,13 +555,13 @@ struct ChatView: View {
             .animation(springy, value: thread.typingStatus)
             .animation(springy, value: rows.map(\.element.reaction))
             // A row whose height changes late (a link's card) grows on the thread's spring while it follows.
-            .environment(\.threadFollows, follows && !still)
+            .environment(\.threadScroller, scroller)
             // Tapping anywhere in the thread puts the keyboard away; buttons still win their own taps.
             .contentShape(.rect)
             .onTapGesture { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
         }
-        // Under the header and the composer, edge to edge: the scroller insets the rows itself.
-        .ignoresSafeArea(.container)
+        // Under the header and the composer: the scroller insets the rows itself. Not the sides (landscape).
+        .ignoresSafeArea(.container, edges: .vertical)
         // After this update's other handlers have run, so they all still see a burst as one.
         .onChange(of: messages.count, initial: true) { _, n in
             if windowTop.flatMap({ id in thread.messages.contains { $0.id == id } }) != true {
@@ -621,7 +624,7 @@ struct ChatView: View {
     private func trim(over extra: Int) {
         let messages = thread.messages
         // At rest only: mid-follow (your send from far up) the rows still on screen would go.
-        guard scroller.pinned, !scroller.springing, messages.count - windowStart(messages) > Self.page + extra else { return }
+        guard scroller.following, !scroller.springing, messages.count - windowStart(messages) > Self.page + extra else { return }
         scroller.trimming = true
         windowTop = messages[messages.count - Self.page].id
     }
@@ -1472,7 +1475,7 @@ private struct Row: View {
     @State private var whyShown = false
     @State private var preview: LPLinkMetadata?
     @Environment(\.openURL) private var openURL
-    @Environment(\.threadFollows) private var follows
+    @Environment(\.threadScroller) private var threadScroller
     private var mine: Bool { message.from == .me }
     private var text: AttributedString { Self.linked(message.text) }
 
@@ -1942,15 +1945,18 @@ private struct Row: View {
             guard let u = Self.previewURL(message) else { preview = nil; return }   // an edit that dropped the link drops its card
             // Late, it changes the row's height: on the thread's spring while the thread follows, so the end
             // stays put; reading up the thread, at once, so the row being read is held exactly.
+            @MainActor func grows() -> Animation? { threadScroller?.springsRows == true && !still ? ThreadScroller.follow : nil }
             let cached = LinkMeta.cached(u)
-            withAnimation(follows ? ThreadScroller.follow : nil) { preview = cached }
-            if cached == nil { let p = await LinkMeta.load(u); withAnimation(follows ? ThreadScroller.follow : nil) { preview = p } }
+            withAnimation(grows()) { preview = cached }
+            if cached == nil { let p = await LinkMeta.load(u); withAnimation(grows()) { preview = p } }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { bubbleWidth = $0 }
         .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
         .padding(mine ? .leading : .trailing, inset)
         .scaleEffect(highlighted && !still ? 1.03 : 1, anchor: mine ? .trailing : .leading)
         .brightness(highlighted ? 0.12 : 0)
+        // Its own: the thread's rows are hosted apart, so the highlight's animation doesn't reach them from outside.
+        .animation(highlighted ? .easeOut(duration: 0.2) : .easeInOut(duration: 0.4), value: highlighted)
         // Swipe right to reply, as in Messages: the row follows the finger, an arrow
         // fills in behind it, and letting go past the mark picks it.
         .offset(x: swipe)

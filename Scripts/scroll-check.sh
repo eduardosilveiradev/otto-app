@@ -254,6 +254,18 @@ do {
     check(s.handle(.coastEnded(distance: 0)) == .hold && !s.pinned, "and a late end of that flick settles nothing")
 }
 
+// A lift past the end (its room kept under the finger after the end came up): back to the end, owed or not
+do {
+    var s = S(); _ = s.handle(.touchBegan)
+    check(s.handle(.touchEnded(coasting: false, distance: -40)) == .follow(animated: true) && s.pinned, "a lift past the end goes back to it")
+    s = reading(); _ = s.handle(.touchBegan)
+    check(s.handle(.touchEnded(coasting: false, distance: -40)) == .follow(animated: true) && s.pinned, "from a reader too")
+    s = S(); _ = s.handle(.touchBegan); _ = s.handle(.touchEnded(coasting: true, distance: -40))
+    check(s.handle(.coastEnded(distance: -40), reduceMotion: true) == .follow(animated: false), "a coast that stops past it, without travel under Reduce Motion")
+    s = S(); _ = s.handle(.touchBegan)
+    check(s.handle(.touchEnded(coasting: false, distance: 0)) == .hold && s.pinned, "a lift right at the end, nothing owed: nothing to do")
+}
+
 // The way-back button, and where a jump leaves the reader
 do {
     var s = reading(); _ = s.handle(.appended([otto]))

@@ -169,7 +169,8 @@ struct ThreadScroll: Equatable {
         pinned = owed == .always || distance <= Self.slack
         if pinned { unread = nil }
         defer { owed = .none }
-        return owed != .none && pinned ? .follow(animated: animated) : .hold
+        // Past the end (the end came up under the finger, and its room was kept so nothing moved): back to it.
+        return pinned && (owed != .none || distance < -0.5) ? .follow(animated: animated) : .hold
     }
 }
 

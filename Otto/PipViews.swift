@@ -708,6 +708,7 @@ struct PipLine: View {
         }
         .background {
             Capsule().fill(Color(.systemFill)).opacity(highlighted ? 1 : 0)
+                .animation(highlighted ? .easeOut(duration: 0.2) : .easeInOut(duration: 0.4), value: highlighted)
                 .padding(.top, afterLine ? 0 : 14).padding(.bottom, 8).padding(.horizontal, 16)
         }
         .task(id: message.handoffID) {
