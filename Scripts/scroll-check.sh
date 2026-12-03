@@ -177,61 +177,28 @@ do {
     check(s.unread == S.Unread(first: "o1", count: 2) && s.showsUnread, "with the control and its count")
 }
 
-// Thinking bubble timing (A1, A2)
+// Thinking bubble timing (A1). A reply doesn't take it down: it lands under it (ThinkingBubble's anchor).
 typealias T = ThinkingShow
 func near(_ a: Double?, _ b: Double?) -> Bool { a == nil && b == nil || (a != nil && b != nil && abs(a! - b!) < 1e-9) }
 do {
     var t = T()
-    check(near(t.update(typing: true, reply: false, now: 0), 0.25) && !t.shown, "waits before showing")
-    check(t.update(typing: false, reply: false, now: 0.12) == nil && !t.shown, "a flicker never shows (A1)")
+    check(near(t.update(typing: true, now: 0), 0.25) && !t.shown, "waits before showing")
+    check(t.update(typing: false, now: 0.12) == nil && !t.shown, "a flicker never shows (A1)")
     for i in 0..<5 {   // the audit's flicker: on 120 ms, every 370 ms
         let at = Double(i) * 0.37
-        _ = t.update(typing: true, reply: false, now: at)
-        _ = t.update(typing: false, reply: false, now: at + 0.12)
+        _ = t.update(typing: true, now: at)
+        _ = t.update(typing: false, now: at + 0.12)
         check(!t.shown, "flicker \(i) stays hidden")
     }
 }
 do {
     var t = T()
-    _ = t.update(typing: true, reply: false, now: 0)
-    check(t.update(typing: true, reply: false, now: 0.25) == nil && t.shown, "shows after the delay")
-    check(near(t.update(typing: false, reply: false, now: 0.5), 1.05) && t.shown, "ends early: stays its minimum")
-    check(t.update(typing: true, reply: false, now: 0.7) == nil && t.shown, "back on inside the minimum: no bounce")
-    check(t.update(typing: false, reply: false, now: 2) == nil && !t.shown, "off after the minimum: goes")
-}
-do {
-    var t = T()
-    _ = t.update(typing: true, reply: false, now: 0); _ = t.update(typing: true, reply: false, now: 0.25)
-    check(near(t.update(typing: true, reply: true, now: 1.5), 2.1) && !t.shown, "a reply takes the bubble's place, even while Otto works on")
-    check(t.update(typing: false, reply: false, now: 1.65) == nil && !t.shown, "typing off just after the reply: never back (A2)")
-    check(t.update(typing: false, reply: false, now: 2.1) == nil && !t.shown, "still hidden at the wake")
-}
-do {
-    var t = T()
-    _ = t.update(typing: true, reply: false, now: 0); _ = t.update(typing: true, reply: false, now: 0.25)
-    _ = t.update(typing: true, reply: true, now: 1.5)
-    check(near(t.update(typing: true, reply: false, now: 1.8), 2.1) && !t.shown, "still working: waits for the reply to settle")
-    check(t.update(typing: true, reply: false, now: 2.1) == nil && t.shown, "then comes back under it")
-}
-do {   // thinking, reply, thinking, reply
-    var t = T(), shows = 0, hides = 0, was = false
-    func step(_ typing: Bool, _ reply: Bool, _ at: Double) {
-        _ = t.update(typing: typing, reply: reply, now: at)
-        if t.shown != was { if t.shown { shows += 1 } else { hides += 1 }; was = t.shown }
-    }
-    step(true, false, 0); step(true, false, 0.25)
-    step(false, true, 1.2)
-    step(true, false, 1.6); step(true, false, 1.85)
-    step(false, true, 2.8)
-    check(shows == 2 && hides == 2 && !t.shown, "two rounds: shown twice, gone twice, nothing in between")
-}
-do {
-    var t = T()
-    _ = t.update(typing: true, reply: false, now: 0)
-    check(t.update(typing: false, reply: true, now: 0.1) == nil && !t.shown, "reply inside the delay: no bubble at all")
-    check(near(t.update(typing: true, reply: false, now: 0.3), 0.7), "thinking right after a reply waits for it to settle")
-    _ = t.update(typing: false, reply: false, now: 0.5)
-    check(near(t.update(typing: true, reply: false, now: 1), 1.25), "a later round waits the usual delay again")
+    _ = t.update(typing: true, now: 0)
+    check(t.update(typing: true, now: 0.25) == nil && t.shown, "shows after the delay")
+    check(near(t.update(typing: false, now: 0.5), 1.05) && t.shown, "ends early: stays its minimum")
+    check(t.update(typing: true, now: 0.7) == nil && t.shown, "back on inside the minimum: no bounce")
+    check(t.update(typing: false, now: 2) == nil && !t.shown, "off after the minimum: goes")
+    check(near(t.update(typing: true, now: 3), 3.25) && !t.shown, "a later round waits the usual delay again")
 }
 
 // The keyboard or the composer moving the end under a finger: owed, like anything else landing then

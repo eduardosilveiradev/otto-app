@@ -446,6 +446,11 @@ final class MockBackend: OttoBackend {
         (incoming, out) = AsyncStream.makeStream()
     }
 
+    #if DEBUG || SCROLLLAB
+    /// The scroll lab: messages of Otto's into the live loop all at once, a burst it takes one at a time.
+    func labSay(_ texts: [String]) { for t in texts { out.yield(Message(from: .otto, text: t)) } }
+    #endif
+
     func react(to id: String, emoji: String) async {}
     func file(_ id: String) async -> Data? {
         #if DEBUG

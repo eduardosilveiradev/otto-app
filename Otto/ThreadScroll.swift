@@ -187,23 +187,20 @@ struct ThreadScroll: Equatable {
     }
 }
 
-/// When the thinking bubble is on screen. Not for a flicker (it waits `delay` before showing), never for less
-/// than `minimum` once it has shown, and when a reply lands it becomes that reply rather than staying under it.
-/// After a reply it comes back no sooner than `again`, so the reply has settled first, and a "typing off" that
-/// trails the reply by a moment (the server's order) never brings it back at all.
+/// When the thinking bubble is on screen: not for a flicker (it waits `delay` before showing), and never for less
+/// than `minimum` once it has shown. A reply doesn't take it down: it lands under the bubble (ThinkingBubble's
+/// anchor), and the bubble goes when Otto stops working.
 struct ThinkingShow: Equatable {
-    static let delay = 0.25, minimum = 0.8, again = 0.6
+    static let delay = 0.25, minimum = 0.8
 
     private(set) var shown = false
     private var since: Double?
     private var wanted: Double?
-    private var replied: Double?
 
-    /// `typing`: what the store says now. `reply`: one of Otto's messages just landed.
-    /// Returns when to ask again (`now` is seconds on any steady clock), or nil when nothing is pending.
-    mutating func update(typing: Bool, reply: Bool, now: Double) -> Double? {
+    /// `typing`: what the store says now. Returns when to ask again (`now` is seconds on any steady clock), or nil
+    /// when nothing is pending.
+    mutating func update(typing: Bool, now: Double) -> Double? {
         let eps = 1e-9
-        if reply { shown = false; since = nil; replied = now; wanted = nil }
         guard typing else {
             wanted = nil
             guard shown, let since else { return nil }
@@ -213,7 +210,7 @@ struct ThinkingShow: Equatable {
         if shown { return nil }
         let from = wanted ?? now
         wanted = from
-        let at = max(from + Self.delay, (replied ?? -.infinity) + Self.again)
+        let at = from + Self.delay
         if now >= at - eps { shown = true; since = now; wanted = nil; return nil }
         return at
     }

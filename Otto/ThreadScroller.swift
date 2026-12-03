@@ -147,8 +147,10 @@ import SwiftUI
     /// Room past the end kept while a finger is down: the end came up under it (the bubble gone, a reply shorter
     /// than it), or a collapse was still springing when it landed. Taken back when the finger lets go.
     @ObservationIgnored private var heldRoom: CGFloat = 0
-    /// Your message Otto is answering, while the answer could still take it out of view (see `parkGoal`).
+    /// Your message Otto is answering, and the first row of the answer, until the thread's new height has come in
+    /// (see `parkGoal`).
     @ObservationIgnored private var answering: String?
+    @ObservationIgnored private var answer: String?
     /// Stopped for a long answer: the way back shows however little is left below.
     @ObservationIgnored private var parked = false
     /// Between the header and your message, parked: 8 pt, or less when following had already taken it closer (a park
@@ -181,9 +183,20 @@ import SwiftUI
         var springs = false
         // Otto's answer would take your message up out of view: the thread stops with it at the top instead (under
         // Reduce Motion too, landing there without travel).
-        let park = follows && !first && !instant && !trimming && CACurrentMediaTime() >= reflowing
-            ? answering.flatMap { id in rows[id].flatMap { parkGoal($0, from: y0) }.map { (id, $0) } } : nil
-        if case let (id, g)? = park { answering = nil; parkedGap = rows[id].map { $0.minY - view.contentInset.top - g } ?? Self.parkGap }
+        var park: (id: String, goal: CGFloat)?
+        if follows, !first, !instant, !trimming, CACurrentMediaTime() >= reflowing {
+            // Your message in view decides, once; out of view already (a tall thinking bubble pushed it up), the
+            // answer's own start does, when it's laid out (here, or in `row`).
+            if let id = answering, let r = rows[id], r.minY >= y0 + view.contentInset.top - 0.5 {
+                park = parkGoal(r, from: y0).map { (id, $0) }
+                answer = nil
+            } else if let id = answer, let r = rows[id] {
+                park = parkGoal(r, from: y0).map { (id, $0) }
+                answer = nil
+            }
+            answering = nil
+        }
+        if let park { parkedGap = rows[park.id].map { $0.minY - view.contentInset.top - park.goal } ?? Self.parkGap }
         if park == nil, follows, !glues, abs(maxOffset - before) > 0.01 {
             // The end moved: what's on screen stays put this frame, and the spring takes it from there. It's linear,
             // so a second bubble landing mid-flight just adds its distance: one continuous motion. From rest, it
@@ -208,7 +221,7 @@ import SwiftUI
             if !trimming { rest() }   // a catch-up or a history load: at rest at the end already
         }
         if springs { set(y0); run() }
-        if case let (id, _)? = park { handle(.answerOverflowed(id)) }
+        if let park { handle(.answerOverflowed(park.id)) }
         trimming = false
         instant = false
         updateVisibility()
@@ -233,13 +246,21 @@ import SwiftUI
     func row(_ id: String, _ frame: CGRect) {
         let old = rows[id]
         rows[id] = frame
+        // The answer laid out after the thread's new height came in, with your message already out of view.
+        if id == answer, old == nil {
+            answer = nil
+            if following, isEnd, let g = parkGoal(frame, from: view.contentOffset.y) {
+                parkedGap = frame.minY - view.contentInset.top - g
+                handle(.answerOverflowed(id))
+            }
+        }
         if let a = anchor, a.id == id, !(brain.pinned && brain.touch == .none), abs(frame.minY - a.top) > 0.01 {
             set(view.contentOffset.y + frame.minY - a.top, holding: true)
             anchor = (id, frame.minY, a.share)
         }
         // A jump under way re-aims from where the thread is now: its row moved (a card loading between), or the row
         // being read did and was held. Otherwise that change would land in one frame.
-        if case .row? = target, link != nil, let t = target, let g = goal(t) { left = g - view.contentOffset.y }
+        if aimsAtRow, link != nil, let t = target, let g = goal(t) { left = g - view.contentOffset.y }
         // A jump waiting for its row (not before the thread has a height: its goal would be clamped to the top).
         if case .row(let t) = target, t == id, old == nil, contentHeight > 0 { follow(.row(id)) }
         if id == watch { updateVisibility() }
@@ -266,7 +287,7 @@ import SwiftUI
         default:
             // Not pinned: the same messages stay above the composer. A jump under way re-aims from there.
             if brain.touch == .none { set(min(maxOffset, max(minOffset, y0 + c - old)), holding: true) }
-            if case .row? = target, link != nil, let t = target, let g = goal(t) { left = g - view.contentOffset.y }
+            if aimsAtRow, link != nil, let t = target, let g = goal(t) { left = g - view.contentOffset.y }
         }
         updateVisibility()
     }
@@ -283,9 +304,11 @@ import SwiftUI
 
     // MARK: Events
 
-    /// `answering`: your message Otto's new rows answer (the last of yours, with only Otto's after it).
-    func appended(_ rows: [ThreadScroll.Row], answering: String?) {
+    /// `answering`: your message Otto's new rows answer (your last, sent from here, with only Otto's after it);
+    /// `answer`: the first of them.
+    func appended(_ rows: [ThreadScroll.Row], answering: String?, answer: String?) {
         self.answering = answering
+        self.answer = answering == nil ? nil : answer
         handle(.appended(rows))
     }
     func endChanged() { handle(.endChanged) }
@@ -333,6 +356,8 @@ import SwiftUI
         set(maxOffset - (target == nil ? 0 : left))
     }
     private var isEnd: Bool { if case .end = target { true } else { false } }
+    /// Under way to a row (a jump, or a park): re-aimed from where the thread is when that row or the cover moves.
+    private var aimsAtRow: Bool { switch target { case .row?, .top?: true; default: false } }
 
     // MARK: The spring
 
@@ -725,23 +750,22 @@ extension View {
     @ObservationIgnored private var wake: Task<Void, Never>?
     @ObservationIgnored private var dots = false
     /// The reply that took the dots' place, and the height of the rows it replaced (the dots', and the bubble's
-    /// when it goes in the same update): it grows out of the dots with its bottom edge where theirs was.
+    /// when Otto stops working in the same update): it grows out of the dots with its bottom edge where theirs was.
     @ObservationIgnored private(set) var morph: (id: UUID, from: CGFloat)?
+    /// The message the bubble shows under: the newest when it came up. What lands while it shows goes below it, so
+    /// the bubble (and the to-dos in it) stays where it is while the dots and the replies come in under it.
+    @ObservationIgnored private(set) var anchor: UUID?
 
     /// Whether the bubble is on screen. `newest`: Otto's newest message; a newer one is a reply landing (the one
-    /// before a deleted message isn't). `height`: the bubble's laid-out height, while it shows. `composing` and
-    /// `dotsHeight`: the dots, and their row's height.
-    func visible(typing: Bool, composing: Bool, newest m: Message?, height: CGFloat?, dotsHeight: CGFloat?, fits: (Message) -> Bool) -> Bool {
+    /// before a deleted message isn't). `last`: the thread's last message. `height`: the bubble's laid-out height,
+    /// while it shows. `composing` and `dotsHeight`: the dots, and their row's height.
+    func visible(typing: Bool, composing: Bool, newest m: Message?, last: UUID?, height: CGFloat?, dotsHeight: CGFloat?,
+                 fits: (Message) -> Bool) -> Bool {
         _ = tick
         let reply = primed && m.map { $0.id != newest?.id && $0.date >= newest?.date ?? .distantPast } == true
-        // Only an answer that fits grows out of the dots: a taller one stops the thread with your message at the top
-        // (ThreadScroller.parkGoal) and fades in under it, as in ChatGPT.
-        if reply, dots, !composing, let m, fits(m), let dotsHeight { morph = (m.id, dotsHeight + (show.shown ? height ?? 0 : 0)) }
-        dots = composing
-        newest = m.map { ($0.id, $0.date) }
-        primed = true
+        let was = show.shown
         let now = CACurrentMediaTime()
-        if let at = show.update(typing: typing, reply: reply, now: now) {
+        if let at = show.update(typing: typing, now: now) {
             wake?.cancel()
             wake = Task { [weak self] in
                 try? await Task.sleep(for: .seconds(max(0, at - now)))
@@ -749,6 +773,16 @@ extension View {
                 self?.tick += 1
             }
         }
+        // Only an answer that fits grows out of the dots: a taller one stops the thread with your message at the top
+        // (ThreadScroller.parkGoal) and fades in under it, as in ChatGPT.
+        if reply, dots, !composing, let m, fits(m), let dotsHeight {
+            morph = (m.id, dotsHeight + (was && !show.shown ? height ?? 0 : 0))   // the bubble goes too only if Otto stopped at once
+        }
+        if show.shown, !was { anchor = last }
+        if !show.shown { anchor = nil }
+        dots = composing
+        newest = m.map { ($0.id, $0.date) }
+        primed = true
         return show.shown
     }
 }

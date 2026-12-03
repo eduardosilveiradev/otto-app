@@ -352,20 +352,36 @@ final class OttoStore {
     @ObservationIgnored private var serverTyping = false
     /// An "off" heard while a message's dots show, kept for when the message lands.
     @ObservationIgnored private var typingOffHeld = false
+    /// The message the dots' stand-in holds back (the live loop), so an edit or a deletion that comes meanwhile
+    /// still reaches it.
+    @ObservationIgnored private var heldBack: Message?
+
+    /// A "typing off" waiting for a message to finish growing in (`doneComposing`).
+    @ObservationIgnored private var typingOffLater: Task<Void, Never>?
+
+    /// The message the dots were for has landed: they go. A "typing off" heard meanwhile, or guessed from the message
+    /// (`guessOff`, an older server), takes the thinking bubble down only once the message has grown into place, so the
+    /// bubble above it stays where it is while it grows.
+    func doneComposing(guessOff: Bool = false) {
+        ottoComposing = false
+        guard typingOffHeld || guessOff else { return }
+        typingOffHeld = false
+        typingOffLater?.cancel()
+        typingOffLater = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(0.5))
+            guard !Task.isCancelled else { return }
+            self?.ottoTyping = false
+        }
+    }
 
     /// The server's word on the thinking bubble. An "off" while the dots show waits for the message: the server sends
     /// it just after the message, which the dots' stand-in holds back (the live loop), and taken in first it took the
     /// bubble down under the dots, a moment before the message took its place.
-    /// The message the dots were for has landed: they go, and an "off" heard meanwhile is taken in with it.
-    func doneComposing() {
-        ottoComposing = false
-        if typingOffHeld { typingOffHeld = false; ottoTyping = false }
-    }
-
     func heardTyping(_ on: Bool) {
         serverTyping = true
         typingOffHeld = !on && ottoComposing
         guard !typingOffHeld else { return }
+        if on { typingOffLater?.cancel() }
         ottoTyping = on
         if on { reconcileVoiceDelivery(); armTypingTimeout() }
     }
@@ -973,9 +989,9 @@ final class OttoStore {
         if ProcessInfo.processInfo.arguments.contains("-helpersCheck") { HelpersCheck.run() }
         // `-searchCheck`: the drawer's search filter (Pips.swift).
         if ProcessInfo.processInfo.arguments.contains("-searchCheck") { PipSearchCheck.run() }
-        #endif
         // `-composing`: Otto writing a message that never lands, for the dots.
         if ProcessInfo.processInfo.arguments.contains("-composing") { ottoComposing = true }
+        #endif
         // `-thinking`: Otto stuck mid-reply, for the typing avatar.
         if ProcessInfo.processInfo.arguments.contains("-thinking") { ottoTyping = true; ottoStatus = UserDefaults.standard.string(forKey: "thinkingStatus") ?? "Reading ChatView.swift"
             if ProcessInfo.processInfo.arguments.contains("-todos") {
@@ -1098,6 +1114,7 @@ final class OttoStore {
         }
         Task {
             for await (id, audio) in backend.voices {
+                if heldBack?.wireID == id { heldBack?.audio = audio; heldBack?.isVoice = audio != nil }
                 guard let i = messages.firstIndex(where: { $0.wireID == id }) else { continue }
                 messages[i].audio = audio
                 messages[i].isVoice = audio != nil
@@ -1112,6 +1129,7 @@ final class OttoStore {
         }
         Task {
             for await (id, text) in backend.edits {
+                if heldBack?.wireID == id { heldBack?.text = text; heldBack?.otp = nil }
                 if let i = messages.firstIndex(where: { $0.wireID == id }) {
                     if let o = messages[i].otp { KeyboardCode.clear(o.code) }
                     messages[i].text = text; messages[i].otp = nil
@@ -1119,7 +1137,12 @@ final class OttoStore {
                 if otpDrawer?.wireID == id { otpDrawer = nil }
             }
         }
-        Task { for await id in backend.deletes { drop([id]) } }
+        Task {
+            for await id in backend.deletes {
+                if heldBack?.wireID == id { heldBack = nil }
+                drop([id])
+            }
+        }
         Task {
             for await (id, emoji) in backend.reactions {
                 // A tapback can be Otto's whole answer, so it ends the typing dots too.
@@ -1130,16 +1153,30 @@ final class OttoStore {
                 }
             }
         }
-        for await m in backend.incoming {
+        var landed = ContinuousClock.now - .seconds(1)
+        for await incoming in backend.incoming {
+            var m = incoming
             // STAND-IN for the server's composing signal (see `ottoComposing`): a new message of Otto's, with the
             // thread on screen, first shows the dots for a moment, then lands in the update that ends them. Later
-            // messages wait their turn behind it, so each one of a burst gets its own. Delete once the server sends it.
+            // messages wait their turn behind it, each with its own dots after a beat (so the last one's growth and
+            // the next dots are drawn apart). Held back meanwhile, an edit or deletion still reaches it (`heldBack`).
+            // Delete once the server sends the signal.
+            var composed = false
             if foreground, animated, m.from == .otto, !m.text.isEmpty, !messages.contains(where: { $0.wireID == m.wireID }) {
+                if ContinuousClock.now - landed < .seconds(0.3) { try? await Task.sleep(for: .seconds(0.2)) }
+                heldBack = m
                 ottoComposing = true
                 try? await Task.sleep(for: .seconds(0.6))
+                guard let held = heldBack else { doneComposing(); continue }   // deleted meanwhile
+                m = held
+                heldBack = nil
+                composed = true
             }
-            defer { doneComposing() }
-            if !serverTyping && m.from == .otto { ottoTyping = false }
+            defer {
+                if composed { doneComposing(guessOff: !serverTyping) }
+                landed = ContinuousClock.now
+            }
+            if !composed, !serverTyping, m.from == .otto { ottoTyping = false }
             // VoiceOver: a reply that lands while the app is in front is read out, as Messages reads a new message.
             if foreground, animated, m.from == .otto, !m.text.isEmpty, UIAccessibility.isVoiceOverRunning {
                 AccessibilityNotification.Announcement("Otto: \(m.text.prefix(300))").post()

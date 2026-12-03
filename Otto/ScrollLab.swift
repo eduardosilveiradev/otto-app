@@ -140,27 +140,58 @@ import SwiftUI
             }
             await l.step("rest", after: 1.2) { l.expect(l.scroller.pinned && abs(l.scroller.distance) < 0.5, "at the end, pinned") }
         },
-        // The dots open under Otto's to-do bubble, which stays exactly where it is; the answer then takes the place of
-        // both (the bubble comes back under it if Otto keeps working: ThinkingShow).
+        // The dots open under Otto's to-do bubble and the answer grows out of them, under it, while Otto works on: the
+        // bubble stays where it is against the message it came up under (on screen it moves only with the thread).
+        // Then Otto stops and it goes.
         "composeunder": { l in
+            let above = l.store.messages.last!.id.uuidString
+            @MainActor func gap() -> CGFloat? {
+                guard let b = l.scroller.labFrame("typing"), let a = l.scroller.labFrame(above) else { return nil }
+                return b.minY - a.maxY
+            }
             await l.step("thinking on", after: 1) {
-                l.store.ottoTyping = true; l.store.ottoStatus = "Checking"
+                l.store.heardTyping(true); l.store.ottoStatus = "Checking"
                 l.store.ottoTodos = [TodoItem(text: "Find the receipt", status: .completed), TodoItem(text: "Reply", status: .in_progress)]
             }
             await l.step("dots", after: 1.2) { l.store.ottoComposing = true }
-            let before = l.scroller.labFrame("typing")
-            await l.step("dots open", after: 0.8) {
-                let now = l.scroller.labFrame("typing")
-                l.expect(before != nil && now == before, "the to-do bubble held (\(String(describing: before)) then \(String(describing: now)))")
+            let before = gap()
+            await l.step("dots open", after: 0.8) { l.expect(before != nil && gap() == before, "the to-do bubble held over the dots") }
+            await l.step("reply out of them", after: 0.1) { l.otto("found it, 17 euro"); l.store.doneComposing() }
+            await l.step("grown", after: 0.8) {
+                l.expect(gap() == before && l.scroller.pinned && abs(l.scroller.distance) < 0.5, "the bubble held over the reply (\(String(describing: before)) then \(String(describing: gap())))")
             }
-            await l.step("reply out of them", after: 0.1) { l.store.ottoComposing = false; l.otto("found it, 17 euro") }
+            await l.step("Otto stops", after: 0.3) { l.store.heardTyping(false) }
             await l.step("rest", after: 1.5) { l.expect(l.scroller.pinned && abs(l.scroller.distance) < 0.5, "at the end, pinned") }
+        },
+        // A burst through the live loop (the mock backend's): three of Otto's at once, each out of its own dots in turn.
+        "composeburst": { l in
+            await l.step("three at once", after: 1) {
+                (l.store.backend as? MockBackend)?.labSay(["first of three", "second, a moment later",
+                                                          "third, and a longer one that wraps onto a second line to change the height"])
+            }
+            await l.step("rest", after: 3.5) {
+                l.expect(l.store.messages.suffix(3).allSatisfy { $0.from == .otto } && !l.store.ottoComposing, "all three landed")
+                l.expect(l.scroller.pinned && abs(l.scroller.distance) < 0.5, "at the end, pinned")
+            }
+        },
+        // Your message's caption: "Sending…", then "Delivered", then "Read", in place, nothing moving.
+        "receipt": { l in
+            let sent = UUID()
+            await l.step("send", after: 1) { l.store.messages.append(Message(id: sent, from: .me, text: "is the parcel coming today?", pending: true)) }
+            await l.step("delivered", after: 1) {
+                if let i = l.store.messages.firstIndex(where: { $0.id == sent }) { l.store.messages[i].pending = nil }
+            }
+            await l.step("read", after: 1) {
+                if let i = l.store.messages.firstIndex(where: { $0.id == sent }) { l.store.messages[i].read = true }
+            }
+            await l.step("rest", after: 1)
         },
         // An answer taller than the screen: the thread stops with your question at the top and the answer under it,
         // not pinned, with the way back showing (Claude, ChatGPT). A short one stays at the end ("compose").
         "longanswer": { l in
-            let asked = Message(from: .me, text: "how do I repot a basil plant?", pending: true)
-            await l.step("send", after: 1) { l.store.messages.append(asked) }
+            // Made as it's sent, as the composer does: only one sent from here just now counts as your question.
+            let asked = UUID()
+            await l.step("send", after: 1) { l.store.messages.append(Message(id: asked, from: .me, text: "how do I repot a basil plant?", pending: true)) }
             await l.step("dots", after: 1) { l.store.ottoComposing = true }
             let steps = ["Pick a pot one size up, with a hole in the bottom.", "Water the basil an hour before, so the roots hold together.",
                          "Put a layer of fresh potting soil in the new pot.", "Tip the old pot on its side and ease the plant out by the base.",
@@ -170,13 +201,13 @@ import SwiftUI
             let answer = "Here’s how:\n\n" + steps.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n\n")
             await l.step("long answer", after: 0.6) { l.store.ottoComposing = false; l.otto(answer) }
             await l.step("rest", after: 1.5) {
-                let top = l.scroller.labTop(asked.id.uuidString), want = l.scroller.view.contentInset.top + 8
+                let top = l.scroller.labTop(asked.uuidString), want = l.scroller.view.contentInset.top + 8
                 l.expect(!l.scroller.pinned && top != nil && abs(top! - want) < 1, "your message at the top (\(top ?? -1), want \(want)), not pinned")
                 l.expect(l.scroller.farFromEnd, "the way back shows")
             }
             await l.step("another while parked", after: 0.3) { l.otto("and one more thing") }
             await l.step("rest again", after: 1.2) {
-                let top = l.scroller.labTop(asked.id.uuidString), want = l.scroller.view.contentInset.top + 8
+                let top = l.scroller.labTop(asked.uuidString), want = l.scroller.view.contentInset.top + 8
                 l.expect(top != nil && abs(top! - want) < 1 && l.scroller.unread?.count == 1, "held there, one new below")
             }
         },
@@ -194,8 +225,9 @@ import SwiftUI
         },
         // An answer a screen's height or so that fits under your message: it grows out of the dots like a short one.
         "composemid": { l in
-            let asked = Message(from: .me, text: "what should I pack for two days in the mountains?", pending: true)
-            await l.step("send", after: 1) { l.store.messages.append(asked) }
+            // Made as it's sent, as the composer does: only one sent from here just now counts as your question.
+            let asked = UUID()
+            await l.step("send", after: 1) { l.store.messages.append(Message(id: asked, from: .me, text: "what should I pack for two days in the mountains?", pending: true)) }
             await l.step("dots", after: 1) { l.store.ottoComposing = true }
             let answer = "Warm layers: a fleece and a light down jacket, since it gets cold at night even in summer. A rain shell, "
                 + "good walking shoes with grip, two pairs of thick socks, a hat and gloves. Sunscreen and sunglasses, the sun is strong "
@@ -203,7 +235,7 @@ import SwiftUI
                 + "and a power bank, as the huts don’t always have plugs."
             await l.step("answer", after: 0.6) { l.store.ottoComposing = false; l.otto(answer) }
             await l.step("rest", after: 1.5) {
-                let top = l.scroller.labTop(asked.id.uuidString)
+                let top = l.scroller.labTop(asked.uuidString)
                 l.expect(l.scroller.pinned && abs(l.scroller.distance) < 0.5 && top != nil && top! >= l.scroller.view.contentInset.top,
                          "at the end, your message still in view (\(top ?? -1))")
             }
@@ -212,15 +244,16 @@ import SwiftUI
         // at the top. Either way your message stays in view.
         "composekeyboard": { l in
             await l.step("keyboard up", after: 1) { l.focus(true) }
-            let asked = Message(from: .me, text: "and the trains back on sunday?", pending: true)
-            await l.step("send", after: 1) { l.store.messages.append(asked) }
+            // Made as it's sent, as the composer does: only one sent from here just now counts as your question.
+            let asked = UUID()
+            await l.step("send", after: 1) { l.store.messages.append(Message(id: asked, from: .me, text: "and the trains back on sunday?", pending: true)) }
             await l.step("dots", after: 1) { l.store.ottoComposing = true }
             let answer = "There are three on Sunday afternoon: 14:10, 16:40 and 18:55. The 16:40 is the direct one, about two hours, "
                 + "and it usually has seats if you book by Saturday. The other two change at the junction, with a twenty-minute wait. "
                 + "Tickets are cheaper online than at the station."
             await l.step("answer", after: 0.6) { l.store.ottoComposing = false; l.otto(answer) }
             await l.step("rest", after: 1.5) {
-                let top = l.scroller.labTop(asked.id.uuidString), inset = l.scroller.view.contentInset.top
+                let top = l.scroller.labTop(asked.uuidString), inset = l.scroller.view.contentInset.top
                 let atEnd = l.scroller.pinned && abs(l.scroller.distance) < 0.5 && top != nil && top! >= inset
                 let parked = !l.scroller.pinned && top != nil && abs(top! - inset - 8) < 1
                 l.expect(atEnd || parked, "at the end with your message in view, or parked with it at the top (\(top ?? -1))")
@@ -234,10 +267,9 @@ import SwiftUI
             await l.step("keyboard up mid-growth", after: 0.1) { l.focus(true) }
             await l.step("dots again", after: 1.2) { l.store.ottoComposing = true }
             await l.step("second reply", after: 0.6) { l.store.ottoComposing = false; l.otto("and a second, a little longer than the first one") }
-            // The finger stops the thread where it is (nothing moves under it); short of the end, it stays there.
+            // Under the finger nothing moves; the follow it held back runs when it lifts.
             await l.step("finger mid-growth", after: 0.1) { l.scroller.labPress(true) }
             await l.step("lift", after: 0.8) { l.scroller.labPress(false) }
-            await l.step("way back", after: 1) { l.scroller.endTapped() }
             await l.step("rest", after: 1.2) { l.expect(l.scroller.pinned && abs(l.scroller.distance) < 0.5, "at the end, pinned") }
             await l.step("keyboard down", after: 0.3) { l.focus(false) }
         },
