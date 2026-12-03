@@ -140,6 +140,7 @@ shot chat long-bubbles 6 "Long wrapping bubbles, links, terminal line" $O -seedT
 shot chat thinking 6 "Otto working with no list: the step in the name's place, no bubble" $O -demoThread -thinking
 shot chat step-short 6 "The server's short step in the header" $O -demoThread -thinking -thinkingShort "Reading ChatView"
 shot chat step-long 6 "Worst case: a long step label from an older server, cut at the end in the header" $O -demoThread -thinking -thinkingStatus "Searching the mail for the receipt from the hardware shop last week"
+shot chat step-emoji 6 "Worst case: a step in Japanese with an emoji; the header keeps its height" $O -demoThread -thinking -thinkingStatus "東京の旅行プランを読んでいます 🗺️✈️"
 shot chat step-stopping 6 "A Stop on its way: the header says so" $O -demoThread -thinking -stopping
 shot chat step-reconnecting 6 "Working with the Mac out of reach: Reconnecting… in the header" $O -demoThread -thinking -todos 9 -offline
 shot chat composing 6 "Otto writing its message: the three dots" $O -demoThread -thinking -composing
@@ -168,18 +169,19 @@ shot chat todos-one 6 "A single open to-do" $O -demoThread -openTodos one
 shot chat todos-many 6 "Worst case opened: 30 to-dos, a 120-character one in progress; six shown, the rest counted" $O -demoThread -openTodos many -todosOpen
 shot chat todos-expanded 6 "To-do pill tapped open: the one in progress first" $O -demoThread -openTodos -todosOpen
 shot chat todos-while-typing 6 "Otto working on a list: the list is in the bubble, the pill steps aside" $O -demoThread -thinking -todos -openTodos
-shot chat browser-tile 6 "Otto in Chrome: the live page tile over the thinking orb" $O -demoThread -thinking -browserTile
+shot chat browser-tile 6 "Otto in Chrome: the live page tile at the end of the thread" $O -demoThread -thinking -browserTile
 shot chat browser-tile-private 6 "Sign-in page: caption only, no picture" $O -demoThread -thinking -browserTile private
 shot chat browser-tile-long 6 "Worst case: the server's 100-character caption, two lines kept" $O -demoThread -thinking -todos -browserTile long
 # Helpers (Helpers.swift): the rows in the thinking bubble, the capsule after the reply, and its sheet.
-shot chat helpers-working 6 "Otto working with three helpers: a row each under its step" $O -demoThread -helpers live
+shot chat helpers-working 6 "Otto working with three helpers and no list: no bubble, the capsule over the composer" $O -demoThread -helpers live
+shot chat helpers-working-todos 6 "Three helpers while Otto works through a list: a row each over the to-do window" $O -demoThread -helpers live -thinking -todos 9
 shot chat helpers-after 6 "The reply is in, three helpers still at work: the capsule over the composer" $O -demoThread -helpers after
 shot chat helpers-mixed 6 "One done (dimmed, leaving), one stopped, one at work: the capsule counts the last two" $O -demoThread -helpers mixed
 shot chat helpers-sheet 6 "The capsule tapped: the same rows in a sheet" $O -demoThread -helpers mixed -helpersOpen
 shot chat helpers-steps 6 "A row tapped in the sheet: its steps so far" $O -demoThread -helpers mixed -helpersOpen -helpersStepsOpen
 shot chat helpers-one 6 "One helper left" $O -demoThread -helpers one
-shot chat helpers-eight 6 "Eight helpers in the bubble" $O -demoThread -helpers eight -thinking
-shot chat helpers-worst 6 "Worst case in the bubble: long names and steps, an hour-long run, a state this build doesn't know, no start time, Japanese" $O -demoThread -helpers worst
+shot chat helpers-eight 6 "Eight helpers over a nine-item list in the bubble" $O -demoThread -helpers eight -thinking -todos 9
+shot chat helpers-worst 6 "Worst case in the bubble: long names and steps, an hour-long run, a state this build doesn't know, no start time, Japanese" $O -demoThread -helpers worst -thinking -todos 9
 shot chat browser-tile-idle 6 "Tile still up after the reply ended (done comes 20 s later)" $O -demoThread -browserTile
 shot media browser-full 6 "Browser tile tapped: the page full screen" $O -demoThread -thinking -browserTile -browserOpen
 shot media browser-take-over 6 "A page the Mac will hand over: Take over, behind Face ID" $O -demoThread -thinking -browserTile control -browserOpen
