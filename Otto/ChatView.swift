@@ -20,6 +20,8 @@ import VoiceGlowKit
     var typingStatus: String? { get }
     /// Otto's to-do list for the reply, shown in the bubble under the step.
     var typingTodos: [TodoItem] { get }
+    /// Otto is writing the message itself (its send-message tool, not the work before it): the dots.
+    var composing: Bool { get }
     var connected: Bool { get }
     /// Off while the first history lands, so it appears at once instead of popping in.
     var animated: Bool { get }
@@ -40,6 +42,7 @@ extension OttoStore: ChatThread {
     var typing: Bool { ottoTyping }
     var typingStatus: String? { stopping ? String(localized: "Stopping…") : ottoStatus }
     var typingTodos: [TodoItem] { ottoTodos }
+    var composing: Bool { ottoComposing }
     var conversationID: String { "app" }
     func send(_ text: String) { send(text, shared: false) }
 }
@@ -85,34 +88,37 @@ struct ChatView: View {
     private var row: ConversationRow? { store.pips.row(thread.conversationID) }
     private var isGroup: Bool { row?.isGroup == true }
     private var callContext: String? { thread.isOtto ? nil : thread.name }
-    @State private var scroll = ScrollPosition(edge: .bottom)
-    /// The thread's bottom margin; follows ui.bottomInset, but lags it while the keyboard closes.
-    @State private var margin: CGFloat = 0
-    /// Scroll offset from the top of the content. Held in a box: it changes every scroll
-    /// frame, and as plain state each change re-ran the body of the whole thread.
-    @State private var offset = Offset()
-    final class Offset { var y: CGFloat = 0 }
-    /// The row count as of the last update (see `burst`), and an older page going in above what's on screen.
-    /// Boxed like the offset: neither should re-run the body.
+    /// The thread's scroll view and the only thing that moves it (ThreadScroller.swift). Made by the dock, which
+    /// hands it what the composer and keyboard cover from inside their own animations.
+    let scroller: ThreadScroller
+    /// When the thinking bubble is on screen (ThreadScroll.swift's ThinkingShow).
+    @State private var bubble = ThinkingBubble()
+    /// The row count as of the last update (see `burst`), and the newest row already told to the scroller.
+    /// Boxed: neither should re-run the body.
     @State private var counted = Counted()
-    /// `landing`: a search result is opening, so the composer and keyboard coming back don't scroll the thread.
-    final class Counted { var rows = 0; var paging = false; var landing = false }
-    /// Far enough up the thread that the newest messages are out of sight.
-    @State private var scrolledUp = false
-    @State private var visibleNewest: Message.ID?
+    final class Counted {
+        var rows = 0; var last: Message.ID?
+        /// Your last message sent from this screen: a long answer to it stops the thread with it at the top.
+        var asked: Message.ID?
+    }
     /// Group members' names by author id, for VoiceOver's "who" on each bubble.
     private var authorNames: [String: String] {
         Dictionary((row?.memberStates ?? []).map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
     }
     private var newestOtto: Message? { thread.messages.last(where: { $0.from == .otto }) }
     private var seenDate: Date? {
-        thread.isOtto && store.foreground && visibleNewest == newestOtto?.id ? newestOtto?.date : nil
+        thread.isOtto && store.foreground && scroller.watchedVisible ? newestOtto?.date : nil
     }
-    /// How many of the newest messages are laid out. The thread isn't lazy (see below), so a
-    /// long one laid out whole made every change cost a pass over all of it; reaching the
-    /// top lays out another page.
-    @State private var shown = Self.page
+    /// The first message laid out. The thread isn't lazy (see below), so a long one laid out whole made every
+    /// change cost a pass over all of it; reaching the top lays out another page, and back at the end the pages
+    /// go (`trim`). A message rather than a count from the end: what lands joins the window without a state change
+    /// (one made in the update that inserts a row took the row's insertion animation) and without sliding it.
+    @State private var windowTop: Message.ID?
+    private func windowStart(_ messages: [Message]) -> Int {
+        windowTop.flatMap { id in messages.firstIndex { $0.id == id } } ?? max(0, messages.count - Self.page)
+    }
     private static let page = 60
+    @ScaledMetric(relativeTo: .subheadline) private var chevron: CGFloat = 16
 
     private var lastMine: Message.ID? { thread.messages.last(where: { $0.from == .me })?.id }
     /// A message sent from this screen starts out pending; one of yours that came in from elsewhere doesn't.
@@ -126,10 +132,9 @@ struct ChatView: View {
     @State private var fails = 0
     /// A row is being swiped to reply: the thread holds still under it, like Messages.
     @State private var swiping = false
-    /// At the very bottom (within 4pt), and whether the reader was when the swipe began.
-    @State private var atBottom = true
-    @State private var pinnedAtSwipe = false
-    /// The quote jump in flight; a second tap replaces it, so an old one can't end the new flash early.
+    /// The row a jump is heading for, lit up when it lands.
+    @State private var lightUp: Message.ID?
+    /// The light on a row; a second jump replaces it, so an old one can't end the new flash early.
     @State private var jumping: Task<Void, Never>?
     /// The pins sheet (Pins.swift).
     @State private var pinSheet: PinSheet?
@@ -181,40 +186,29 @@ struct ChatView: View {
         if thread.isOtto, let older, let i = older.firstIndex(where: { $0.id == m.id }) {
             store.messages.insert(contentsOf: older[max(0, i - 10)...], at: 0)
         }
-        // Nothing else may be moving the thread when the jump starts, or it wins: the bar goes in one
-        // step, and the composer and keyboard coming back only set the margin (no scroll on the keyboard's slow curve).
-        counted.landing = true
         closeSearch(animated: false)
-        Task {
-            // ponytail: a fixed wait for their margin changes to land (a frame or three); a slower device may want more.
-            try? await Task.sleep(for: .milliseconds(250))
-            counted.landing = false
-            jump(to: m.id)
-        }
+        jump(to: m.id)
     }
 
     /// A tapped quote: scroll its original into the middle (laying out older pages if it's up
-    /// there) and light it up, so the eye lands on it.
+    /// there) and light it up, so the eye lands on it. ThreadScroller waits for the row to be laid out.
     private func jump(to id: Message.ID) {
         let messages = thread.messages
         guard let i = messages.firstIndex(where: { $0.id == id }) else { return }
-        // A page above it, so the scroll there never comes near the top: the next page going in
-        // there scrolled in one step, which stopped the jump short of it.
-        let grew = messages.count - i + Self.page > shown
-        if grew { shown = messages.count - i + Self.page }
+        // A page above it, so the jump never ends near the top, where the next page going in would move it.
+        if i - Self.page < windowStart(messages) { windowTop = messages[max(0, i - Self.page)].id }
+        lightUp = id
+        scroller.jump(to: id.uuidString)
+    }
+
+    /// The row a jump arrived at, lit for a moment once it has stopped moving.
+    private func flash(_ id: Message.ID) {
         jumping?.cancel()
         jumping = Task {
-            do {
-                // Rows just paged in aren't built yet; give them a frame before scrolling to one.
-                // ponytail: two frames at 60Hz, verified 70 rows up; a slow device may want more.
-                if grew { try await Task.sleep(for: .milliseconds(32)) }
-                move { $0.scrollTo(id: id, anchor: .center) }
-                // On the bubble once it has stopped moving, not while it flies past.
-                if !still { try await Task.sleep(for: .seconds(0.3)) }
-                withAnimation(.easeOut(duration: 0.2)) { flashed = id }
-                try await Task.sleep(for: .seconds(0.9))
-                withAnimation(.easeInOut(duration: 0.4)) { flashed = nil }
-            } catch {}   // replaced by a newer jump, which owns the flash now
+            withAnimation(.easeOut(duration: 0.2)) { flashed = id }
+            try? await Task.sleep(for: .seconds(0.9))
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeInOut(duration: 0.4)) { flashed = nil }
         }
     }
     @Environment(\.accessibilityReduceMotion) private var still
@@ -224,19 +218,9 @@ struct ChatView: View {
         if let m = thread.messages.first(where: { $0.wireID == p.id }) { jump(to: m.id) } else { pinSheet = .one(p.id) }
     }
 
-    /// Every scroll the thread makes goes through here, so none of them can jump or ignore the system's setting:
-    /// - in one step under Reduce Motion, or while a burst of rows lands at once (a catch-up);
-    /// - `keyboard` keeps the keyboard's curve whatever the setting: the keyboard slides either way, and the thread rides it;
-    /// - a `follow` (the thread keeping up with something, not you asking) leaves a reader up the thread where they are.
-    private func move(_ animation: Animation? = .snappy, follow: Bool = false, keyboard: Bool = false,
-                      then done: @escaping () -> Void = {}, _ to: (inout ScrollPosition) -> Void) {
-        if follow && scrolledUp { return }
-        withAnimation(keyboard || !(still || burst) ? animation : nil, completionCriteria: .logicallyComplete) {
-            to(&scroll)
-        } completion: { done() }
-    }
-    /// More than one row since the last update: a catch-up landing, not someone typing.
-    private var burst: Bool { thread.messages.count - counted.rows > 1 }
+    /// A catch-up: many messages in one update, which land in one step rather than sliding the thread through all of
+    /// them. Two or three at once (live replies close together) still glide, as one motion.
+    private var burst: Bool { thread.messages.count - counted.rows > 4 }
 
     /// The space above a bubble. A group's always clears the name above it.
     /// `captioned`: the bubble above has a line under it ("Not delivered", "Sending…"). The next one keeps its
@@ -271,8 +255,7 @@ struct ChatView: View {
         // ponytail: older than the 200 a thread loads, it lands alone in date order; history has no `before` to page with.
         if found() == nil { (thread as? PipThread)?.upsert(w) }
         guard let id = found() else { return }
-        try? await Task.sleep(for: .seconds(0.45))   // the push finishing, and the rows that just loaded
-        jump(to: id)
+        jump(to: id)   // the scroller waits for the row, and just after opening it lands there without travel
     }
 
     var body: some View {
@@ -302,7 +285,6 @@ struct ChatView: View {
         .safeAreaBar(edge: .top, spacing: 0) {
             ottoTop
         }
-        .scrollEdgeEffectStyle(.soft, for: .top)
         // Started again when the connection comes up: at launch the first try is made before it has, and a failed
         // first poll otherwise waits out a minute before the next.
         .task(id: store.connected) { await calls.run(store.backend) }
@@ -343,32 +325,46 @@ struct ChatView: View {
                 .ignoresSafeArea(edges: .bottom)
                 .allowsHitTesting(false)
         }
-        // Back to the newest message, once you've scrolled well away from it.
+        // Back to the newest message, once you've scrolled well away from it; with how many came in while you
+        // were up there, and then to the first of those.
         .overlay(alignment: .bottomTrailing) {
-            if scrolledUp && !showingResults {
-                Button { move { $0.scrollTo(edge: .bottom) } } label: {
-                    // Nods down when something new lands below you.
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 16, weight: .semibold))
-                        .symbolEffect(.bounce.down, value: still ? 0 : messages.count)
-                        .frame(width: 40, height: 40)
-                        .glassEffect(.regular.interactive(), in: .circle)
-                        .padding(2).contentShape(.rect).padding(-2)   // 44pt to tap, drawn at 40
+            let unread = scroller.pinned ? 0 : scroller.unread?.count ?? 0
+            if (scroller.farFromEnd || unread > 0) && !showingResults {
+                Button { if unread > 0 { scroller.unreadTapped() } else { scroller.endTapped() } } label: {
+                    HStack(spacing: 4) {
+                        // Nods down when something new lands below you.
+                        Image(systemName: "chevron.down")
+                            // With a count, it grows with the number beside it at larger text sizes (16 pt at the default).
+                            .font(.system(size: unread > 0 ? chevron : 16, weight: .semibold))
+                            .symbolEffect(.bounce.down, value: still ? 0 : messages.count)
+                        if unread > 0 {
+                            Text(unread > 99 ? "99+" : "\(unread)")
+                                .font(size: 15, weight: .semibold, relativeTo: .subheadline)
+                                .monospacedDigit()
+                                .contentTransition(.numericText(value: Double(unread)))
+                        }
+                    }
+                    .padding(.horizontal, unread > 0 ? 12 : 0)
+                    .frame(minWidth: 40, minHeight: 40)
+                    .glassEffect(.regular.interactive(), in: .capsule)
+                    .padding(2).contentShape(.rect).padding(-2)   // 44pt to tap, drawn at 40
                 }
                 .tint(.primary)
-                .accessibilityLabel("Scroll to bottom")
+                .accessibilityLabel(unread > 0 ? Text("^[\(unread) new message](inflect: true)") : Text("Scroll to bottom"))
+                .accessibilityHint(unread > 0 ? String(localized: "Goes to the first one") : "")
                 .padding(.trailing, 16)
                 .padding(.bottom, ui.bottomInset + 12)
                 .transition(still ? .opacity : .scale(scale: 0.6).combined(with: .opacity))
             }
         }
-        .animation(.snappy, value: scrolledUp)
+        .animation(.snappy, value: scroller.farFromEnd)
+        .animation(still ? .easeOut(duration: 0.2) : .snappy, value: scroller.pinned ? 0 : scroller.unread?.count ?? 0)
         // What Otto is doing, in one quiet line above the composer, as on the Mac: only while the
         // thinking bubble is scrolled out of view and the connection is fine, so the step is never on screen twice.
         .overlay(alignment: .bottomLeading) {
-            if scrolledUp && !showingResults && thread.typing && thread.connected, let step = thread.typingStatus, !step.isEmpty {
+            if scroller.farFromEnd && !showingResults && thread.typing && thread.connected, let step = thread.typingStatus, !step.isEmpty {
                 // Tapped, back down to the bubble it comes from, with the rest of the work in it.
-                Button { move { $0.scrollTo(edge: .bottom) } } label: {
+                Button { scroller.endTapped() } label: {
                     HStack(spacing: 6) {
                         OttoThinkingSpinner(kind: OttoThinkingSpinner.Kind(step: step) ?? .think, size: 13)
                         Text(step).lineLimit(1).truncationMode(.tail)
@@ -419,205 +415,180 @@ struct ChatView: View {
 
     @ViewBuilder private var threadList: some View {
         let messages = thread.messages
-        let byWire = Dictionary(messages.map { ($0.wireID, $0) }, uniquingKeysWith: { a, _ in a })
-        ScrollView {
-                // Not lazy: rows materialised lazily went blank while UIKit animated the
-                // thread's frame with the keyboard. A chat is short enough to lay out whole.
-                VStack(spacing: 0) {
-                    ForEach(Array(messages.enumerated()).suffix(shown), id: \.element.id) { i, m in
-                        let prev = i > 0 ? messages[i - 1] : nil
-                        let next = i + 1 < messages.count ? messages[i + 1] : nil
-                        let newBlock = prev.map { m.date.timeIntervalSince($0.date) > 3600 } ?? true
-                        if newBlock { Stamp(date: m.date) }
-                        if m.isPipLine {
-                            PipLine(message: m, afterLine: !newBlock && prev?.isPipLine == true, highlighted: flashed == m.id).id(m.id).transition(.opacity)
-                        } else if let record = m.call {
-                            CallLine(record: record, date: m.date, afterStamp: newBlock).id(m.id).transition(.opacity)
-                        } else if m.from == .terminal {
-                            TerminalLine(message: m, afterStamp: newBlock).id(m.id).transition(.opacity)
-                        } else {
-                            let quote = m.replyTo.flatMap { byWire[$0] }
-                            let runEnds = next?.author != m.author || next.map { $0.date.timeIntervalSince(m.date) > 3600 } ?? true
-                            let runStarts = newBlock || prev?.author != m.author
-                            GroupChrome(on: isGroup && m.from != .me, author: m.author, member: row?.memberStates.first { $0.id == m.author }, showName: runStarts, showFace: runEnds) {
-                            Row(thread: thread, message: m,
-                                quote: quote, quoteGone: quote == nil && m.replyGone == true,
-                                names: authorNames,
-                                tail: runEnds,
-                                receipt: m.id == lastMine && m.pending != true && m.failed != true ? receipt(for: i, in: messages) : nil,
-                                fresh: m.from == .me && m.pending == true && Date.now.timeIntervalSince(m.date) < 1,
-                                lift: ui.height + 12,   // the bubble starts on the field (tuned against recordings)
-                                highlighted: flashed == m.id, still: still,
-                                onQuote: { if let quote { jump(to: quote.id) } },
-                                onSwiping: { on in
-                                    if on { pinnedAtSwipe = atBottom }
-                                    swiping = on
-                                    // Something may have grown while the anchor was off: back down, but only
-                                    // for a reader who was at the bottom; anyone reading higher stays put.
-                                    if !on, pinnedAtSwipe, !atBottom { move { $0.scrollTo(edge: .bottom) } }
-                                },
-                                onTap: { thread.tap($0, on: m.id) },
-                                plainReceipt: pipsOn,
-                                inset: isGroup && m.from != .me ? 41 : 89)
-                            }
-                                .padding(.top, gap(group: isGroup && m.from != .me, runStarts: runStarts, stamped: newBlock || prev?.from == .terminal, sameAuthor: prev?.author == m.author,
-                                              captioned: prev?.failed == true || prev?.pending == true))
-                                .id(m.id)
-                                .onScrollVisibilityChange(threshold: 0.01) { visible in
-                                    guard m.id == newestOtto?.id else { return }
-                                    visibleNewest = visible ? m.id : nil
-                                }
-                                // Yours lifts out of the text field, as wide as the field and blurred,
-                                // and narrows into its bubble (Messages, measured off a screen recording);
-                                // Otto's grows out of its tail corner.
-                                .transition(.asymmetric(
-                                    // Yours morphs out of the field inside the row (see Row.fresh), so the row itself just appears.
-                                    insertion: m.from == .me
-                                        ? .identity
-                                        // Otto's takes the typing bubble's place: it cross-fades out of the dots, a
-                                        // little blurred, without moving (measured off a recording of Messages).
+        // Only the rows laid out, and only what they quote: a whole long thread copied on every message was a
+        // hitch that grew with the thread.
+        let window = windowStart(messages)..<messages.count
+        let rows: [(offset: Int, element: Message)] = window.map { ($0, messages[$0]) }
+        let quoted = Set(rows.compactMap(\.element.replyTo))
+        let byWire = quoted.isEmpty ? [:] : Dictionary(messages.lazy.filter { quoted.contains($0.wireID) }.map { ($0.wireID, $0) },
+                                                       uniquingKeysWith: { a, _ in a })
+        let names = authorNames, lastMine = self.lastMine
+        let composing = thread.composing
+        let showTyping = bubble.visible(typing: thread.typing, composing: composing, newest: newestOtto, last: messages.last?.id,
+                                        height: scroller.height(of: "typing"), dotsHeight: scroller.height(of: "composing"), fits: fits)
+        // Under the message that was newest when it came up (at the end when that's gone from the window): replies
+        // and the dots land below it, and it stays where it is.
+        let typingAt = showTyping ? bubble.anchor.flatMap { id in rows.contains { $0.element.id == id } ? id : nil } : nil
+        let typingLast = showTyping && (typingAt == nil || typingAt == messages.last?.id)
+        // Pinned, rows grow on the scroller's own spring while it carries the end along on the same one, so whatever
+        // grows at the bottom stays at the bottom. Reading up the thread, nothing animates: the row being read is
+        // then held to the point.
+        let follows = scroller.pinned
+        let springy: Animation? = follows && !still ? ThreadScroller.follow : nil
+        let _ = scroller.instant = burst || !thread.animated
+        ThreadScrollContainer(scroller: scroller, store: store, scrollEnabled: !swiping) {
+            // Not lazy: rows materialised lazily went blank while UIKit animated the
+            // thread's frame with the keyboard. A chat is short enough to lay out whole.
+            VStack(spacing: 0) {
+                ForEach(rows, id: \.element.id) { i, m in
+                    let prev = i > 0 ? messages[i - 1] : nil
+                    let next = i + 1 < messages.count ? messages[i + 1] : nil
+                    let newBlock = prev.map { m.date.timeIntervalSince($0.date) > 3600 } ?? true
+                    // Under Reduce Motion the rows don't animate, so these carry their own fade.
+                    let fade: AnyTransition = still ? .opacity.animation(.easeOut(duration: 0.2)) : .opacity
+                    if newBlock { Stamp(date: m.date).transition(fade) }
+                    if m.isPipLine {
+                        PipLine(message: m, afterLine: !newBlock && prev?.isPipLine == true, highlighted: flashed == m.id).id(m.id)
+                            .threadRow(m.id.uuidString, scroller).transition(fade)
+                    } else if let record = m.call {
+                        CallLine(record: record, date: m.date, afterStamp: newBlock).id(m.id).threadRow(m.id.uuidString, scroller).transition(fade)
+                    } else if m.from == .terminal {
+                        TerminalLine(message: m, afterStamp: newBlock).id(m.id).threadRow(m.id.uuidString, scroller).transition(fade)
+                    } else {
+                        let quote = m.replyTo.flatMap { byWire[$0] }
+                        let runEnds = next?.author != m.author || next.map { $0.date.timeIntervalSince(m.date) > 3600 } ?? true
+                        let runStarts = newBlock || prev?.author != m.author
+                        GroupChrome(on: isGroup && m.from != .me, author: m.author, member: row?.memberStates.first { $0.id == m.author }, showName: runStarts, showFace: runEnds) {
+                        Row(thread: thread, message: m,
+                            quote: quote, quoteGone: quote == nil && m.replyGone == true,
+                            names: names,
+                            tail: runEnds,
+                            receipt: m.id == lastMine && m.pending != true && m.failed != true ? receipt(for: i, in: messages) : nil,
+                            fresh: m.from == .me && m.pending == true && Date.now.timeIntervalSince(m.date) < 1,
+                            grow: !still && bubble.morph?.id == m.id,
+                            field: m.from == .me && m.pending == true ? ui.fieldWidth : 0,
+                            lift: ui.height + (ui.focused ? 12 : 0),   // the bubble starts on the field (tuned against recordings)
+                            highlighted: flashed == m.id, still: still,
+                            onQuote: { if let quote { jump(to: quote.id) } },
+                            // The thread holds still under a reply swipe (a finger on it, as far as ThreadScroller knows).
+                            onSwiping: { swiping = $0 },
+                            onTap: { thread.tap($0, on: m.id) },
+                            plainReceipt: pipsOn,
+                            inset: isGroup && m.from != .me ? 41 : 89)
+                            // Only the rows whose message or place changed run again when one lands.
+                            .equatable()
+                        }
+                            .padding(.top, gap(group: isGroup && m.from != .me, runStarts: runStarts, stamped: newBlock || prev?.from == .terminal, sameAuthor: prev?.author == m.author,
+                                          captioned: prev?.failed == true || prev?.pending == true))
+                            .id(m.id)
+                            .threadRow(m.id.uuidString, scroller)
+                            .transition(.asymmetric(
+                                // Yours morphs out of the field inside the row (see Row.fresh), so the row itself just appears.
+                                insertion: m.from == .me
+                                    ? .identity
+                                    // Otto's grows out of the dots inside the row (see Row.grow), its bottom edge held
+                                    // where theirs was while the thread makes room for it.
+                                    : !still && bubble.morph?.id == m.id
+                                        ? .modifier(active: HoldsBottom(height: bubble.morph?.from ?? 0, progress: 0),
+                                                    identity: HoldsBottom(height: bubble.morph?.from ?? 0, progress: 1))
+                                        // Without the dots before it (history, a pip): a fade, a little blurred.
+                                        : still ? .opacity.animation(.easeOut(duration: 0.2))
                                         : .opacity.combined(with: .modifier(active: Blurred(radius: 4), identity: Blurred(radius: 0))),
-                                    removal: .opacity))
-                        }
+                                removal: still ? .opacity.animation(.easeOut(duration: 0.2)) : .opacity))
+                            // After the transition, so the lab reads where the row is laid out, not a fade's offset.
+                            .labProbe(String(m.text.prefix(while: \.isNumber)), .top)
+                            .labProbe(m.id == messages.last?.id && !typingLast && !composing ? "newest" : nil, .bottom)
                     }
-                    // Right over the orb: what Otto is doing in Chrome, while it does it.
-                    if let browser {
-                        Button { browserOpen = true } label: { BrowserTileView(browser: browser) }
-                            .buttonStyle(.press)
-                            .accessibilityLabel(browser.tile.caption)
-                            .accessibilityHint("Shows the page full screen")
-                            .padding(.top, 10).id("browser")
-                            .transition(.asymmetric(insertion: still ? .opacity : .scale(scale: 0.96, anchor: .bottomLeading).combined(with: .opacity),
-                                                    removal: .opacity))
-                    }
-                    if thread.typing {
-                        Typing(status: thread.typingStatus, todos: thread.typingTodos, helpers: helpers, connected: thread.connected).padding(.top, 10).id("typing")
-                            // Touch and hold what Otto is doing to stop it: only with a Mac that can (its hello says so).
-                            .contextMenu { stopMenu }
-                            .accessibilityActions { stopMenu }
-                            // Said once, the first time Otto works on a Mac that can be stopped: a menu behind a
-                            // hold is otherwise found by nobody (the phone button's hint, for this bubble).
-                            .popover(isPresented: $stopHint, arrowEdge: .bottom) {
-                                Label("Hold to stop Otto", systemImage: "stop.circle")
-                                    .font(size: 14, weight: .medium, relativeTo: .subheadline)
-                                    .padding(.horizontal, 14).padding(.vertical, 10)
-                                    .presentationCompactAdaptation(.popover)
-                            }
-                            .task {
-                                guard thread.isOtto, store.backend.canStop, !stopHintShown else { return }
-                                do { try await Task.sleep(for: .seconds(2)) } catch { return }
-                                // Not under talk: a popover from the thread takes talk's full-screen cover down with it.
-                                guard !TalkLauncher.shared.open else { return }
-                                stopHintShown = true; stopHint = true
-                                try? await Task.sleep(for: .seconds(5))
-                                stopHint = false
-                            }
-                            .transition(still ? .opacity : .asymmetric(insertion: .scale(scale: 0.5, anchor: .bottomLeading).combined(with: .opacity),
-                                                                       removal: .opacity))
-                    }
-                    if !thread.isOtto {
-                        ForEach(row?.activity ?? []) { a in
-                            ActivityLine(member: a, withFace: isGroup) { store.pips.press($0, in: thread.conversationID) }
-                                .id("activity-\(a.id)")
-                                .transition(still ? .opacity : .scale(scale: 0.5, anchor: .bottomLeading).combined(with: .opacity))
-                        }
-                    }
+                    if m.id == typingAt { typingRow(newest: typingLast && !composing) }
                 }
-                .padding(.horizontal, 16)
-                // Past the composer's 16pt fade, so the newest line ("Will send when back online", "Read") sits clear of it.
-                .padding(.bottom, 18)
-        }
-        // On the scroll view, not the stack: the bottom anchor's offset change then rides the same
-        // animation as the rows. On the stack, the rows animated while the offset jumped, and every
-        // new bubble, the dots coming or going, or a tapback shoved the thread down a frame before
-        // it slid back (measured frame by frame with -shiftLab). A burst (a catch-up) lands in one step
-        // rather than sliding the whole thread by all of it.
-        // A row going (Otto deleted it) fades and the rest close up; under Reduce Motion a short fade, no spring.
-        .animation(thread.animated && !burst ? (still ? .easeOut(duration: 0.2) : .spring(response: 0.42, dampingFraction: 0.82)) : nil,
-                   value: messages.count)
-        // After this update's other handlers have run, so they all still see a burst as one.
-        .onChange(of: messages.count, initial: true) { _, n in Task { counted.rows = n } }
-        // Under Reduce Motion these heights change in one step; the rows' own fades still play.
-        .animation(still ? nil : .spring(response: 0.3, dampingFraction: 0.8), value: thread.typing)
-        .animation(still ? nil : .spring(response: 0.3, dampingFraction: 0.8), value: row?.activity.map(\.id))
-        // The thinking bubble's to-do list and a tapback's room above a bubble change heights too.
-        .animation(still ? nil : .spring(response: 0.3, dampingFraction: 0.8), value: thread.typingTodos)
-        // The browser tile comes and goes; under Reduce Motion it still fades rather than pops.
-        .animation(still ? .easeOut(duration: 0.2) : .spring(response: 0.3, dampingFraction: 0.8), value: browser != nil)
-        // A new step's line can wrap to two, or back to one: the bubble's height follows smoothly.
-        .animation(still ? nil : .spring(response: 0.3, dampingFraction: 0.8), value: thread.typingStatus)
-        .animation(still ? nil : .spring(response: 0.3, dampingFraction: 0.8), value: messages.map(\.reaction))
-        // Pinned to the bottom as content grows (new bubbles, typing dots, the keyboard),
-        // so nothing has to scroll after the fact and fight the insert animation.
-        .scrollPosition($scroll)
-        .scrollDisabled(swiping)
-        .defaultScrollAnchor(.bottom, for: .initialOffset)
-        // Off mid-swipe: the anchor's offset fix for a row that grew (Otto's tapback landing) cancelled
-        // the finger's drag (found by recording one landing mid-swipe). The release puts it right (below).
-        .defaultScrollAnchor(swiping ? nil : .bottom, for: .sizeChanges)
-        // The composer rides the keyboard's layout guide, so it follows a drag-to-dismiss.
-        .scrollDismissesKeyboard(.interactively)
-        // Tapping anywhere in the thread puts the keyboard away; buttons still win their own taps.
-        .contentShape(.rect)
-        .onTapGesture { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
-        // Your own send always comes back down, like Messages, even from far up the thread. One of
-        // yours from another device (a catch-up) doesn't pull a reader away from older messages.
-        .onChange(of: lastMine) {
-            let sent = thread.messages.last(where: { $0.from == .me })?.pending == true
-            move(follow: !sent) { $0.scrollTo(edge: .bottom) }
-        }
-        // The thinking bubble can be tall (steps, a to-do list). When it goes, the thread is
-        // shorter by that much; a reader at the bottom stays at the bottom instead of being left
-        // looking at older messages.
-        .onChange(of: thread.typing) { _, on in
-            if !on { move(.spring(response: 0.42, dampingFraction: 0.82), follow: true) { $0.scrollTo(edge: .bottom) } }
-        }
-        // What the composer and keyboard cover. A SwiftUI margin rather than a UIKit safe-area
-        // inset: SwiftUI applied the inset in one jump and then scrolled after it on its own
-        // curve, so the thread lurched. Now the margin and the scroll move together, on the
-        // keyboard's curve.
-        .contentMargins(.bottom, margin, for: .scrollContent)
-        .onScrollGeometryChange(for: CGFloat.self, of: { $0.contentOffset.y + $0.contentInsets.top }) { offset.y = $1 }
-        // Pulled down past the top and let go: the search field, as in Messages and Mail.
-        .onScrollPhaseChange { old, _ in if old == .interacting, offset.y < -50 { openSearch() } }
-        .onScrollGeometryChange(for: Bool.self, of: { g in
-            g.contentSize.height + g.contentInsets.bottom - g.visibleRect.maxY < 4
-        }) { _, at in atBottom = at }
-        .onScrollGeometryChange(for: Bool.self, of: { g in
-            g.contentSize.height + g.contentInsets.bottom - g.visibleRect.maxY > 400
-        }) { _, up in
-            scrolledUp = up
-            if !up { shown = Self.page }   // back at the newest: drop the pages read on the way up
-        }
-        // Near the top: the next page of older messages, going in above what's on screen.
-        .onScrollGeometryChange(for: Bool.self, of: { $0.contentOffset.y + $0.contentInsets.top < 600 }) { _, near in
-            guard near, shown < thread.messages.count else { return }
-            counted.paging = true
-            shown += Self.page
-        }
-        // Once it's laid out, down by exactly its height in one step, so the bubbles being read don't move.
-        .onScrollGeometryChange(for: CGFloat.self, of: { $0.contentSize.height }) { old, new in
-            guard counted.paging else { return }
-            counted.paging = false
-            move(nil) { $0.scrollTo(y: offset.y + new - old) }
-        }
-        .onChange(of: ui.bottomInset) { old, new in
-            // A drag-to-dismiss, frame by frame: follow it, and never scroll under the finger. Or a search result opening.
-            guard ui.insetAnimated, !counted.landing else { margin = new; return }
-            if new > old {
-                // A reader at the bottom stays there; one up the thread keeps the same bubbles in view, now above the keyboard.
-                move(ComposerUI.keyboard, keyboard: true) {
-                    margin = new
-                    if atBottom { $0.scrollTo(edge: .bottom) } else { $0.scrollTo(y: offset.y + new - old) }
+                // Right over the orb: what Otto is doing in Chrome, while it does it.
+                if let browser {
+                    Button { browserOpen = true } label: { BrowserTileView(browser: browser) }
+                        .buttonStyle(.press)
+                        .accessibilityLabel(browser.tile.caption)
+                        .accessibilityHint("Shows the page full screen")
+                        .padding(.top, 10).id("browser")
+                        .transition(.asymmetric(insertion: still ? .opacity : .scale(scale: 0.96, anchor: .bottomLeading).combined(with: .opacity),
+                                                removal: .opacity))
                 }
-            } else {
-                // Shrinking the margin first clamps the offset in one frame (the snap). Slide the
-                // thread down by the same amount on the keyboard's curve, then let the margin go.
-                move(ComposerUI.keyboard, keyboard: true, then: { margin = ui.bottomInset }) {
-                    $0.scrollTo(y: max(0, offset.y - (old - new)))
+                if showTyping, typingAt == nil { typingRow(newest: !composing) }
+                // Otto writing its message, under whatever it's working through. The message takes its place.
+                if composing {
+                    // With the gap the message will have, so one a line long takes its place without moving the thread.
+                    let last = messages.last
+                    ComposingDots().padding(.top, gap(group: false, runStarts: last?.from != .otto, stamped: false,
+                                                                        sameAuthor: last?.from == .otto,
+                                                                        captioned: last?.failed == true || last?.pending == true))
+                        .id("composing")
+                        .labProbe("newest", .bottom)
+                        .threadRow("composing", scroller)
+                        // Gone at once when the message takes its place (drawn there at the dots' size); otherwise a quick fade.
+                        .transition(.asymmetric(insertion: .identity, removal: .opacity.animation(.easeOut(duration: 0.1))))
+                }
+                if !thread.isOtto {
+                    ForEach(row?.activity ?? []) { a in
+                        ActivityLine(member: a, withFace: isGroup) { store.pips.press($0, in: thread.conversationID) }
+                            .id("activity-\(a.id)")
+                            .transition(still ? .opacity : .scale(scale: 0.5, anchor: .bottomLeading).combined(with: .opacity))
+                    }
                 }
             }
+            .padding(.horizontal, 16)
+            // Past the composer's 16pt fade, so the newest line ("Will send when back online", "Read") sits clear of it.
+            .padding(.bottom, 18)
+            // A finger on the thread (or one just opened): a height change lands at once, so the row held under it
+            // stays exactly still. Asked when the change is made; before the animations below, so it wins.
+            .transaction { if !scroller.springsRows { $0.animation = nil } }
+            // A burst (a catch-up) lands in one step rather than sliding the whole thread by all of it.
+            // A row going (Otto deleted it) fades and the rest close up. Under Reduce Motion the rows land in one step,
+            // as the scroller does, and only the rows' own fades play (they carry their animation).
+            .animation(follows && thread.animated && !burst && !still ? ThreadScroller.follow : nil, value: messages.count)
+            // Under Reduce Motion these heights change in one step; the rows' own fades still play.
+            .animation(springy, value: showTyping)
+            .animation(springy, value: row?.activity.map(\.id))
+            // The thinking bubble's to-do list and a tapback's room above a bubble change heights too.
+            .animation(springy, value: thread.typingTodos)
+            // The browser tile comes and goes; under Reduce Motion it still fades rather than pops.
+            .animation(follows ? (still ? .easeOut(duration: 0.2) : ThreadScroller.follow) : nil, value: browser != nil)
+            // A new step's line can wrap to two, or back to one: the bubble's height follows smoothly.
+            .animation(springy, value: thread.typingStatus)
+            .animation(springy, value: rows.map(\.element.reaction))
+            // A row whose height changes late (a link's card) grows on the thread's spring while it follows.
+            .environment(\.threadScroller, scroller)
+            // Tapping anywhere in the thread puts the keyboard away; buttons still win their own taps.
+            .contentShape(.rect)
+            .onTapGesture { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
         }
+        // Under the header and the composer: the scroller insets the rows itself. Not the sides (landscape).
+        .ignoresSafeArea(.container, edges: .vertical)
+        // After this update's other handlers have run, so they all still see a burst as one.
+        .onChange(of: messages.count, initial: true) { _, n in
+            if windowTop.flatMap({ id in thread.messages.contains { $0.id == id } }) != true {
+                windowTop = thread.messages.isEmpty ? nil : thread.messages[windowStart(thread.messages)].id
+            }
+            Task { counted.rows = n }
+        }
+        .onChange(of: messages.last?.id, initial: true) { reportAppended() }
+        .onChange(of: showTyping) { scroller.endChanged() }
+        .onChange(of: newestOtto?.id, initial: true) { scroller.watch = newestOtto?.id.uuidString }
+        // A notification tapped: to its message, once it's in the thread.
+        .onChange(of: store.landOn, initial: true) { land() }
+        .onChange(of: messages.count) { if store.landOn != nil { land() } }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in scroller.becameActive() }
+        // Back at the newest: drop the pages read on the way up (the end stays put, so nothing on screen moves).
+        .onChange(of: scroller.pinned) { if scroller.pinned { trim(over: 0) } }
+        .onAppear {
+            // And now and then while following, once a follow has landed, so a long session stays a page or so.
+            scroller.onRest = { trim(over: 20) }
+            scroller.onNearTop = {
+                let start = windowStart(thread.messages)
+                if start > 0 { windowTop = thread.messages[max(0, start - Self.page)].id }
+            }
+            scroller.onPullDown = openSearch
+            scroller.onLanded = { id in if let m = UUID(uuidString: id), m == lightUp { lightUp = nil; flash(m) } }
+        }
+        // They hold this view (and so the scroller itself): let go when the thread closes.
+        .onDisappear { scroller.onNearTop = {}; scroller.onPullDown = {}; scroller.onLanded = { _ in }; scroller.onRest = {} }
         // Felt for a message sent from here (it starts out pending), not for one of yours that arrived from the
         // share sheet, the Mac or another device.
         .sensoryFeedback(.impact(weight: .light), trigger: lastMine, condition: sentFromHere)
@@ -634,59 +605,93 @@ struct ChatView: View {
             if let first = hits.first { show(first) }
         }
         #endif
-        #if PERFDEMO
-        // `-scrollDemo`: up to the top a few times, then home, printing the window each time.
-        .task {
-            guard ProcessInfo.processInfo.arguments.contains("-scrollDemo") else { return }
-            try? await Task.sleep(for: .seconds(2))
-            for _ in 0..<4 {
-                move(.default) { $0.scrollTo(edge: .top) }
-                try? await Task.sleep(for: .seconds(1.5))
-                print("SCROLL top shown=\(shown) offset=\(Int(offset.y))")
-            }
-            move(.default) { $0.scrollTo(edge: .bottom) }
-            try? await Task.sleep(for: .seconds(1.5))
-            print("SCROLL bottom shown=\(shown) scrolledUp=\(scrolledUp)")
-        }
+        #if DEBUG || SCROLLLAB
+        .task { await ScrollLab.run(store, scroller) }
         #endif
-        #if DEBUG
-        // `-scrollLab` (with `-refThread -longRef -noNotificationPrompt`): every way the thread scrolls, one
-        // at a time, to record with Reduce Motion off and on. Each step prints "LAB <s> > <what>" just before
-        // it runs and "LAB <s> <what> <offset before> -> <offset after>" once it has settled.
-        .task {
-            guard ProcessInfo.processInfo.arguments.contains("-scrollLab") else { return }
-            // Numbered, so a jump can't hide behind -longRef's repeats.
-            store.messages = store.messages.enumerated().map { i, m in var m = m; m.text = "\(i + 1) · \(m.text)"; return m }
-            let t0 = Date.now
-            func say(_ s: String) { print(String(format: "LAB %5.2f ", Date.now.timeIntervalSince(t0)) + s); fflush(stdout) }
-            func step(_ what: String, _ f: () -> Void) async {
-                try? await Task.sleep(for: .seconds(1.5))
-                say("> \(what)")
-                try? await Task.sleep(for: .seconds(0.8))   // a screenshot of before
-                let before = Int(offset.y)
-                f()
-                try? await Task.sleep(for: .seconds(1.2))
-                say("\(what) \(before) -> \(Int(offset.y))")
+    }
+
+    /// The message a tapped notification was for. The newest one is just the end of the thread.
+    private func land() {
+        guard let w = store.landOn, let m = thread.messages.last(where: { $0.wireID == w || $0.wireID == Message.wire(w) }) else { return }
+        store.landOn = nil
+        // Otto's newest message is the end of the thread: there, pinned, and lit up.
+        if m.id == thread.messages.last?.id { scroller.endTapped(); flash(m.id) } else { jump(to: m.id) }
+    }
+
+    /// Drops the laid-out rows above the newest page once there are more than `over` extra. Only while pinned: the
+    /// scroller keeps the end exactly where it is on screen through it.
+    private func trim(over extra: Int) {
+        let messages = thread.messages
+        // At rest only: mid-follow (your send from far up) the rows still on screen would go.
+        guard scroller.following, !scroller.springing, messages.count - windowStart(messages) > Self.page + extra else { return }
+        scroller.trimming = true
+        windowTop = messages[messages.count - Self.page].id
+    }
+
+    /// The thinking bubble as a row of the thread. `newest`: it's the thread's last row (for the lab's probe).
+    private func typingRow(newest: Bool) -> some View {
+        Typing(status: thread.typingStatus, todos: thread.typingTodos, helpers: helpers, connected: thread.connected).padding(.top, 10).id("typing")
+            .labProbe(newest ? "newest" : nil, .bottom)
+            .threadRow("typing", scroller)
+            // Touch and hold what Otto is doing to stop it: only with a Mac that can (its hello says so).
+            .contextMenu { stopMenu }
+            .accessibilityActions { stopMenu }
+            // Said once, the first time Otto works on a Mac that can be stopped: a menu behind a
+            // hold is otherwise found by nobody (the phone button's hint, for this bubble).
+            .popover(isPresented: $stopHint, arrowEdge: .bottom) {
+                Label("Hold to stop Otto", systemImage: "stop.circle")
+                    .font(size: 14, weight: .medium, relativeTo: .subheadline)
+                    .padding(.horizontal, 14).padding(.vertical, 10)
+                    .presentationCompactAdaptation(.popover)
             }
-            try? await Task.sleep(for: .seconds(1))
-            say("reduceMotion=\(still)")
-            await step("scroll up") { move(nil) { $0.scrollTo(y: offset.y - 1200) } }
-            await step("receive while up") { store.messages.append(Message(from: .otto, text: "this one lands while you’re reading up there")) }
-            await step("dots on while up") { store.ottoTyping = true }
-            await step("dots off while up") { store.ottoTyping = false }
-            await step("keyboard up while up") { store.demoFocus = true }
-            await step("keyboard down while up") { store.demoFocus = false }
-            await step("near the top") { move(nil) { $0.scrollTo(y: 700) } }
-            await step("older page") { move(nil) { $0.scrollTo(y: 590) } }
-            await step("to the bottom") { move { $0.scrollTo(edge: .bottom) } }
-            await step("keyboard up") { store.demoFocus = true }
-            await step("send") { store.send("on my way") }
-            await step("receive") { store.messages.append(Message(from: .otto, text: "see you there")) }
-            await step("burst of 8") { store.messages += (1...8).map { Message(from: $0 % 3 == 0 ? .me : .otto, text: "caught up \($0)", read: true) } }
-            await step("keyboard down") { store.demoFocus = false }
-            say("end")
+            .task {
+                guard thread.isOtto, store.backend.canStop, !stopHintShown else { return }
+                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                // Not under talk: a popover from the thread takes talk's full-screen cover down with it.
+                guard !TalkLauncher.shared.open else { return }
+                stopHintShown = true; stopHint = true
+                try? await Task.sleep(for: .seconds(5))
+                stopHint = false
+            }
+            // Out quickly when Otto stops: a slower fade would drift with the thread as it closes up.
+            .transition(still ? .opacity : .asymmetric(insertion: .scale(scale: 0.5, anchor: .bottomLeading).combined(with: .opacity),
+                                                       removal: .opacity.animation(.easeOut(duration: 0.15))))
+    }
+
+    /// Whether Otto's answer `m` fits under your message on screen, so it grows out of the dots with the thread
+    /// following it (ThinkingBubble); taller, the thread stops with your message at the top (ThreadScroller.parkGoal)
+    /// and it fades in. Guessed from its words, since it isn't laid out yet, on the long side (a wide glyph, from CJK
+    /// to emoji, as a whole em; a fifth to spare), so a guess that's off only ever fades in one that would have fit.
+    /// Anything with a picture or a card isn't guessed: it fades.
+    private func fits(_ m: Message) -> Bool {
+        // Not a reply with pills under it, a quote over it, a picture or a card, or one starting a new block under a
+        // day divider: their bubble doesn't start where the dots were. They fade in.
+        guard m.files == nil, m.buttons.isEmpty, m.replyTo == nil, m.draft == nil, Thumbs.image(for: m) == nil, Row.previewURL(m) == nil,
+              let prev = thread.messages.dropLast().last, m.date.timeIntervalSince(prev.date) <= 3600 else { return false }
+        let body = UIFont.preferredFont(forTextStyle: .body)
+        let room = UIScreen.main.bounds.width - 32 - 89 - 28
+        let lines = m.text.split(separator: "\n", omittingEmptySubsequences: false).reduce(0) { n, line in
+            let width = line.reduce(0) { $0 + ($1.isASCII ? 0.6 : 1.05) * body.pointSize }
+            return n + max(1, Int((width / room).rounded(.up)))
         }
-        #endif
+        let mine = lastMine.flatMap { scroller.height(of: $0.uuidString) } ?? 0
+        return (CGFloat(lines) * body.lineHeight + 29) * 1.2 + mine <= scroller.visibleHeight - 16
+    }
+
+    /// New rows at the end of the thread, told to ThreadScroller: yours sent from here go to the end from anywhere.
+    private func reportAppended() {
+        let ms = thread.messages
+        let from = counted.last.flatMap { id in ms.lastIndex { $0.id == id } }.map { $0 + 1 } ?? ms.count
+        counted.last = ms.last?.id
+        guard from < ms.count else { return }
+        let rows = ms[from...].map { m in
+            ThreadScroll.Row(id: m.id.uuidString, mine: m.from == .me,
+                             sentHere: m.from == .me && m.pending == true && Date.now.timeIntervalSince(m.date) < 1)
+        }
+        if let sent = rows.last(where: \.sentHere) { counted.asked = UUID(uuidString: sent.id) }
+        // Your message sent from here, when only Otto's follow it: a long answer stops with it at the top.
+        let answered = counted.asked.flatMap { a in ms.lastIndex { $0.from == .me }.flatMap { ms[$0].id == a && $0 < from ? a.uuidString : nil } }
+        scroller.appended(rows, answering: answered, answer: ms[from...].first { $0.from == .otto }?.id.uuidString)
     }
 
     static func sideStoreInstall(_ ipa: String) -> URL? {
@@ -729,6 +734,8 @@ struct ChatView: View {
         // (A material under the fade, to blur the letters as they go, was tried: on black it shows as a grey band.)
         // A pull down on the bar's empty space opens search too: the top of a long thread is a long way up.
         // Behind the buttons, so they keep their own touches.
+        // Where the bar ends is where the thread's first row starts (it scrolls on up under the bar).
+        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { [scroller] in scroller.setTop($0) }
         .background {
             ZStack {
                 VStack(spacing: 0) {
@@ -920,14 +927,17 @@ struct Composer: View {
     @State private var showLibrary = false
     @State private var picked: [PhotosPickerItem] = []
     @State private var recorder = VoiceRecorder()
-    /// The field's blue flash as a message leaves it (Messages fills the field, then lets go).
-    @State private var flash = false
     /// The to-do pill opened into its list.
     @State private var todosOpen = ProcessInfo.processInfo.arguments.contains("-todosOpen")
-    /// Otto's open to-dos, over the box while it isn't working; the thinking bubble has them while it is.
-    private var todos: [TodoItem] { thread.isOtto && !thread.typing && recorder.started == nil ? store.openTodos : [] }
-    /// Otto's helpers still at it after the reply: the capsule over the box. The bubble has them while Otto works.
-    private var helpers: [Helper] { thread.isOtto && !thread.typing && recorder.started == nil ? store.helpers : [] }
+    /// Otto's open to-dos, over the box.
+    private var todos: [TodoItem] { thread.isOtto && recorder.started == nil ? store.openTodos : [] }
+    /// Otto's helpers still at it after the reply: the capsule over the box.
+    private var helpers: [Helper] { thread.isOtto && recorder.started == nil ? store.helpers : [] }
+    /// Otto at work: the thinking bubble has the to-dos and the helpers, and the pill and capsule keep their place
+    /// unseen, as they were when it started (`asWorkBegan`). Taken out and put back with every reply, or coming and
+    /// going mid-turn, they bobbed the composer and the thread with it.
+    private var working: Bool { thread.typing }
+    @State private var asWorkBegan: (todos: [TodoItem], helpers: [Helper])?
     private var capsule: Bool { Helper.summary(helpers) != nil }
     @State private var helpersOpen = false
     /// An approval put off with Later. It needs you, so it takes the to-dos' place until it's answered.
@@ -969,8 +979,22 @@ struct Composer: View {
         } else if let lapsed {
             ApprovalPill(request: lapsed, lapsed: true) { store.lapsedApproval = nil }.transition(.opacity)
         } else {
-            if capsule { HelperCapsule(helpers: helpers) { helpersOpen = true }.transition(.opacity) }
-            if !todos.isEmpty { TodoPill(items: todos, open: $todosOpen).transition(.opacity) }
+            if let held = asWorkBegan {
+                // Otto at work: glassless copies of them as they were, hidden, keeping their room (the swap is one frame,
+                // no fade, so the room never holds both). Not the real ones at opacity 0: in the glass container their
+                // glass and words were still drawn, and a pill you could see took no taps. Nothing held, nothing here:
+                // an empty stack would still take the stack's 8pt.
+                if Helper.summary(held.helpers) != nil || !held.todos.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        if Helper.summary(held.helpers) != nil { HelperCapsule(helpers: held.helpers, ghost: true) {} }
+                        if !held.todos.isEmpty { TodoPill(items: held.todos, open: .constant(false), ghost: true) }
+                    }
+                    .hidden()
+                }
+            } else {
+                if capsule { HelperCapsule(helpers: helpers) { helpersOpen = true }.transition(.opacity) }
+                if !todos.isEmpty { TodoPill(items: todos, open: $todosOpen).transition(.opacity) }
+            }
         }
         HStack(alignment: .bottom, spacing: 12) {
             if thread.isOtto {
@@ -1064,8 +1088,9 @@ struct Composer: View {
             .animation(still ? nil : .snappy(duration: 0.22), value: canSend)
             .animation(still ? nil : .snappy(duration: 0.22), value: recorder.started != nil)
             .frame(minHeight: 40)
-            .background(Color.outgoingBubble.opacity(flash ? 0.9 : 0), in: .rect(cornerRadius: 20, style: .continuous))
             .glassEffect(.regular, in: .rect(cornerRadius: 20, style: .continuous))
+            // A sent bubble starts this wide (Row's FieldWide).
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { ui.fieldWidth = $0 }
         }
         }
         .animation(still ? nil : .snappy(duration: 0.22), value: mentionMatches.map(\.id))
@@ -1076,12 +1101,15 @@ struct Composer: View {
         // Messages pulls the bar in toward the edges while the keyboard is up.
         .padding(.horizontal, focused ? 15 : 27)
         // Measured off Messages: 16pt from the field to the keyboard, 28pt to the screen edge without it.
-        // The dock stops at the home indicator (34pt), so without the keyboard the bar sinks 10pt past it.
-        .padding(.bottom, focused ? 12 : 0)
-        .offset(y: focused ? 0 : 10)
+        // The dock stops at the home indicator (34pt), so without the keyboard the bar sinks 10pt past it: 22 down
+        // from its 12 above the keyboard. The 12 stays either way, so the composer is as tall with the keyboard as
+        // without: a height that changed with it was re-measured over 0.2 s while this moved on the keyboard's
+        // curve, and the hosting controller, centring its root, drew the bar 6pt lower meanwhile.
+        .padding(.bottom, 12)
+        .offset(y: focused ? 0 : 22)
         // On the keyboard's own curve: it moves with the keyboard, and .snappy's bounce beside it showed.
         .animation(ComposerUI.keyboard, value: focused)
-        .padding(.top, 6)   // this 6 and the offset's 10: the empty strip KeyboardDock.loadView passes to the thread (keyboard down)
+        .padding(.top, 6)   // this 6 and the offset's 22: the empty strip KeyboardDock.loadView passes to the thread (keyboard down)
         .padding(.bottom, 4)
         // Folded away, not removed, while the thread is searched: a draft stays as it was. Not clipped:
         // the offset above sinks the bar 10pt past its frame with the keyboard down, and opacity hides it here.
@@ -1090,16 +1118,25 @@ struct Composer: View {
         .allowsHitTesting(!ui.searching)
         .accessibilityHidden(ui.searching)
         .onChange(of: ui.searching) { ui.relayout() }
-        .onChange(of: focused) { ui.focused = focused; if focused { todosOpen = false } }
+        // Re-measured: the bar's bottom padding changes with focus, and a stale height left the thread resting 12pt high.
+        .onChange(of: focused) { ui.focused = focused; if focused { todosOpen = false }; ui.relayout() }
         .onChange(of: todos) { if todos.isEmpty { todosOpen = false }; ui.relayout() }
+        .onChange(of: working, initial: true) {
+            var t = Transaction(); t.disablesAnimations = true
+            withTransaction(t) {
+                asWorkBegan = working ? (todos, helpers) : nil
+                if working { todosOpen = false }
+            }
+        }
         .onChange(of: todosOpen) { ui.relayout() }
         .onChange(of: capsule) { ui.relayout() }
-        // On the composer, not the capsule: the capsule goes when Otto starts typing or the last one finishes.
+        // On the composer, not the capsule: the capsule goes when the last one finishes.
         .sheet(isPresented: $helpersOpen) { HelperSheet() }
         .onChange(of: draft) { ui.relayout() }
-        #if DEBUG
+        #if DEBUG || SCROLLLAB
         .onChange(of: store.demoDraft) { if let d = store.demoDraft { draft = d } }
         .onChange(of: store.demoFocus) { focused = store.demoFocus }
+        .onChange(of: store.demoSend) { send() }
         #endif
         .onChange(of: attachments.count) { ui.relayout() }
         .onChange(of: recorder.started != nil) { ui.recording = recorder.started != nil; ui.relayout() }
@@ -1256,9 +1293,8 @@ struct Composer: View {
         }
         if photos.isEmpty { thread.send(text) }
         withAnimation(still ? nil : .snappy) { attachments = [] }
+        // Empty at once, its placeholder back: the message is already a bubble on the field (Row's SendMorph).
         draft = ""
-        flash = true
-        withAnimation(.easeOut(duration: 0.2)) { flash = false }
     }
 }
 
@@ -1279,6 +1315,7 @@ struct ComposerTextView: UIViewRepresentable {
         v.adjustsFontForContentSizeCategory = true
         v.backgroundColor = .clear
         v.isScrollEnabled = false
+        v.scrollsToTop = false   // the status-bar tap belongs to the thread; UIKit honours it only with one taker
         v.textContainerInset = UIEdgeInsets(top: 8, left: 14, bottom: 8, right: 4)
         v.textContainer.lineFragmentPadding = 0
         v.delegate = context.coordinator
@@ -1462,6 +1499,16 @@ private struct TerminalLine: View {
     }
 }
 
+/// A row runs again only when what it shows changes; its closures don't count (they call into the thread, the
+/// same however often they're made).
+extension Row: Equatable {
+    static func == (a: Row, b: Row) -> Bool {
+        a.thread === b.thread && a.message == b.message && a.quote == b.quote && a.quoteGone == b.quoteGone
+            && a.names == b.names && a.tail == b.tail && a.receipt == b.receipt && a.fresh == b.fresh && a.grow == b.grow && a.field == b.field && a.lift == b.lift
+            && a.highlighted == b.highlighted && a.still == b.still && a.plainReceipt == b.plainReceipt && a.inset == b.inset
+    }
+}
+
 private struct Row: View {
     let thread: any ChatThread
     let message: Message
@@ -1476,6 +1523,10 @@ private struct Row: View {
     let receipt: Bool?
     /// Just sent from the composer: the bubble starts as the text field and morphs into place.
     var fresh = false
+    /// Otto's, taking the dots' place: the bubble grows out of them (ComposingDots) and its words fade in last.
+    var grow = false
+    /// The text field's width when it was sent, for a fresh one (it starts out that wide).
+    var field: CGFloat = 0
     /// From the bubble's bottom down to the text field's bottom, before the receipt line.
     var lift: CGFloat = 0
     /// Just jumped to from a quote.
@@ -1493,7 +1544,21 @@ private struct Row: View {
     /// The empty space beside the bubble. A group's bubble starts further in, past the face.
     var inset: CGFloat = 89
     @GestureState private var dragging = false
-    @State private var morph: Double = 1
+    // Where a fresh or growing bubble is on its way in. They start at the start, so the first frame drawn is there:
+    // set to it on appear and animated back in the same turn, SwiftUI saw no change and drew none of the way.
+    @State private var morph: Double = 0
+    @State private var narrowed: Double = 0
+    @State private var grownWidth: CGFloat = 0
+    @State private var grownHeight: CGFloat = 0
+    @State private var words: Double = 0
+    /// On its way in: from then on the bubble shows that progress, even once `fresh` or `grow` no longer hold.
+    @State private var sent = false
+    @State private var grew = false
+    /// The lift and the field's width as they were when it was sent: the composer shrinks as the draft clears.
+    @State private var sentLift: CGFloat?
+    @State private var sentField: CGFloat = 0
+    /// How far a sent bubble still is from its own width (1: the field's).
+    private var sending: Double { mine && (fresh || sent) && !still ? 1 - narrowed : 0 }
     @State private var swipe: CGFloat = 0
     @State private var rowWidth: CGFloat = 0
     /// The message itself, so a swipe on the empty side of the row does nothing.
@@ -1509,6 +1574,7 @@ private struct Row: View {
     @State private var whyShown = false
     @State private var preview: LPLinkMetadata?
     @Environment(\.openURL) private var openURL
+    @Environment(\.threadScroller) private var threadScroller
     private var mine: Bool { message.from == .me }
     private var text: AttributedString { Self.linked(message.text) }
 
@@ -1833,14 +1899,17 @@ private struct Row: View {
                 // A chip that ends the bubble gets the same 14 under it as beside it.
                 .padding(.bottom, message.draft != nil || message.otp != nil || !(message.recorded ?? []).isEmpty || !(message.scheduled ?? []).isEmpty ? 14 : 9.5)
                 .foregroundStyle(mine ? .white : .primary)
+                .opacity(grow || grew ? words : 1)
+                .modifier(FromField(wide: sending, field: sentField))
                 .background {
                     if message.draft != nil {
                         RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.card)
                             .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Color.cardEdge, lineWidth: 0.5))
                     } else {
-                        BubbleShape(mine: mine, tail: tail).fill(mine ? Color.outgoingBubble : Color.incomingBubble)
+                        FieldWide(mine: mine, tail: tail, wide: sending, field: sentField).fill(mine ? Color.outgoingBubble : Color.incomingBubble)
                     }
                 }
+                .clipShape(OutOfDots(width: grow || grew ? grownWidth : 1, height: grow || grew ? grownHeight : 1, tail: tail))
                 // Before the menu, so the bubble lifts with its tapback (and its tail), as it looks in the thread.
                 .overlay(alignment: mine ? .topLeading : .topTrailing) {
                     if let r = message.reaction { Tapback(emoji: r, mine: mine) }
@@ -1849,12 +1918,24 @@ private struct Row: View {
                 .contentShape(.contextMenuPreview, BubblePreview(mine: mine, tail: tail, badge: message.reaction != nil))
                 // The field's width and place at 0, the bubble at 1: on the bubble itself, so the
                 // stretch is field width over bubble width (the row is as wide as the screen).
-                .modifier(SendMorph(progress: morph, lift: lift, still: still))
+                .modifier(SendMorph(progress: fresh || sent ? morph : 1, lift: sentLift ?? lift, still: still))
                 .onAppear {
+                    if grow {
+                        // Wider on its own spring (about 0.38 s to its width, Claude Duet's, measured off a recording);
+                        // taller on the thread's, so its top rises with the thread; the words once it's nearly its size.
+                        grew = true
+                        withAnimation(.spring(response: 0.45, dampingFraction: 0.95)) { grownWidth = 1 }
+                        withAnimation(ThreadScroller.follow) { grownHeight = 1 }
+                        withAnimation(.easeOut(duration: 0.12).delay(0.3)) { words = 1 }
+                    }
                     guard fresh else { return }   // just sent: history and incoming messages are simply there
-                    morph = 0
-                    // Out of the field and into place, without overshoot; Reduce Motion fades it in where it lands.
-                    withAnimation(still ? .easeOut(duration: 0.2) : .spring(duration: 0.28, bounce: 0)) { morph = 1 }
+                    sent = true
+                    sentLift = lift
+                    sentField = field
+                    // Narrower on a quick spring that just settles past its width, up with the thread on its own
+                    // spring (Claude Duet, measured off a recording). Reduce Motion fades it in where it lands.
+                    if !still { withAnimation(.spring(response: 0.34, dampingFraction: 0.85)) { narrowed = 1 } }
+                    withAnimation(still ? .easeOut(duration: 0.2) : ThreadScroller.follow) { morph = 1 }
                 }
                 // Double-tap: ❤️ straight away, no menu. Again takes it off. Otto's only (see palette).
                 // Not attached on yours, so a tap on a link there doesn't wait to see if it's a double.
@@ -1937,6 +2018,9 @@ private struct Row: View {
                 ActionPills(buttons: message.buttons, press: press)
             }
 
+            // The caption rises out of the field under a sent bubble, with it (it would show before the bubble otherwise:
+            // the bubble starts behind the composer).
+            Group {
             if message.pending == true && !thread.connected {
                 // Offline: it waits in the outbox and goes out on the next connection, as on the Mac.
                 Text("Will send when back online").font(size: 11, relativeTo: .caption2).foregroundStyle(.secondary)
@@ -1954,8 +2038,12 @@ private struct Row: View {
                 Text("Not delivered").font(size: 11, relativeTo: .caption2).foregroundStyle(Color.redInk)
                     .padding(.trailing, 4)
             } else if message.pending == true {
-                Text("Sending…").font(size: 11, relativeTo: .caption2).foregroundStyle(.secondary)
-                    .padding(.trailing, 4)
+                // As tall as the receipt that takes its place, so the thread doesn't move by the difference.
+                ZStack(alignment: .trailing) {
+                    if !plainReceipt { Text("Delivered").font(size: 12, relativeTo: .caption).fontWeight(.semibold).hidden() }
+                    Text("Sending…").font(size: 11, relativeTo: .caption2).foregroundStyle(.secondary)
+                }
+                .padding(.trailing, 4).padding(.top, plainReceipt ? -2 : 0)
             } else if let receipt, plainReceipt {
                 Text(receipt ? "Read" : "Delivered").font(size: 11, relativeTo: .caption2).foregroundStyle(.secondary)
                     .padding(.trailing, 4).padding(.top, -2)   // 4: the same right edge as "Not delivered" and "Sending…"
@@ -1971,19 +2059,29 @@ private struct Row: View {
                 .contentTransition(.opacity)
                 .animation(.snappy, value: receipt)
             }
+            }
+            .modifier(SendMorph(progress: (fresh && textShown) || sent ? morph : 1, lift: sentLift ?? lift, still: still))
+            // "Sending…" to "Delivered" to "Read": the same height, and a fade between them.
+            .animation(.easeOut(duration: 0.2), value: message.pending)
         }
         // On the row, not the bubble: a bare link's bubble gives way to its card, and the card shares too.
         .sheet(item: $sharing) { ShareSheet(items: [$0]).presentationDetents([.medium, .large]) }
         .task(id: message.text) {
             guard let u = Self.previewURL(message) else { preview = nil; return }   // an edit that dropped the link drops its card
-            preview = LinkMeta.cached(u)
-            if preview == nil { preview = await LinkMeta.load(u) }
+            // Late, it changes the row's height: on the thread's spring while the thread follows, so the end
+            // stays put; reading up the thread, at once, so the row being read is held exactly.
+            @MainActor func grows() -> Animation? { threadScroller?.springsRows == true && !still ? ThreadScroller.follow : nil }
+            let cached = LinkMeta.cached(u)
+            withAnimation(grows()) { preview = cached }
+            if cached == nil { let p = await LinkMeta.load(u); withAnimation(grows()) { preview = p } }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { bubbleWidth = $0 }
         .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
         .padding(mine ? .leading : .trailing, inset)
         .scaleEffect(highlighted && !still ? 1.03 : 1, anchor: mine ? .trailing : .leading)
         .brightness(highlighted ? 0.12 : 0)
+        // Its own: the thread's rows are hosted apart, so the highlight's animation doesn't reach them from outside.
+        .animation(highlighted ? .easeOut(duration: 0.2) : .easeInOut(duration: 0.4), value: highlighted)
         // Swipe right to reply, as in Messages: the row follows the finger, an arrow
         // fills in behind it, and letting go past the mark picks it.
         .offset(x: swipe)
@@ -2487,9 +2585,8 @@ extension View {
     }
 }
 
-/// A sent bubble on its way out of the composer: at 0 it covers the text field (its width,
-/// 40pt tall, about 50pt lower) with the words blurred; at 1 it is the bubble. It narrows toward
-/// the send button and rises into place on a 0.28 s spring with no bounce. Reduce Motion: it only fades in.
+/// A sent bubble rising out of the composer: at 0 it sits on the text field, at 1 in its place, on the thread's own
+/// spring so it moves with the thread. Its width is FieldWide's. Reduce Motion: it only fades in.
 struct SendMorph: ViewModifier, Animatable {
     var progress: Double
     /// From the row's bottom down to the text field's.
@@ -2498,20 +2595,116 @@ struct SendMorph: ViewModifier, Animatable {
     var animatableData: Double { get { progress } set { progress = newValue } }
     func body(content: Content) -> some View {
         let q = 1 - min(max(progress, 0), 1)
-        let lift = lift, m = still ? 0 : q   // m: how far from the bubble it is drawn; nothing moves under Reduce Motion
-        content.opacity(still ? 1 - q : 1).visualEffect { c, g in
-            let field = CGSize(width: max(g.size.width, UIScreen.main.bounds.width - 82), height: 40)
-            return c
-                .scaleEffect(x: 1 + (field.width / max(g.size.width, 1) - 1) * m,
-                             y: 1 + (field.height / max(g.size.height, 1) - 1) * m,
-                             anchor: .bottomTrailing)
-                .offset(y: lift * m)
-                .blur(radius: 5 * m)
-        }
+        content.opacity(still ? 1 - q : 1).offset(y: still ? 0 : lift * q)
+    }
+}
+
+/// A sent bubble's outline on its way out of the field: `wide` 1 is as wide as the field (grown to the left, the right
+/// edge where it ends), 0 its own width. Drawn, not laid out, so nothing around it moves.
+private struct FieldWide: Shape {
+    let mine: Bool
+    let tail: Bool
+    var wide: Double
+    /// The field's width.
+    let field: CGFloat
+    var animatableData: Double { get { wide } set { wide = newValue } }
+    func path(in r: CGRect) -> Path {
+        let extra = max(0, field - r.width) * wide
+        return BubbleShape(mine: mine, tail: tail).path(in: CGRect(x: r.minX - extra, y: r.minY, width: r.width + extra, height: r.height))
+    }
+}
+
+/// The words of a sent bubble on its way out of the field: where the field had them (at its leading edge) at 1, in the
+/// bubble at 0, with FieldWide.
+private struct FromField: ViewModifier, Animatable {
+    var wide: Double
+    let field: CGFloat
+    var animatableData: Double { get { wide } set { wide = newValue } }
+    func body(content: Content) -> some View {
+        content.visualEffect { [wide, field] c, g in c.offset(x: -max(0, field - g.size.width) * wide) }
     }
 }
 
 struct Blurred: ViewModifier { let radius: CGFloat; func body(content: Content) -> some View { content.blur(radius: radius) } }
+
+/// A reply taking the place of rows `height` tall (the dots, and the thinking bubble going with them): drawn with its
+/// bottom edge where theirs was, while the scroller carries the thread to the new end on the same spring. A
+/// geometry effect sized by the row itself: a GeometryReader in a transition kept SwiftUI from animating it at all.
+struct HoldsBottom: GeometryEffect {
+    let height: CGFloat
+    var progress: CGFloat
+    var animatableData: CGFloat { get { progress } set { progress = newValue } }
+    func effectValue(size: CGSize) -> ProjectionTransform {
+        ProjectionTransform(CGAffineTransform(translationX: 0, y: -(size.height - height) * (1 - progress)))
+    }
+}
+
+/// Otto writing its message: a tangerine dot opens into the bubble of typing dots (Claude Duet's sequence). The
+/// message grows out of it when it lands (Row.grow); without one it fades. Reduce Motion: it fades in, open.
+struct ComposingDots: View {
+    /// Open: three dots wide, and one line of a reply tall (`body`).
+    static let width: CGFloat = 57
+    /// One line of a reply's bubble, for the reply growing out of the dots (OutOfDots); the dots measure theirs.
+    static var lineHeight: CGFloat { UIFont.preferredFont(forTextStyle: .body).lineHeight + 19 }
+    @State private var open: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    var body: some View {
+        // As tall as a one-line reply (its words' font and padding, unseen): one taking the dots' place leaves the
+        // thread where it is.
+        Text(verbatim: "A").font(.body.leading(.tight)).padding(.vertical, 9.5).hidden()
+            .frame(width: Self.width)
+            .overlay(alignment: .leading) { Opening(progress: still ? 1 : open) }
+            .opacity(still ? open : 1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            // About 0.3 s from the dot to the open bubble, as long as Duet's dot takes to cross to its place.
+            .onAppear { withAnimation(still ? .easeOut(duration: 0.2) : .spring(response: 0.6, dampingFraction: 0.9)) { open = 1 } }
+            .accessibilityElement()
+            .accessibilityLabel("Otto is writing")
+    }
+
+    /// Up to a quarter: the dot appears. Then it widens into the bubble, tangerine to the bubble's grey, and the
+    /// dots and the tail come in at the end.
+    private struct Opening: View, Animatable {
+        var progress: CGFloat
+        var animatableData: CGFloat { get { progress } set { progress = newValue } }
+        var body: some View {
+            let p = min(max(progress, 0), 1), q = max(0, (p - 0.25) / 0.75)
+            ZStack(alignment: .leading) {
+                Widening(dot: 8 * min(1, p * 4), open: q).fill(Color.otto.mix(with: .incomingBubble, by: q))
+                BubbleShape(mine: false, tail: true).fill(.incomingBubble).opacity(max(0, (q - 0.7) / 0.3))
+                TypingDots().frame(width: 29, height: 7).padding(.leading, 14).opacity(max(0, (q - 0.6) / 0.4))
+            }
+        }
+    }
+
+    /// The dot, `dot` wide, opened `open` of the way into a capsule as big as its frame, from its leading edge.
+    private struct Widening: Shape {
+        let dot: CGFloat
+        let open: CGFloat
+        func path(in r: CGRect) -> Path {
+            let w = dot + (r.width - dot) * open, h = dot + (r.height - dot) * open
+            return Path(roundedRect: CGRect(x: r.minX, y: r.midY - h / 2, width: w, height: h), cornerRadius: h / 2)
+        }
+    }
+}
+
+/// A reply's bubble growing out of the dots: at 0 the dots' bubble on the reply's bottom-left corner, at 1 all of it.
+private struct OutOfDots: Shape {
+    var width: CGFloat
+    var height: CGFloat
+    let tail: Bool
+    var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { .init(width, height) }
+        set { width = newValue.first; height = newValue.second }
+    }
+    func path(in r: CGRect) -> Path {
+        guard width < 1 || height < 1 else { return Path(r.insetBy(dx: -10_000, dy: -10_000)) }   // nothing cut, a sent bubble's field-wide start included
+        let fw = ComposingDots.width, fh = min(r.height, ComposingDots.lineHeight)
+        let w = fw + (r.width - fw) * width, h = fh + (r.height - fh) * height
+        return BubbleShape(mine: false, tail: tail).path(in: CGRect(x: r.minX, y: r.maxY - h, width: w, height: h))
+    }
+}
 
 /// Rounded bubble; the last one in a run gets a tail curling out of its bottom corner.
 struct BubbleShape: Shape {
@@ -2740,11 +2933,12 @@ struct Typing: View {
         .padding(.trailing, 90)
         .frame(maxWidth: .infinity, alignment: .leading)
         // Last, so the bubble behind the text is inside the animation too: it grows and
-        // shrinks with a longer or shorter step instead of jumping to the new size. Under Reduce Motion
+        // shrinks with a longer or shorter step instead of jumping to the new size, on the thread's own follow
+        // spring, so its bottom stays where the scroller carries the end of the thread. Under Reduce Motion
         // the step and the bubble change at once; these would otherwise override the thread's nil.
-        .animation(still ? nil : .spring(response: 0.35, dampingFraction: 0.8), value: status)
-        .animation(still ? nil : .spring(response: 0.35, dampingFraction: 0.8), value: todos)
-        .animation(still ? nil : .spring(response: 0.35, dampingFraction: 0.8), value: helpers)
+        .animation(still ? nil : ThreadScroller.follow, value: status)
+        .animation(still ? nil : ThreadScroller.follow, value: todos)
+        .animation(still ? nil : ThreadScroller.follow, value: helpers)
         .animation(still ? nil : .snappy(duration: 0.25), value: connected)
         .onChange(of: status, initial: true) { _, s in if let k = OttoThinkingSpinner.Kind(step: s) { kind = k } }
     }
@@ -3132,6 +3326,8 @@ private struct Tick: Shape {
 struct TodoPill: View {
     let items: [TodoItem]
     @Binding var open: Bool
+    /// No glass: the composer's stand-in while Otto works, hidden, for its room only.
+    var ghost = false
     @Environment(\.accessibilityReduceMotion) private var still
 
     var body: some View {
@@ -3172,7 +3368,7 @@ struct TodoPill: View {
             }
         }
         .padding(.horizontal, 12)
-        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 17, style: .continuous))
+        .glassEffect(ghost ? .identity : .regular.interactive(), in: .rect(cornerRadius: 17, style: .continuous))
         .sensoryFeedback(.selection, trigger: open)
     }
 }
@@ -3416,6 +3612,8 @@ enum Thumbs {
     var focused = false
     /// How much of the thread's bottom the composer covers.
     var bottomInset: CGFloat = 0
+    /// The text field's width, for a sent bubble starting out as wide as it.
+    @ObservationIgnored var fieldWidth: CGFloat = 0
     /// UIKit's keyboard curve (curve 7) as a SwiftUI spring, so the thread moves with the keyboard.
     /// Whether the last inset change came from an animation (keyboard open/close, the box
     /// growing) rather than a drag-to-dismiss.
@@ -3475,15 +3673,21 @@ final class KeyboardDock: UIViewController, UIGestureRecognizerDelegate {
     private let composer: UIHostingController<AnyView>
     private let glow: UIHostingController<AnyView>
     private let ui: ComposerUI
+    /// The thread's scroll view (ThreadScroller.swift): told what the composer and keyboard cover, from inside their animation.
+    private let scroller: ThreadScroller
     private var composerHeight: NSLayoutConstraint!
     private var glowBottom: NSLayoutConstraint!
+    /// How far the bar was sunk below its frame (Composer's offset) at the last layout.
+    private var lastSink: CGFloat = 12
     private let onPan: ((UIPanGestureRecognizer) -> Void)?
 
     init(store: OttoStore, thread chat: any ChatThread, onDrawer: (() -> Void)? = nil, onPan: ((UIPanGestureRecognizer) -> Void)? = nil) {
         let ui = ComposerUI()
         self.ui = ui
         self.onPan = onPan
-        thread = UIHostingController(rootView: AnyView(ChatView(ui: ui, thread: chat, onDrawer: onDrawer).environment(store)))
+        let scroller = ThreadScroller()
+        self.scroller = scroller
+        thread = UIHostingController(rootView: AnyView(ChatView(ui: ui, thread: chat, onDrawer: onDrawer, scroller: scroller).environment(store)))
         composer = UIHostingController(rootView: AnyView(Composer(ui: ui, thread: chat).environment(store)))
         glow = UIHostingController(rootView: AnyView(ScreenGlow(ui: ui)))
         super.init(nibName: nil, bundle: nil)
@@ -3494,9 +3698,9 @@ final class KeyboardDock: UIViewController, UIGestureRecognizerDelegate {
         let dock = DockView()
         dock.thread = thread.view
         dock.composer = composer.view
-        // Composer's .padding(.top, 6) plus its .offset(y: 10), while the keyboard is down. Not while
+        // Composer's .padding(.top, 6) plus its .offset(y: 22), while the keyboard is down. Not while
         // typing: a tap just above the field would land on the thread and close the keyboard.
-        dock.emptyTop = { [ui] in ui.focused ? 0 : 16 }
+        dock.emptyTop = { [ui] in ui.focused ? 0 : 28 }
         view = dock
     }
 
@@ -3577,13 +3781,28 @@ final class KeyboardDock: UIViewController, UIGestureRecognizerDelegate {
             let gap = max(0, window.bounds.maxY - view.convert(view.bounds, to: window).maxY)
             if abs(glowBottom.constant - gap) > 0.5 { glowBottom.constant = gap }
         }
-        let covered = max(0, view.bounds.maxY - composer.view.frame.minY - view.safeAreaInsets.bottom)
+        // Less the 12 the bar has sunk below its frame with the keyboard down (Composer's offset).
+        let sink: CGFloat = ui.focused ? 0 : 12
+        let covered = max(0, view.bounds.maxY - composer.view.frame.minY - view.safeAreaInsets.bottom - sink)
+        // Inside the keyboard's (or the composer's) animation block when they animate: the thread's offset change
+        // is then part of the same animation, curve and all, so the newest line rides the composer exactly. The sink
+        // changing in a pass of its own (focus comes a moment before the keyboard moves) goes on the keyboard's
+        // curve too: at once, the thread jumped 12pt.
+        let resunk = sink != lastSink && UIView.inheritedAnimationDuration == 0
+        lastSink = sink
+        if resunk {
+            let a = UIViewPropertyAnimator(duration: 0, timingParameters: UISpringTimingParameters(mass: 3, stiffness: 1000, damping: 500, initialVelocity: .zero))
+            a.addAnimations { self.scroller.setCover(covered) }
+            a.startAnimation()
+        } else {
+            scroller.setCover(covered)
+        }
         guard abs(ui.bottomInset - covered) > 0.5 else { return }
         // Inside the keyboard's animation block this runs once, with the final frame; a
         // drag-to-dismiss calls it every frame outside any block. On the keyboard's curve, so what
         // SwiftUI sizes from it (the fade behind the composer, in black or white) rises with the
         // composer instead of jumping to the end at once, over the to-dos and the newest bubbles.
-        ui.insetAnimated = UIView.inheritedAnimationDuration > 0
+        ui.insetAnimated = UIView.inheritedAnimationDuration > 0 || resunk
         withAnimation(ui.insetAnimated ? ComposerUI.keyboard : nil) { ui.bottomInset = covered }
     }
 }

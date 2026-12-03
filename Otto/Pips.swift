@@ -308,6 +308,7 @@ enum PipClock {
     let typing = false
     let typingStatus: String? = nil
     let typingTodos: [TodoItem] = []
+    let composing = false
     var connected: Bool { pips.store?.connected ?? false }
     var row: ConversationRow? { pips.row(id) }
 

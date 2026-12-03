@@ -264,6 +264,8 @@ struct HelperList: View {
 /// The failed mark takes over while one has stopped, since that one waits on you to see it.
 struct HelperCapsule: View {
     let helpers: [Helper]
+    /// No glass: the composer's stand-in while Otto works, hidden, for its room only.
+    var ghost = false
     let open: () -> Void
     @Environment(\.accessibilityReduceMotion) private var still
 
@@ -283,7 +285,7 @@ struct HelperCapsule: View {
                 .padding(.bottom, 10).contentShape(.rect).padding(.bottom, -10)
             }
             .buttonStyle(.plain)
-            .glassEffect(.regular.interactive(), in: .capsule)
+            .glassEffect(ghost ? .identity : .regular.interactive(), in: .capsule)
             .animation(.snappy(duration: 0.22), value: text)
             .accessibilityLabel(String(localized: "Helpers: \(text)"))
             .accessibilityHint("Shows what they are doing")

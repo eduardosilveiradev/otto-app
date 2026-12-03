@@ -236,9 +236,21 @@ enum PipFixture {
 
     /// `jump`: enough after the match that it's beyond the page a thread first lays out.
     private static func thread(_ id: String) -> [ConversationMessage] {
+        if let (open, size) = sized, open == id {
+            let n = ["empty": 0, "short": 4, "long": 200][size]!, who = id == "code" ? ["code", "user"] : ["planner", "user", "inbox", "otto"]
+            return (0..<n).map { say("\(size)\($0)", id, who[$0 % who.count], "Message \($0 + 1) of \(n).", Date.now.addingTimeInterval(Double($0 - n) * 90).formatted(.iso8601)) }
+        }
         let h = histories[id] ?? []
         guard screen == "jump", let last = h.last else { return h }
         return h + (0..<80).map { say("x\($0)", id, "fares", "Still checking fares, \($0 + 1) of 80.", last.ts) }
+    }
+
+    /// `-pipsScreen pip-empty`, `pip-short`, `pip-long`, `group-empty`, `group-short`, `group-long`: the Code pip's or the
+    /// Saturday group's thread, with no messages, four, or 200. Opening one once crashed the app (ThreadScrollContainer).
+    private static var sized: (id: String, size: String)? {
+        let p = screen.split(separator: "-").map(String.init)
+        guard p.count == 2, ["pip", "group"].contains(p[0]), ["empty", "short", "long"].contains(p[1]) else { return nil }
+        return (p[0] == "pip" ? "code" : "saturday-b", p[1])
     }
 
     private static func t(_ daysBack: Int, _ h: Int, _ m: Int) -> Date {
@@ -406,6 +418,7 @@ enum PipFixture {
             print("PIPTEST deleted \([a, b]) made \([n, g]) rows \(p.rows.map(\.name)) current \(p.current)")
             p.drawer = true
         case "details", "edit-pip", "edit-schedule", "pip-confirm": p.open("app"); try? await Task.sleep(for: .seconds(1.2)); p.sheet = .pip("planner")
+        case _ where sized != nil: p.open(sized!.id)
         default: p.drawer = true   // the list: conversations, otto-only, create-*
         }
     }

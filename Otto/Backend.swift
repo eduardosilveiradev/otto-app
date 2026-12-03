@@ -71,7 +71,7 @@ struct ActionButton: Identifiable, Hashable, Codable {
     var copy: String? = nil
 }
 
-struct Message: Identifiable, Codable {
+struct Message: Identifiable, Codable, Equatable {
     var id = UUID()
     let from: Sender
     var text: String
@@ -446,6 +446,11 @@ final class MockBackend: OttoBackend {
         (incoming, out) = AsyncStream.makeStream()
     }
 
+    #if DEBUG || SCROLLLAB
+    /// The scroll lab: messages of Otto's into the live loop all at once, a burst it takes one at a time.
+    func labSay(_ texts: [String]) { for t in texts { out.yield(Message(from: .otto, text: t)) } }
+    #endif
+
     func react(to id: String, emoji: String) async {}
     func file(_ id: String) async -> Data? {
         #if DEBUG
@@ -507,8 +512,8 @@ final class MockBackend: OttoBackend {
 
     func send(_ text: String, id: String, replyTo: String?, shared: Bool) async -> Bool {
         Task {
-            #if DEBUG
-            // `-quickReply`: the answer lands 1.5 s on, for recordings of a reply arriving.
+            #if DEBUG || SCROLLLAB
+            // `-quickReply`: the answer lands 1.5 s on, for recordings of a reply arriving (and the scroll lab's own build).
             try? await Task.sleep(for: .seconds(ProcessInfo.processInfo.arguments.contains("-quickReply") ? 1.5 : 60))
             #else
             try? await Task.sleep(for: .seconds(60))
