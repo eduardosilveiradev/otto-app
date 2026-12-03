@@ -22,7 +22,12 @@ import SwiftUI
         if name == "open" || name == "openland" {
             // A cold open of the thread the last run left on disk: recorded from the first frame, nothing seeded.
             // "openland": opened for a notification's message, as the tap handler sets it.
-            if name == "openland" { store.landOn = store.messages.first { $0.text.hasPrefix("10 ·") }?.wireID }
+            if name == "openland" {
+                // As the history loads from disk (a tapped notification's message is set as it arrives).
+                for _ in 0..<200 where store.messages.isEmpty { try? await Task.sleep(for: .milliseconds(5)) }
+                store.landOn = store.messages.dropLast(15).last?.wireID
+                if store.landOn == nil { rec.expected.append("FAIL expect [opened] a thread on disk to open") }
+            }
             rec.start()
         } else {
             store.messages = seed(40)
@@ -328,30 +333,34 @@ import SwiftUI
             l.store.messages += [Message(from: .me, text: "", image: jpeg, read: true), Message(from: .otto, text: "nice view")]
             try? await Task.sleep(for: .seconds(1))
         },
-        // Opened for a notification's message far up: there from the start, lit, not pinned, no travel.
+        // Opened for a notification's message well up the thread: there from the start, lit, not pinned, no travel.
         "openland": { l in
             var sprang = false
             await l.step("opened", after: 0, system: true) {}
             for _ in 0..<90 { if l.scroller.springing { sprang = true }; try? await Task.sleep(for: .milliseconds(16)) }
-            let row = l.store.messages.first { $0.text.hasPrefix("10 ·") }?.id.uuidString
+            let row = l.store.messages.dropLast(15).last?.id.uuidString
             await l.step("landed", after: 0.5) {
                 l.expect(!sprang, "no travel")
-                l.expect(row.map { l.scroller.labVisible($0) } == true && !l.scroller.pinned, "on row 10, not pinned")
+                l.expect(row.map { l.scroller.labVisible($0) } == true && !l.scroller.pinned, "on its message, not pinned")
             }
             await l.step("reply while there", after: 0.3) { l.otto("lands below the message you opened") }
             await l.step("rest", after: 1.2)
         },
-        // Reading just up the thread, the keyboard comes up and goes: the same messages above the composer, and
-        // back where they were.
+        // Reading just up the thread, the keyboard comes up and goes: the same messages above the composer, the
+        // row being read as far above it as before. (The composer can report a few points more height once the
+        // keyboard has gone; the thread keeps to what it reports.)
         "keyreading": { l in
+            @MainActor func above(_ id: String?) -> CGFloat? {
+                id.flatMap { l.scroller.labTop($0) }.map { l.scroller.view.bounds.height - l.scroller.labState.cover - $0 }
+            }
             await l.step("scroll up", after: 0.5) { l.scrollUp(150) }
-            let held = l.scroller.labAnchor, top = held.flatMap { l.scroller.labTop($0) }
+            let held = l.scroller.labAnchor, before = above(held)
             await l.step("keyboard up", after: 1) { l.focus(true) }
             await l.step("keyboard down", after: 1.5) { l.focus(false) }
             await l.step("back", after: 1.5) {
-                let now = held.flatMap { l.scroller.labTop($0) }
-                l.expect(top != nil && now != nil && abs(now! - top!) < 1 && !l.scroller.pinned,
-                         "the row being read back in its place (\(top ?? -1) then \(now ?? -1)), not pinned")
+                let now = above(held)
+                l.expect(before != nil && now != nil && abs(now! - before!) < 1 && !l.scroller.pinned,
+                         "the row being read as far above the composer as before (\(before ?? -1) then \(now ?? -1)), not pinned")
             }
         },
         "open": { l in
