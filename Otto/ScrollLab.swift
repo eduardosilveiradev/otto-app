@@ -221,7 +221,11 @@ import SwiftUI
         "totop": { l in
             await l.wait(for: "go")
             await l.step("status bar tapped", system: true)
-            await l.step("reply at the top", after: 3) { l.otto("lands while you're at the top") }
+            // The tap comes from outside, whenever the driver gets to it: wait until the thread is at the top.
+            let v = l.scroller.view
+            for _ in 0..<160 where v.contentOffset.y > -v.contentInset.top + 1 { try? await Task.sleep(for: .milliseconds(50)) }
+            l.expect(v.contentOffset.y <= -v.contentInset.top + 1 && !l.scroller.pinned, "at the top, not pinned")
+            await l.step("reply at the top", after: 0.8) { l.otto("lands while you're at the top") }
             await l.step("rest", after: 1.5)
         },
         // Reading up the thread while replies land: the control counts them; tapped, to the first; then home.
