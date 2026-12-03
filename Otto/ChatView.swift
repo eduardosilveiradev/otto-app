@@ -813,7 +813,7 @@ struct ChatView: View {
             HStack {
                 if let onDrawer {
                     Button(action: onDrawer) {
-                        Image(systemName: "line.3.horizontal").font(.system(size: 18, weight: .medium))
+                        MenuGlyph()
                             .frame(width: 44, height: 44)
                             .glassEffect(.regular.interactive(), in: .circle)
                     }
