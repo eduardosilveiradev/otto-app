@@ -357,7 +357,16 @@ import SwiftUI
         let t = target
         stop()
         if let t, let g = goal(t) { set(g) }
-        if case .row(let id)? = t { onLanded(id); pickAnchor() } else {
+        if case .row(let id)? = t {
+            onLanded(id)
+            // The row held from here is the one landed on, by the frame the landing used. Picked from all the rows,
+            // a jump landing mid-layout (Reduce Motion, just opened) could hold one whose frame hadn't caught up
+            // yet, and holding it moved the thread by everything that went in above.
+            if let r = rows[id] {
+                let visible = max(1, view.bounds.height - view.contentInset.top - cover)
+                anchor = (id, r.minY, (r.minY - view.contentOffset.y - view.contentInset.top) / visible)
+            } else { pickAnchor() }
+        } else {
             // Carried to the end without being pinned (a reader just short of it when the end came up): the machine
             // hears where the thread is now, as it would from a scroll.
             if !brain.pinned { _ = brain.handle(.moved(distance: distance)) }
