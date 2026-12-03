@@ -238,6 +238,17 @@ do {
     check(s.handle(.layoutChanged) == .hold && s.owed == .none, "a reader's finger: nothing owed")
 }
 
+// A finger that lifts after something else took over (a quote's jump, your send): nothing to settle
+do {
+    var s = S(); _ = s.handle(.touchBegan)
+    _ = s.handle(.jump("o1"))
+    check(s.handle(.touchEnded(coasting: false, distance: 0)) == .hold && !s.pinned, "a lift after a jump leaves it not pinned")
+    s = S(); _ = s.handle(.touchBegan); _ = s.handle(.touchEnded(coasting: true, distance: far))
+    _ = s.handle(.toTop)
+    check(s.touch == .none, "the status bar's scroll takes over from a flick")
+    check(s.handle(.coastEnded(distance: 0)) == .hold && !s.pinned, "and a late end of that flick settles nothing")
+}
+
 // The way-back button, and where a jump leaves the reader
 do {
     var s = reading(); _ = s.handle(.appended([otto]))

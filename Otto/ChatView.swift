@@ -612,7 +612,8 @@ struct ChatView: View {
     private func land() {
         guard let w = store.landOn, let m = thread.messages.last(where: { $0.wireID == w || $0.wireID == Message.wire(w) }) else { return }
         store.landOn = nil
-        jump(to: m.id)
+        // Otto's newest message is the end of the thread: there, pinned, and lit up.
+        if m.id == thread.messages.last?.id { scroller.endTapped(); flash(m.id) } else { jump(to: m.id) }
     }
 
     /// Drops the laid-out rows above the newest page once there are more than `over` extra. Only while pinned: the
