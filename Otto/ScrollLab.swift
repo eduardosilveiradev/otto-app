@@ -180,6 +180,65 @@ import SwiftUI
                 l.expect(top != nil && abs(top! - want) < 1 && l.scroller.unread?.count == 1, "held there, one new below")
             }
         },
+        // The server's order: its "typing off" a moment after the message, which the dots hold back. Taken in during the
+        // dots it took the thinking bubble down under them before the message came; it waits for the message now.
+        "composeoff": { l in
+            await l.step("thinking on", after: 1) { l.store.heardTyping(true); l.store.ottoStatus = "Checking" }
+            await l.step("dots", after: 1.2) { l.store.ottoComposing = true }
+            await l.step("typing off, held", after: 0.1) { l.store.heardTyping(false) }
+            await l.step("reply out of them", after: 0.5) {
+                l.expect(l.store.ottoTyping, "the bubble stayed up under the dots")
+                l.otto("sure, it’s done"); l.store.doneComposing()
+            }
+            await l.step("rest", after: 1.2) { l.expect(!l.store.ottoTyping && l.scroller.pinned && abs(l.scroller.distance) < 0.5, "off with the message, at the end") }
+        },
+        // An answer a screen's height or so that fits under your message: it grows out of the dots like a short one.
+        "composemid": { l in
+            let asked = Message(from: .me, text: "what should I pack for two days in the mountains?", pending: true)
+            await l.step("send", after: 1) { l.store.messages.append(asked) }
+            await l.step("dots", after: 1) { l.store.ottoComposing = true }
+            let answer = "Warm layers: a fleece and a light down jacket, since it gets cold at night even in summer. A rain shell, "
+                + "good walking shoes with grip, two pairs of thick socks, a hat and gloves. Sunscreen and sunglasses, the sun is strong "
+                + "up there. A small first-aid kit, a head torch, a refillable bottle and some snacks for the walks. Your charger "
+                + "and a power bank, as the huts don’t always have plugs."
+            await l.step("answer", after: 0.6) { l.store.ottoComposing = false; l.otto(answer) }
+            await l.step("rest", after: 1.5) {
+                let top = l.scroller.labTop(asked.id.uuidString)
+                l.expect(l.scroller.pinned && abs(l.scroller.distance) < 0.5 && top != nil && top! >= l.scroller.view.contentInset.top,
+                         "at the end, your message still in view (\(top ?? -1))")
+            }
+        },
+        // The keyboard up, so less room: an answer that fits with it down doesn't, and the thread stops with your message
+        // at the top. Either way your message stays in view.
+        "composekeyboard": { l in
+            await l.step("keyboard up", after: 1) { l.focus(true) }
+            let asked = Message(from: .me, text: "and the trains back on sunday?", pending: true)
+            await l.step("send", after: 1) { l.store.messages.append(asked) }
+            await l.step("dots", after: 1) { l.store.ottoComposing = true }
+            let answer = "There are three on Sunday afternoon: 14:10, 16:40 and 18:55. The 16:40 is the direct one, about two hours, "
+                + "and it usually has seats if you book by Saturday. The other two change at the junction, with a twenty-minute wait. "
+                + "Tickets are cheaper online than at the station."
+            await l.step("answer", after: 0.6) { l.store.ottoComposing = false; l.otto(answer) }
+            await l.step("rest", after: 1.5) {
+                let top = l.scroller.labTop(asked.id.uuidString), inset = l.scroller.view.contentInset.top
+                let atEnd = l.scroller.pinned && abs(l.scroller.distance) < 0.5 && top != nil && top! >= inset
+                let parked = !l.scroller.pinned && top != nil && abs(top! - inset - 8) < 1
+                l.expect(atEnd || parked, "at the end with your message in view, or parked with it at the top (\(top ?? -1))")
+            }
+            await l.step("keyboard down", after: 0.3) { l.focus(false) }
+        },
+        // Things happening while an answer grows out of the dots: the keyboard coming up, a finger landing and lifting.
+        "composeinterrupt": { l in
+            await l.step("dots", after: 1) { l.store.ottoComposing = true }
+            await l.step("reply out of them", after: 0.7) { l.store.ottoComposing = false; l.otto("here it is, a short one") }
+            await l.step("keyboard up mid-growth", after: 0.1) { l.focus(true) }
+            await l.step("dots again", after: 1.2) { l.store.ottoComposing = true }
+            await l.step("second reply", after: 0.6) { l.store.ottoComposing = false; l.otto("and a second, a little longer than the first one") }
+            await l.step("finger mid-growth", after: 0.1) { l.scroller.labPress(true) }
+            await l.step("lift", after: 0.8) { l.scroller.labPress(false) }
+            await l.step("rest", after: 1.2) { l.expect(l.scroller.pinned && abs(l.scroller.distance) < 0.5, "at the end, pinned") }
+            await l.step("keyboard down", after: 0.3) { l.focus(false) }
+        },
         // Reading a little way up while Otto works: its step still rolls into the next, and nothing above moves.
         "thinkup": { l in
             // With its to-dos, so the step line is still above the composer once scrolled up.

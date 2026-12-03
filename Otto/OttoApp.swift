@@ -350,6 +350,25 @@ final class OttoStore {
     @ObservationIgnored private var widgetAsk = WidgetData.ask
     /// The server sends "typing" frames; until one arrives (an older server), the app guesses.
     @ObservationIgnored private var serverTyping = false
+    /// An "off" heard while a message's dots show, kept for when the message lands.
+    @ObservationIgnored private var typingOffHeld = false
+
+    /// The server's word on the thinking bubble. An "off" while the dots show waits for the message: the server sends
+    /// it just after the message, which the dots' stand-in holds back (the live loop), and taken in first it took the
+    /// bubble down under the dots, a moment before the message took its place.
+    /// The message the dots were for has landed: they go, and an "off" heard meanwhile is taken in with it.
+    func doneComposing() {
+        ottoComposing = false
+        if typingOffHeld { typingOffHeld = false; ottoTyping = false }
+    }
+
+    func heardTyping(_ on: Bool) {
+        serverTyping = true
+        typingOffHeld = !on && ottoComposing
+        guard !typingOffHeld else { return }
+        ottoTyping = on
+        if on { reconcileVoiceDelivery(); armTypingTimeout() }
+    }
 
     private func armTypingTimeout() {
         typingTimeout?.cancel()
@@ -1035,11 +1054,7 @@ final class OttoStore {
         Task {
             // The server's word on the dots. Once it has spoken, the guesses below (a reply
             // or a tapback ends them) stop: Otto often answers and then keeps working.
-            for await on in backend.typing {
-                serverTyping = true
-                ottoTyping = on
-                if on { reconcileVoiceDelivery(); armTypingTimeout() }
-            }
+            for await on in backend.typing { heardTyping(on) }
         }
         Task {
             for await u in backend.approvalUpdates {
@@ -1123,7 +1138,7 @@ final class OttoStore {
                 ottoComposing = true
                 try? await Task.sleep(for: .seconds(0.6))
             }
-            defer { ottoComposing = false }
+            defer { doneComposing() }
             if !serverTyping && m.from == .otto { ottoTyping = false }
             // VoiceOver: a reply that lands while the app is in front is read out, as Messages reads a new message.
             if foreground, animated, m.from == .otto, !m.text.isEmpty, UIAccessibility.isVoiceOverRunning {

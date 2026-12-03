@@ -177,8 +177,10 @@ import SwiftUI
         let follows = brain.pinned && brain.touch == .none
         let glues = first || instant || trimming || reduceMotion || CACurrentMediaTime() < reflowing
         var springs = false
-        // Otto's answer would take your message up out of view: the thread stops with it at the top instead.
-        let park = follows && !glues && !first ? answering.flatMap { id in rows[id].flatMap { parkGoal($0, from: y0) }.map { _ in id } } : nil
+        // Otto's answer would take your message up out of view: the thread stops with it at the top instead (under
+        // Reduce Motion too, landing there without travel).
+        let park = follows && !first && !instant && !trimming && CACurrentMediaTime() >= reflowing
+            ? answering.flatMap { id in rows[id].flatMap { parkGoal($0, from: y0) }.map { _ in id } } : nil
         if park != nil { answering = nil }
         if park == nil, follows, !glues, abs(maxOffset - before) > 0.01 {
             // The end moved: what's on screen stays put this frame, and the spring takes it from there. It's linear,
@@ -199,7 +201,7 @@ import SwiftUI
         view.host?.frame = CGRect(x: 0, y: 0, width: view.bounds.width, height: max(h, Self.room))
         // The first layout with a jump already asked for (a cold open from a notification): there, no travel.
         if first, case .row? = target, let t = target, goal(t) != nil { land() }
-        if follows, glues {
+        if park == nil, follows, glues {
             glue()
             if !trimming { rest() }   // a catch-up or a history load: at rest at the end already
         }
@@ -218,6 +220,9 @@ import SwiftUI
         let g = max(minOffset, r.minY - view.contentInset.top - Self.parkGap)
         return g < maxOffset - ThreadScroll.slack ? g : nil
     }
+
+    /// What the thread shows between the header and the composer.
+    var visibleHeight: CGFloat { view.bounds.height - view.contentInset.top - cover }
 
     /// A row's laid-out height (the thinking bubble's, for the reply that takes its place).
     func height(of id: String) -> CGFloat? { rows[id]?.height }
@@ -634,6 +639,7 @@ struct ThreadScrollContainer<Content: View>: UIViewControllerRepresentable {
         c.scroller.closed()
         c.host.view.removeFromSuperview()
         c.rows.view = AnyView(EmptyView())
+        c.host.rootView = Hosted(rows: Rows())   // and the host's graph lets go of what it last drew
     }
     func updateUIViewController(_ c: Controller, context: Context) {
         c.rows.view = root
@@ -723,13 +729,12 @@ extension View {
     /// Whether the bubble is on screen. `newest`: Otto's newest message; a newer one is a reply landing (the one
     /// before a deleted message isn't). `height`: the bubble's laid-out height, while it shows. `composing` and
     /// `dotsHeight`: the dots, and their row's height.
-    func visible(typing: Bool, composing: Bool, newest m: Message?, height: CGFloat?, dotsHeight: CGFloat?) -> Bool {
+    func visible(typing: Bool, composing: Bool, newest m: Message?, height: CGFloat?, dotsHeight: CGFloat?, fits: (Message) -> Bool) -> Bool {
         _ = tick
         let reply = primed && m.map { $0.id != newest?.id && $0.date >= newest?.date ?? .distantPast } == true
-        // Only a short answer grows out of the dots: a long one stops the thread above it (ThreadScroller.parkGoal) and
-        // fades in under your message, as in ChatGPT.
-        let short = m.map { $0.text.count <= 400 && $0.text.filter(\.isNewline).count < 8 } == true
-        if reply, dots, !composing, short, let m, let dotsHeight { morph = (m.id, dotsHeight + (show.shown ? height ?? 0 : 0)) }
+        // Only an answer that fits grows out of the dots: a taller one stops the thread with your message at the top
+        // (ThreadScroller.parkGoal) and fades in under it, as in ChatGPT.
+        if reply, dots, !composing, let m, fits(m), let dotsHeight { morph = (m.id, dotsHeight + (show.shown ? height ?? 0 : 0)) }
         dots = composing
         newest = m.map { ($0.id, $0.date) }
         primed = true

@@ -421,7 +421,7 @@ struct ChatView: View {
         let names = authorNames, lastMine = self.lastMine
         let composing = thread.composing
         let showTyping = bubble.visible(typing: thread.typing, composing: composing, newest: newestOtto, height: scroller.height(of: "typing"),
-                                        dotsHeight: scroller.height(of: "composing"))
+                                        dotsHeight: scroller.height(of: "composing"), fits: fits)
         // Pinned, rows grow on the scroller's own spring while it carries the end along on the same one, so whatever
         // grows at the bottom stays at the bottom. Reading up the thread, nothing animates: the row being read is
         // then held to the point.
@@ -637,6 +637,18 @@ struct ChatView: View {
         guard scroller.following, !scroller.springing, messages.count - windowStart(messages) > Self.page + extra else { return }
         scroller.trimming = true
         windowTop = messages[messages.count - Self.page].id
+    }
+
+    /// Whether Otto's answer `m` fits under your message on screen, so it grows out of the dots with the thread
+    /// following it (ThinkingBubble); taller, the thread stops with your message at the top (ThreadScroller.parkGoal)
+    /// and it fades in. Guessed from its words, since it isn't laid out yet: a line or so out at the edge.
+    private func fits(_ m: Message) -> Bool {
+        let body = UIFont.preferredFont(forTextStyle: .body)
+        let perLine = max(8, (UIScreen.main.bounds.width - 32 - 89 - 28) / (body.pointSize * 0.5))
+        let lines = m.text.split(separator: "\n", omittingEmptySubsequences: false)
+            .reduce(0) { $0 + max(1, Int((CGFloat($1.count) / perLine).rounded(.up))) }
+        let mine = lastMine.flatMap { scroller.height(of: $0.uuidString) } ?? 0
+        return CGFloat(lines) * body.lineHeight + 29 + mine <= scroller.visibleHeight - 16
     }
 
     /// New rows at the end of the thread, told to ThreadScroller: yours sent from here go to the end from anywhere.
@@ -1970,10 +1982,10 @@ private struct Row: View {
             } else if message.pending == true {
                 // As tall as the receipt that takes its place, so the thread doesn't move by the difference.
                 ZStack(alignment: .trailing) {
-                    Text("Delivered").font(size: 12, relativeTo: .caption).fontWeight(.semibold).hidden()
+                    if !plainReceipt { Text("Delivered").font(size: 12, relativeTo: .caption).fontWeight(.semibold).hidden() }
                     Text("Sending…").font(size: 11, relativeTo: .caption2).foregroundStyle(.secondary)
                 }
-                .padding(.trailing, 4)
+                .padding(.trailing, 4).padding(.top, plainReceipt ? -2 : 0)
             } else if let receipt, plainReceipt {
                 Text(receipt ? "Read" : "Delivered").font(size: 11, relativeTo: .caption2).foregroundStyle(.secondary)
                     .padding(.trailing, 4).padding(.top, -2)   // 4: the same right edge as "Not delivered" and "Sending…"
@@ -1990,7 +2002,7 @@ private struct Row: View {
                 .animation(.snappy, value: receipt)
             }
             }
-            .opacity(fresh || sent ? morph : 1)
+            .opacity((fresh && textShown) || sent ? morph : 1)
         }
         // On the row, not the bubble: a bare link's bubble gives way to its card, and the card shares too.
         .sheet(item: $sharing) { ShareSheet(items: [$0]).presentationDetents([.medium, .large]) }
