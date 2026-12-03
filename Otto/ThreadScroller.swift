@@ -92,6 +92,8 @@ import SwiftUI
     var distance: CGFloat { maxOffset - view.contentOffset.y }
     /// Pinned with no finger on the glass: what lands now is followed.
     var following: Bool { brain.pinned && brain.touch == .none }
+    /// The spring is moving the thread.
+    var springing: Bool { link != nil }
     /// The end of the thread when the finger landed. What arrived or opened under the finger since moved the end,
     /// not the reader: a finger resting at the end lifts at the end, whatever landed below it meanwhile.
     @ObservationIgnored private var endAtTouch: CGFloat?
@@ -324,6 +326,9 @@ import SwiftUI
         publish()
     }
 
+    /// The thread went away: nothing more to move.
+    func closed() { stop(); onNearTop = {}; onPullDown = {}; onLanded = { _ in }; onRest = {} }
+
     private func stop() {
         link?.invalidate(); link = nil
         target = nil; left = 0; speed = 0
@@ -357,10 +362,13 @@ import SwiftUI
     private func touchDown() {
         touches += 1
         guard touches == 1 else { return }
+        // Caught mid-follow: where the thread was is "the end" for the finger, and the follow is owed for after.
+        let following = isEnd && link != nil
         stop()
         toTop = false; pagingPaused = false   // a finger takes over from the status bar's scroll
-        if brain.touch == .none { endAtTouch = maxOffset }
+        if brain.touch == .none { endAtTouch = following ? view.contentOffset.y : maxOffset }
         handle(.touchBegan)
+        if following { handle(.endChanged) }
     }
 
     private func touchUp() {
@@ -503,6 +511,12 @@ struct ThreadScrollContainer<Content: View>: UIViewControllerRepresentable {
 
     func makeUIViewController(context: Context) -> Controller {
         Controller(scroller: scroller, root: root)
+    }
+    /// The thread closed: the rows' callbacks hold the scroller, and the scroller holds the rows' host.
+    static func dismantleUIViewController(_ c: Controller, coordinator: ()) {
+        c.scroller.closed()
+        c.host.view.removeFromSuperview()
+        c.host.rootView = AnyView(EmptyView())
     }
     func updateUIViewController(_ c: Controller, context: Context) {
         c.host.rootView = root
