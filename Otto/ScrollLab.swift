@@ -229,6 +229,8 @@ import SwiftUI
             await l.step("rest", after: 1.5)
         },
         // Reading up the thread while replies land: the control counts them; tapped, to the first; then home.
+        // Three short ones are all in view from the end, so the tap is the way back, pinned; ten aren't, so it stops
+        // on the first of them, not pinned.
         "unread": { l in
             await l.step("scroll up", after: 0.5) { l.scrollUp(700) }
             await l.step("three replies while up", after: 1) { l.otto("first while you read") }
@@ -240,9 +242,24 @@ import SwiftUI
                 l.scroller.unreadTapped()
             }
             await l.step("one more", after: 1.5) {
-                l.expect(first.map { l.scroller.labVisible($0) } == true, "on the first new one")
+                l.expect(first.map { l.scroller.labVisible($0) } == true, "the first new one in view")
                 l.expect(l.scroller.unread == nil, "the count gone")
-                l.expect(!l.scroller.pinned, "not pinned")
+                l.expect(l.scroller.pinned, "pinned: the first new one is within reach of the end")
+                l.otto("and one more")
+            }
+            await l.step("followed", after: 1.2) { l.expect(l.scroller.pinned && abs(l.scroller.distance) < 0.5, "the next one followed") }
+            await l.step("scroll up again", after: 0.3) { l.scrollUp(700) }
+            for n in 1...10 {
+                await l.step("reply \(n) while up", after: n == 1 ? 1 : 0.3) { l.otto("reply \(n) while you read, long enough that it wraps onto a second line") }
+            }
+            let firstOfTen = l.store.messages.first { $0.text.hasPrefix("reply 1 while") }?.id.uuidString
+            await l.step("tap the control again", after: 1.5) {
+                l.expect(l.scroller.unread?.count == 10 && l.scroller.unread?.first == firstOfTen, "the count is ten, from the first")
+                l.scroller.unreadTapped()
+            }
+            await l.step("on the first of ten", after: 1.5) {
+                l.expect(firstOfTen.map { l.scroller.labVisible($0) } == true, "on the first new one")
+                l.expect(l.scroller.unread == nil && !l.scroller.pinned, "the count gone, not pinned")
                 l.otto("and one more")
             }
             await l.step("back to the end", after: 1.5) { l.scroller.endTapped() }

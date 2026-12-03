@@ -111,10 +111,14 @@ struct ThreadScroll: Equatable {
             return .hold
 
         case .touchEnded(let coasting, let distance):
+            // A jump, your send or the way-back button already took over from the finger: nothing to settle (the
+            // thread is on its way somewhere; where it is now says nothing about pinned).
+            guard touch != .none else { return .hold }
             if coasting { touch = .coasting; return .hold }
             return settle(distance, animated)
 
         case .coastEnded(let distance):
+            guard touch != .none else { return .hold }
             return settle(distance, animated)
 
         case .moved(let distance):
@@ -124,8 +128,10 @@ struct ThreadScroll: Equatable {
             return .hold
 
         case .toTop:
+            // The system's scroll takes over from any flick.
             pinned = false
             owed = .none
+            touch = .none
             return .hold
 
         case .jump(let id):

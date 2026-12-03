@@ -66,6 +66,7 @@ import SwiftUI
         view.owner = self
         view.alwaysBounceVertical = true
         view.contentInsetAdjustmentBehavior = .never
+        view.automaticallyAdjustsScrollIndicatorInsets = false   // the insets below are the whole of it
         view.keyboardDismissMode = .interactive
         view.topEdgeEffect.style = .soft
         let watcher = TouchWatcher(target: nil, action: nil)
@@ -171,6 +172,8 @@ import SwiftUI
         slack()
         view.contentSize = CGSize(width: view.bounds.width, height: h)
         view.host?.frame = CGRect(x: 0, y: 0, width: view.bounds.width, height: max(h, Self.room))
+        // The first layout with a jump already asked for (a cold open from a notification): there, no travel.
+        if first, case .row? = target, let t = target, goal(t) != nil { land() }
         if follows, glues {
             glue()
             if !trimming { rest() }   // a catch-up or a history load: at rest at the end already
@@ -192,7 +195,8 @@ import SwiftUI
             set(view.contentOffset.y + frame.minY - a.top, holding: true)
             anchor = (id, frame.minY)
         }
-        if case .row(let t) = target, t == id, old == nil { follow(.row(id)) }
+        // A jump waiting for its row (not before the thread has a height: its goal would be clamped to the top).
+        if case .row(let t) = target, t == id, old == nil, contentHeight > 0 { follow(.row(id)) }
         if id == watch { updateVisibility() }
     }
 
@@ -238,8 +242,12 @@ import SwiftUI
     func jump(to id: String) { handle(.jump(id)) }
     /// The way-back button: to the end.
     func endTapped() { handle(.endTapped) }
+    /// To the first new message; if that's the end anyway (it's within reach of the bottom), or it's gone, to the
+    /// end, pinned, so what lands next is followed.
     func unreadTapped() {
-        if let first = brain.unread?.first, rows[first] == nil { handle(.endTapped) } else { handle(.unreadTapped) }
+        guard let first = brain.unread?.first else { return }
+        if rows[first] == nil || goal(.row(first)).map({ $0 >= maxOffset - ThreadScroll.slack }) == true { handle(.endTapped) }
+        else { handle(.unreadTapped) }
     }
 
     private func handle(_ e: ThreadScroll.Event) {
@@ -401,6 +409,7 @@ import SwiftUI
 
     fileprivate func laidOut(_ old: CGSize) {
         view.host?.frame.size.width = view.bounds.width
+        if abs(view.contentSize.width - view.bounds.width) > 0.5 { view.contentSize.width = view.bounds.width }
         guard abs(old.width - view.bounds.width) > 0.5 || abs(old.height - view.bounds.height) > 0.5 else { return }
         if abs(old.width - view.bounds.width) > 0.5 { reflowing = CACurrentMediaTime() + 0.5 }
         handle(.layoutChanged)
