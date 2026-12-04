@@ -23,7 +23,10 @@ import Foundation
 ///                  {"type":"edit","id":"<id>","text":"..."}   Otto rewrote a message it sent (also takes off its `otp`)
 ///                  {"type":"delete","id":"<id>"}   Otto deleted a message it sent (history names it in X-Otto-Deleted)
 ///                  a "message" may carry "otp":{"code","sender"?}: a verification code, shown in a drawer (OTP.swift)
-///                  {"type":"status","text":"Reading ChatView.swift"}   while a reply is in the works
+///                  {"type":"status","text":"Reading ChatView.swift","short"?:"Reading ChatView"}   while a reply is in the works;
+///                   `short` is the step in at most four words, for the header
+///                  {"type":"composing","on":bool}   Otto's reply tool is writing a message for this thread (several bubbles are one
+///                   span); on connect too, right after "typing". The only time the thread shows the typing dots
 ///                  {"type":"approval","id","title","summary","files","expires",…}   something that needs your yes (Approvals.swift);
 ///                   {"type":"approval_done","id"} once it's settled. It may carry "payment", and, from a server that has them,
 ///                   "scopes":["task","always"] with "rule":"…" (a yes that lasts) and "draft":{"channel","to","cc"?,"subject"?,"body"}
@@ -83,7 +86,7 @@ final class LiveBackend: OttoBackend {
     private var drop: String?
     let incoming: AsyncStream<Message>
     let reactions: AsyncStream<(String, String)>
-    let statuses: AsyncStream<String>
+    let statuses: AsyncStream<(String, String?)>
     let todoLists: AsyncStream<[TodoItem]>
     let openTodoLists: AsyncStream<[TodoItem]>
     let browserTiles: AsyncStream<BrowserTile?>
@@ -93,6 +96,7 @@ final class LiveBackend: OttoBackend {
     let desktopSync: DesktopSync?
     let reads: AsyncStream<[String]>
     let typing: AsyncStream<Bool>
+    let composing: AsyncStream<Bool>
     let approvalUpdates: AsyncStream<ApprovalUpdate>
     let voices: AsyncStream<(String, RemoteFile?)>
     let edits: AsyncStream<(String, String)>
@@ -107,7 +111,7 @@ final class LiveBackend: OttoBackend {
     private var pair: (base: URL, token: String)
     private let out: AsyncStream<Message>.Continuation
     private let reacted: AsyncStream<(String, String)>.Continuation
-    private let status: AsyncStream<String>.Continuation
+    private let status: AsyncStream<(String, String?)>.Continuation
     private let todosOut: AsyncStream<[TodoItem]>.Continuation
     private let openTodosOut: AsyncStream<[TodoItem]>.Continuation
     private let browserOut: AsyncStream<BrowserTile?>.Continuation
@@ -118,6 +122,7 @@ final class LiveBackend: OttoBackend {
     private var showoffEnd: Task<Void, Never>?
     private let readIDs: AsyncStream<[String]>.Continuation
     private let typingOn: AsyncStream<Bool>.Continuation
+    private let composingOn: AsyncStream<Bool>.Continuation
     private let approvalOut: AsyncStream<ApprovalUpdate>.Continuation
     private let voiceOut: AsyncStream<(String, RemoteFile?)>.Continuation
     private let edited: AsyncStream<(String, String)>.Continuation
@@ -176,6 +181,7 @@ final class LiveBackend: OttoBackend {
         (pinLists, pinsOut) = AsyncStream.makeStream()
         (reads, readIDs) = AsyncStream.makeStream()
         (typing, typingOn) = AsyncStream.makeStream()
+        (composing, composingOn) = AsyncStream.makeStream()
         (approvalUpdates, approvalOut) = AsyncStream.makeStream()
         (voices, voiceOut) = AsyncStream.makeStream()
         (edits, edited) = AsyncStream.makeStream()
@@ -523,6 +529,7 @@ final class LiveBackend: OttoBackend {
                     + (task.closeCode != .invalid ? " (close \(task.closeCode.rawValue))" : "")
                 refusals = Pairing.refused(status: (task.response as? HTTPURLResponse)?.statusCode, close: task.closeCode.rawValue) ? refusals + 1 : 0
                 lock.withLock { if socket === task { socket = nil }; live = false; drop = why }
+                composingOn.yield(false)   // a span can't outlive the socket: the next connect says where it is
                 task.cancel(with: .goingAway, reason: nil)
                 let stale = lock.withLock { () -> URLSession in
                     defer { wsSession = URLSession(configuration: .default) }
@@ -622,11 +629,12 @@ final class LiveBackend: OttoBackend {
         if f.type == "react", let id = f.id, let emoji = f.emoji { reacted.yield((id, emoji)); return }
         if f.type == "edit", let id = f.id, let text = f.text { edited.yield((id, text)); return }
         if f.type == "delete", let id = f.id { deleted.yield(id); return }
-        if f.type == "status", let text = f.text { status.yield(text); return }
+        if f.type == "status", let text = f.text { status.yield((text, f.short)); return }
         if f.type == "todos" { todosOut.yield(f.items ?? []); return }
         if f.type == "open_todos" { openTodosOut.yield(f.items ?? []); return }
         if f.type == "read", let ids = f.ids { readIDs.yield(ids); return }
         if f.type == "typing", let on = f.on { typingOn.yield(on); return }
+        if f.type == "composing", let on = f.on { composingOn.yield(on); return }
         if f.type == "terminal", let text = f.text, let ts = f.ts { out.yield(Self.terminal(text, ts: ts)); return }
         if f.type == "voice", let id = f.id { voiceOut.yield((id, f.voice)); return }
         if f.type == "notify", let id = f.id, let text = f.text {
@@ -907,6 +915,7 @@ final class LiveBackend: OttoBackend {
         let items: [TodoItem]?
         let otp: OTPCode?
         let quiet: Bool?; let count: Int?
+        let short: String?
     }
     /// Otto's entries carry what the live frame did, so a message that arrived while the
     /// socket was asleep still has its photos, voice and buttons.

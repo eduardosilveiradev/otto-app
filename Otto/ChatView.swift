@@ -15,10 +15,10 @@ import VoiceGlowKit
     /// Otto's own thread: calls, the gate card, approvals, details, photos and voice notes.
     var isOtto: Bool { get }
     var messages: [Message] { get }
-    /// The thinking bubble, and the step it shows.
+    /// Otto is working on a reply, and the step it's on.
     var typing: Bool { get }
     var typingStatus: String? { get }
-    /// Otto's to-do list for the reply, shown in the bubble under the step.
+    /// Otto's to-do list for the reply: the bubble in the thread while it works (TodoBubble).
     var typingTodos: [TodoItem] { get }
     /// Otto is writing the message itself (its send-message tool, not the work before it): the dots.
     var composing: Bool { get }
@@ -359,30 +359,6 @@ struct ChatView: View {
         }
         .animation(.snappy, value: scroller.farFromEnd)
         .animation(still ? .easeOut(duration: 0.2) : .snappy, value: scroller.pinned ? 0 : scroller.unread?.count ?? 0)
-        // What Otto is doing, in one quiet line above the composer, as on the Mac: only while the
-        // thinking bubble is scrolled out of view and the connection is fine, so the step is never on screen twice.
-        .overlay(alignment: .bottomLeading) {
-            if scroller.farFromEnd && !showingResults && thread.typing && thread.connected, let step = thread.typingStatus, !step.isEmpty {
-                // Tapped, back down to the bubble it comes from, with the rest of the work in it.
-                Button { scroller.endTapped() } label: {
-                    HStack(spacing: 6) {
-                        OttoThinkingSpinner(kind: OttoThinkingSpinner.Kind(step: step) ?? .think, size: 13)
-                        Text(step).lineLimit(1).truncationMode(.tail)
-                            .contentTransition(.interpolate)
-                            .animation(.snappy, value: step)
-                    }
-                    // 44pt to tap: half above the line, half below, the lower part under the composer's own touches.
-                    .padding(.horizontal, 10).padding(.vertical, 14).contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .font(size: 12, design: .monospaced, relativeTo: .caption).foregroundStyle(.secondary)
-                .accessibilityLabel("Otto: \(step)").accessibilityHint("Scrolls down to it")
-                .contextMenu { stopMenu }
-                .padding(.leading, 10).padding(.trailing, 62)
-                .padding(.bottom, ui.bottomInset - 8)
-                .transition(.opacity)
-            }
-        }
         // The contact card zooms out of the header's face (CardZoom, on the face below).
         // Something elsewhere put words in the composer (a memory's Correct): the card steps aside for them.
         .onChange(of: store.prefill) { _, words in if words != nil { showDetails = false } }
@@ -405,10 +381,10 @@ struct ChatView: View {
         } message: { Text("Add Otto’s phone number in details (tap Otto’s name).") }
     }
 
-    /// Stop, for the bubble that shows what Otto is doing and for its line when scrolled away from it. Empty
-    /// (so no menu at all) unless this is Otto's thread and the Mac's hello said it can stop a turn.
+    /// Stop, for the header while it says what Otto is doing. Empty (so no menu at all) unless Otto is working in its
+    /// own thread and the Mac's hello said it can stop a turn.
     @ViewBuilder private var stopMenu: some View {
-        if thread.isOtto, store.backend.canStop {
+        if thread.isOtto, thread.typing, store.backend.canStop {
             Button("Stop", systemImage: "stop.circle", role: .destructive) { Task { await store.stopTurn() } }
         }
     }
@@ -424,7 +400,8 @@ struct ChatView: View {
                                                        uniquingKeysWith: { a, _ in a })
         let names = authorNames, lastMine = self.lastMine
         let composing = thread.composing
-        let showTyping = bubble.visible(typing: thread.typing, composing: composing, newest: newestOtto, last: messages.last?.id,
+        // Only while there's a to-do list: what Otto is doing is in the header (`step`).
+        let showTyping = bubble.visible(typing: thread.typing && !thread.typingTodos.isEmpty, composing: composing, newest: newestOtto, last: messages.last?.id,
                                         height: scroller.height(of: "typing"), dotsHeight: scroller.height(of: "composing"), fits: fits)
         // Under the message that was newest when it came up (at the end when that's gone from the window): replies
         // and the dots land below it, and it stays where it is.
@@ -546,12 +523,10 @@ struct ChatView: View {
             // Under Reduce Motion these heights change in one step; the rows' own fades still play.
             .animation(springy, value: showTyping)
             .animation(springy, value: row?.activity.map(\.id))
-            // The thinking bubble's to-do list and a tapback's room above a bubble change heights too.
+            // The to-do bubble's helpers and a tapback's room above a bubble change heights too.
             .animation(springy, value: thread.typingTodos)
             // The browser tile comes and goes; under Reduce Motion it still fades rather than pops.
             .animation(follows ? (still ? .easeOut(duration: 0.2) : ThreadScroller.follow) : nil, value: browser != nil)
-            // A new step's line can wrap to two, or back to one: the bubble's height follows smoothly.
-            .animation(springy, value: thread.typingStatus)
             .animation(springy, value: rows.map(\.element.reaction))
             // A row whose height changes late (a link's card) grows on the thread's spring while it follows.
             .environment(\.threadScroller, scroller)
@@ -628,31 +603,11 @@ struct ChatView: View {
         windowTop = messages[messages.count - Self.page].id
     }
 
-    /// The thinking bubble as a row of the thread. `newest`: it's the thread's last row (for the lab's probe).
+    /// The to-do bubble as a row of the thread. `newest`: it's the thread's last row (for the lab's probe).
     private func typingRow(newest: Bool) -> some View {
-        Typing(status: thread.typingStatus, todos: thread.typingTodos, helpers: helpers, connected: thread.connected).padding(.top, 10).id("typing")
+        TodoBubble(todos: thread.typingTodos, helpers: helpers).padding(.top, 10).id("typing")
             .labProbe(newest ? "newest" : nil, .bottom)
             .threadRow("typing", scroller)
-            // Touch and hold what Otto is doing to stop it: only with a Mac that can (its hello says so).
-            .contextMenu { stopMenu }
-            .accessibilityActions { stopMenu }
-            // Said once, the first time Otto works on a Mac that can be stopped: a menu behind a
-            // hold is otherwise found by nobody (the phone button's hint, for this bubble).
-            .popover(isPresented: $stopHint, arrowEdge: .bottom) {
-                Label("Hold to stop Otto", systemImage: "stop.circle")
-                    .font(size: 14, weight: .medium, relativeTo: .subheadline)
-                    .padding(.horizontal, 14).padding(.vertical, 10)
-                    .presentationCompactAdaptation(.popover)
-            }
-            .task {
-                guard thread.isOtto, store.backend.canStop, !stopHintShown else { return }
-                do { try await Task.sleep(for: .seconds(2)) } catch { return }
-                // Not under talk: a popover from the thread takes talk's full-screen cover down with it.
-                guard !TalkLauncher.shared.open else { return }
-                stopHintShown = true; stopHint = true
-                try? await Task.sleep(for: .seconds(5))
-                stopHint = false
-            }
             // Out quickly when Otto stops: a slower fade would drift with the thread as it closes up.
             .transition(still ? .opacity : .asymmetric(insertion: .scale(scale: 0.5, anchor: .bottomLeading).combined(with: .opacity),
                                                        removal: .opacity.animation(.easeOut(duration: 0.15))))
@@ -770,13 +725,13 @@ struct ChatView: View {
             .liftedTitle()
         } else if pipsOn {
             Button { showDetails = true } label: {
-                HeaderTitle(name: "Otto", status: offline) { FaceView(look: ottoLook, size: 68, live: true, joys: hops + joys, listening: listening, fails: fails).frame(width: 68, height: 68).hop(hops: hops, joys: joys, size: 68, roomAbove: false).launchSeat().background(cardZoom) }
+                HeaderTitle(name: "Otto", status: offline, step: step) { FaceView(look: ottoLook, size: 68, live: true, joys: hops + joys, listening: listening, fails: fails).frame(width: 68, height: 68).hop(hops: hops, joys: joys, size: 68, roomAbove: false).launchSeat().background(cardZoom) }
             }
             .buttonStyle(.press)
             .liftedTitle()
         } else {
             Button { showDetails = true } label: {
-                HeaderTitle(name: "Otto", status: offline) { OttoAvatar(size: 60, listening: listening, hops: hops, joys: joys, fails: fails, roomAbove: false, look: .otto.with(store.ottoFace)).launchSeat().background(cardZoom) }
+                HeaderTitle(name: "Otto", status: offline, step: step) { OttoAvatar(size: 60, listening: listening, hops: hops, joys: joys, fails: fails, roomAbove: false, look: .otto.with(store.ottoFace)).launchSeat().background(cardZoom) }
             }
             .buttonStyle(.press)
         }
@@ -791,6 +746,15 @@ struct ChatView: View {
             cardUp = false
             showDetails = false
         }
+    }
+
+    /// What Otto is doing, in a few words, in the name's place while it works (its own thread only): the server's short
+    /// form of the step, or the step itself cut to the line.
+    private var step: String? {
+        guard thread.isOtto, thread.typing else { return nil }
+        if !thread.connected { return String(localized: "Reconnecting…") }
+        if store.stopping { return String(localized: "Stopping…") }
+        return store.ottoShort ?? store.ottoStatus
     }
 
     /// Said under the name once the Mac has been out of reach a few seconds: the sleeping face alone
@@ -893,6 +857,33 @@ struct ChatView: View {
             title.tint(.primary).opacity(cardUp ? 0 : 1)
                 // The pull-downs' way in for VoiceOver and Full Keyboard Access.
                 .accessibilityAction(named: "Search messages", openSearch)
+                // Touch and hold what Otto is doing to stop it: only with a Mac that can (its hello says so).
+                .contextMenu { stopMenu }
+                .accessibilityActions { stopMenu }
+                // Said once, the first time Otto works on a Mac that can be stopped: a menu behind a
+                // hold is otherwise found by nobody (the phone button's hint, for the header).
+                .popover(isPresented: $stopHint, arrowEdge: .top) {
+                    Label("Hold to stop Otto", systemImage: "stop.circle")
+                        .font(size: 14, weight: .medium, relativeTo: .subheadline)
+                        .padding(.horizontal, 14).padding(.vertical, 10)
+                        .presentationCompactAdaptation(.popover)
+                }
+                .task(id: thread.typing) {
+                    guard thread.typing, thread.isOtto, store.backend.canStop, !stopHintShown else { return }
+                    do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                    // Not under talk: a popover from the thread takes talk's full-screen cover down with it.
+                    guard !TalkLauncher.shared.open else { return }
+                    stopHintShown = true; stopHint = true
+                    try? await Task.sleep(for: .seconds(5))
+                    stopHint = false
+                }
+                // VoiceOver hears each new step once, behind anything it's already saying (a reply read out wins).
+                .onChange(of: step) { _, s in
+                    guard let s, UIAccessibility.isVoiceOverRunning else { return }
+                    var a = AttributedString(s)
+                    a.accessibilitySpeechAnnouncementPriority = .low
+                    AccessibilityNotification.Announcement(a).post()
+                }
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 6)
@@ -933,10 +924,10 @@ struct Composer: View {
     private var todos: [TodoItem] { thread.isOtto && recorder.started == nil ? store.openTodos : [] }
     /// Otto's helpers still at it after the reply: the capsule over the box.
     private var helpers: [Helper] { thread.isOtto && recorder.started == nil ? store.helpers : [] }
-    /// Otto at work: the thinking bubble has the to-dos and the helpers, and the pill and capsule keep their place
-    /// unseen, as they were when it started (`asWorkBegan`). Taken out and put back with every reply, or coming and
-    /// going mid-turn, they bobbed the composer and the thread with it.
-    private var working: Bool { thread.typing }
+    /// Otto at work on a to-do list: its bubble has the to-dos and the helpers, and the pill and capsule keep their
+    /// place unseen, as they were when it started (`asWorkBegan`). Taken out and put back with every reply, or coming
+    /// and going mid-turn, they bobbed the composer and the thread with it. Without a list they stay, and take taps.
+    private var working: Bool { thread.typing && !thread.typingTodos.isEmpty }
     @State private var asWorkBegan: (todos: [TodoItem], helpers: [Helper])?
     private var capsule: Bool { Helper.summary(helpers) != nil }
     @State private var helpersOpen = false
@@ -2883,66 +2874,147 @@ private struct ScaledFont: ViewModifier {
     func body(content: Content) -> some View { content.font(.system(size: size, weight: weight, design: design)) }
 }
 
-struct Typing: View {
-    /// What Otto is doing, shown beside the orb; nil is just the orb.
-    let status: String?
-    /// The list Otto is working through, under the step; empty shows nothing.
-    var todos: [TodoItem] = []
-    /// Otto's helpers, a row each under the step (Helpers.swift).
+/// Otto's to-do list for the reply, while it works: the only bubble in the thread then (the step is in the header).
+/// A window three rows tall onto the list (TodoWindow), under the helpers' rows if there are any. One width the
+/// whole time, so a to-do ticked, started or added never moves the thread.
+struct TodoBubble: View {
+    let todos: [TodoItem]
+    /// Otto's helpers, a row each over the list (Helpers.swift).
     var helpers: [Helper] = []
-    /// Off while the server is unreachable: the orb shows it's reconnecting instead of thinking.
-    let connected: Bool
-
-    /// The mark's kind, held through to-do bookkeeping steps so ticking one off doesn't flicker it.
-    @State private var kind = OttoThinkingSpinner.Kind(step: nil) ?? .think
+    /// The last list there was: the bubble can outlast it by a moment (ThinkingShow's minimum) on its way out.
+    @State private var last: [TodoItem] = []
     @Environment(\.accessibilityReduceMotion) private var still
-
-    #if DEBUG
-    /// `-spinnerKind <kind>`: hold one kind, for screenshots of idle and done.
-    private static let forced = UserDefaults.standard.string(forKey: "spinnerKind").flatMap(OttoThinkingSpinner.Kind.init(rawValue:))
-    #else
-    private static let forced: OttoThinkingSpinner.Kind? = nil
-    #endif
+    @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
-        // Top-aligned so the mark stays on the first line when a long status wraps. A dropped connection is
-        // Otto waiting, the same as on the Mac.
-        // No gap beside the mark when nothing is said next to it: the 8pt sat it 4pt left of centre.
-        HStack(alignment: .top, spacing: connected && status == nil && helpers.isEmpty && todos.isEmpty ? 0 : 8) {
-            OttoThinkingSpinner(kind: Self.forced ?? (connected ? kind : .away), asleep: !connected, ring: .incomingBubble)
-            // A status from before the drop would be stale; say what's actually happening.
-            VStack(alignment: .leading, spacing: 8) {
-                if let status = connected ? status : "Reconnecting…" {
-                    // The same view, re-texted: each step rolls into the next letter by letter,
-                    // the way the chat list's busy line does.
-                    Text(status)
-                        .font(size: 14, relativeTo: .subheadline)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .contentTransition(.numericText())
-                        .transition(.opacity.combined(with: .offset(y: 6)))
-                }
-                if connected && !helpers.isEmpty { HelperList(helpers: helpers).transition(.opacity) }
-                if connected && !todos.isEmpty { TodoList(items: todos).transition(.opacity) }
-            }
+        VStack(alignment: .leading, spacing: 8) {
+            if !helpers.isEmpty { HelperList(helpers: helpers).transition(.opacity) }
+            TodoWindow(items: todos.isEmpty ? last : todos)
         }
         .foregroundStyle(.secondary)
         .padding(.horizontal, 14).padding(.vertical, 12)
+        // The prototype's width; at the accessibility sizes the whole row, as a message's bubble takes.
+        .frame(maxWidth: type.isAccessibilitySize ? .infinity : 284, alignment: .leading)
         .background(BubbleShape(mine: false, tail: true).fill(.incomingBubble))
-        // The bubble springs to a shorter step faster than the old letters fade: keep them inside it.
-        .clipShape(BubbleShape(mine: false, tail: true))
-        .padding(.trailing, 90)
         .frame(maxWidth: .infinity, alignment: .leading)
-        // Last, so the bubble behind the text is inside the animation too: it grows and
-        // shrinks with a longer or shorter step instead of jumping to the new size, on the thread's own follow
-        // spring, so its bottom stays where the scroller carries the end of the thread. Under Reduce Motion
-        // the step and the bubble change at once; these would otherwise override the thread's nil.
-        .animation(still ? nil : ThreadScroller.follow, value: status)
-        .animation(still ? nil : ThreadScroller.follow, value: todos)
+        // Under Reduce Motion the rows change at once; this would otherwise override the thread's nil.
         .animation(still ? nil : ThreadScroller.follow, value: helpers)
-        .animation(still ? nil : .snappy(duration: 0.25), value: connected)
-        .onChange(of: status, initial: true) { _, s in if let k = OttoThinkingSpinner.Kind(step: s) { kind = k } }
+        .onChange(of: todos, initial: true) { if !todos.isEmpty { last = todos } }
     }
 }
+
+/// Otto's to-do list seen through a window three rows tall: the one in progress in the middle row, the last done
+/// above it, the next below, clamped at the ends of the list. It glides to whichever to-do changes. Cut with a mask,
+/// not painted over: an outer row fades across its whole height, only on a side that hides more of the list. Three
+/// or fewer: the list itself, no fades, no count. The count ("3 of 27") opens the whole list in place.
+struct TodoWindow: View {
+    let items: [TodoItem]
+    static let rows = 3, openRows = 8
+    @State private var open = false
+    /// The window's first row as last laid out, to tell a short step from a long hop.
+    @State private var was = 0
+    @ScaledMetric(relativeTo: .footnote) private var row: CGFloat = 18
+    /// TodoList's own spacing: the pitch the window steps by is a row and this.
+    private let gap: CGFloat = 5
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    /// The window's first row: one above the to-do in progress (or the last done), clamped to the list.
+    static func top(_ items: [TodoItem]) -> Int {
+        guard items.count > rows else { return 0 }
+        let at = items.firstIndex { $0.status == .in_progress } ?? items.lastIndex { $0.status == .completed } ?? 0
+        return min(max(at - (rows - 1) / 2, 0), items.count - rows)
+    }
+
+    var body: some View {
+        let n = items.count, windowed = n > Self.rows, step = row + gap
+        let top = Self.top(items), hop = abs(top - was)
+        HStack(alignment: .top, spacing: 8) {
+            Group {
+                if open && windowed {
+                    // The whole list, rows wrapping, eight rows tall at most and scrolled inside.
+                    ScrollView { TodoList(items: items).frame(maxWidth: .infinity, alignment: .leading) }
+                        .scrollIndicators(.hidden)
+                        .frame(height: CGFloat(min(n, Self.openRows)) * step - gap)
+                        .mask(fades(top: false, bottom: n > Self.openRows, edge: step))
+                } else {
+                    TodoList(items: items, row: row)
+                        .offset(y: -CGFloat(top) * step)
+                        // A short step on the thread's own spring; a long hop takes longer, eased at both ends. Inside
+                        // the thread's animation for the list, so this one wins. Reduce Motion: the window jumps.
+                        .animation(still ? nil : hop > 3 ? .timingCurve(0.77, 0, 0.175, 1, duration: min(0.95, 0.38 + 0.034 * Double(hop)))
+                                                         : ThreadScroller.follow, value: top)
+                        .frame(height: CGFloat(min(n, Self.rows)) * step - gap, alignment: .top)
+                        .clipped()
+                        .mask(fades(top: windowed && top > 0, bottom: windowed && top < n - Self.rows, edge: step))
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if windowed { count }
+        }
+        .onChange(of: top) { was = top }
+        .onChange(of: windowed) { if !windowed { open = false } }
+    }
+
+    /// Opaque where the list shows; an edge row's height fading out on a side that hides more.
+    private func fades(top: Bool, bottom: Bool, edge: CGFloat) -> some View {
+        VStack(spacing: 0) {
+            ZStack { LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom); Color.black.opacity(top ? 0 : 1) }
+                .frame(height: edge)
+            Color.black
+            ZStack { LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom); Color.black.opacity(bottom ? 0 : 1) }
+                .frame(height: edge)
+        }
+        // A fade comes and goes as the window reaches an end, under Reduce Motion too.
+        .animation(.easeOut(duration: 0.2), value: top)
+        .animation(.easeOut(duration: 0.2), value: bottom)
+    }
+
+    /// "3 of 27", over the list's trailing edge; opens and closes the whole list.
+    private var count: some View {
+        let done = items.count { $0.status == .completed }
+        return Button { withAnimation(still ? .easeOut(duration: 0.2) : ThreadScroller.follow) { open.toggle() } } label: {
+            HStack(spacing: 3) {
+                Text("\(done) of \(items.count)").monospacedDigit()
+                    .contentTransition(still ? .opacity : .numericText(value: Double(done)))
+                Image(systemName: open && still ? "chevron.up" : "chevron.down")
+                    .font(size: 9, weight: .semibold, relativeTo: .caption2)
+                    .rotationEffect(.degrees(open && !still ? 180 : 0))
+            }
+            .font(size: 12, weight: .medium, relativeTo: .caption)
+            .foregroundStyle(.secondary)
+            // Whole, and no bigger than bar text: past that it took the rows' room.
+            .fixedSize()
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            .frame(height: row)
+            // 44pt to tap without growing the bubble: the area reaches into its padding and the gap above it.
+            .padding(.vertical, 13).padding(.horizontal, 10).contentShape(.rect).padding(.vertical, -13).padding(.horizontal, -10)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text("\(done) of \(items.count) to-dos done"))
+        .accessibilityValue(open ? Text("Expanded") : Text("Collapsed"))
+        .accessibilityHint(open ? Text("Shows three") : Text("Shows the whole list"))
+    }
+}
+
+#if DEBUG
+/// The one runnable check: the window's place on the list. Run with `-todoCheck`; it asserts and prints "todo check ok".
+enum TodoWindowCheck {
+    static func run() {
+        func list(_ n: Int, at: Int?, done: Int = 0) -> [TodoItem] {
+            (0..<n).map { TodoItem(text: "\($0)", status: $0 == at ? .in_progress : $0 < (at ?? done) ? .completed : .pending) }
+        }
+        let cases: [([TodoItem], Int)] = [
+            (list(1, at: 0), 0), (list(3, at: 2), 0),                        // no window
+            (list(9, at: 0), 0), (list(9, at: 1), 0), (list(9, at: 4), 3),   // the one in progress in the middle row…
+            (list(9, at: 8), 6), (list(30, at: 15), 14),                     // …clamped at the end
+            (list(9, at: nil), 0), (list(9, at: nil, done: 9), 6),           // none started; all done: the last done
+            (list(9, at: nil, done: 5), 3),                                  // between two: the last done in the middle
+        ]
+        for (items, top) in cases { assert(TodoWindow.top(items) == top, "\(items.map(\.status)) → \(TodoWindow.top(items)), not \(top)") }
+        print("todo check ok")
+    }
+}
+#endif
 
 /// The browser tile with its picture decoded (OttoStore.browser).
 struct LiveBrowser: Equatable {
@@ -3258,11 +3330,13 @@ private struct PageField: View {
     }
 }
 
-/// Otto's to-do list inside the thinking bubble: done ones ticked and faded, the current one in full ink.
+/// Otto's to-do list: done ones ticked and faded, the current one in full ink.
 struct TodoList: View {
     let items: [TodoItem]
     /// Off for the idle list over the composer: nothing pulses, and nothing is done.
     var working = true
+    /// Each row one line this tall, cut at the end (TodoWindow); nil wraps.
+    var row: CGFloat? = nil
     @Environment(\.accessibilityReduceMotion) private var still
 
     var body: some View {
@@ -3291,8 +3365,10 @@ struct TodoList: View {
                         .foregroundStyle(item.status == .in_progress ? .primary : .secondary)
                         .strikethrough(item.status == .completed, color: .secondary)
                         .opacity(item.status == .completed ? 0.7 : 1)
-                        .fixedSize(horizontal: false, vertical: true)
+                        .lineLimit(row == nil ? nil : 1)
+                        .fixedSize(horizontal: false, vertical: row == nil)
                 }
+                .frame(height: row)
             }
         }
         .accessibilityElement(children: .combine)

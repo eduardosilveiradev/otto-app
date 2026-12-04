@@ -249,15 +249,23 @@ final class OttoStore {
             if ottoTyping && !oldValue { armTypingTimeout() }
         }
     }
-    /// The live line inside the dots bubble: the tool Otto is running right now.
-    var ottoStatus: String?
-    /// Otto's to-do list for this reply, under the live line; empty for most replies.
+    /// The step Otto is on: the tool it's running right now.
+    var ottoStatus: String? { didSet { ottoShort = nil } }
+    /// The same step in at most four words, for the thread's header; nil from an older server (the header cuts the label).
+    var ottoShort: String?
+    /// Otto's to-do list for this reply: the only bubble in the thread while it works. Gone when the reply lands.
     var ottoTodos: [TodoItem] = []
-    /// Otto is writing the message it's about to send: the thread shows the dots, and the message grows out of them.
-    /// Until the server says so (otto-core is adding the signal), a stand-in sets it just before a reply lands
-    /// (the live loop below). The server's signal goes where `backend.typing` sets `ottoTyping`, and holds it on
-    /// until the message itself arrives, so the message lands in the same update that turns it off.
+    /// The dots: Otto is writing the message it's about to send, and the message grows out of them. Driven by the
+    /// server's `composing` span (`heardComposing`); the live loop holds a message that lands while they show until
+    /// they've been seen, then lands it in the same update that turns them off.
     var ottoComposing = false
+    /// The server's span, as last heard. Several bubbles are one span: the dots come back between them.
+    @ObservationIgnored private var serverComposing = false
+    /// When the dots came up: a span of a few milliseconds still shows them for `dotsMinimum`.
+    @ObservationIgnored private var dotsSince = ContinuousClock.now
+    @ObservationIgnored private var dotsLater: Task<Void, Never>?
+    /// Long enough for the dot to open into the bubble of dots (ComposingDots) and be read as such.
+    static let dotsMinimum = 0.7
     /// Otto's open to-dos while it isn't working: the pill over the composer.
     var openTodos: [TodoItem] = []
     /// Otto's helpers (Helpers.swift), as the Mac last listed them less the done ones past their 6 s. Not tied to
@@ -352,10 +360,10 @@ final class OttoStore {
     @ObservationIgnored private var serverTyping = false
     /// An "off" heard while a message's dots show, kept for when the message lands.
     @ObservationIgnored private var typingOffHeld = false
-    /// The message the dots' stand-in holds back (the live loop), so an edit or a deletion that comes meanwhile
+    /// The message the live loop holds back while its dots show, so an edit or a deletion that comes meanwhile
     /// still reaches it.
     @ObservationIgnored private var heldBack: Message?
-    /// What came for a message of Otto's still waiting behind the one whose dots show (the stand-in, in the live loop):
+    /// What came for a message of Otto's still waiting behind the one whose dots show (the live loop):
     /// new words, a voice, a deletion. Applied when the loop lets it in, so it lands as the server has it now.
     @ObservationIgnored private var early: [String: Early] = [:]
     private struct Early { var text: String?; var voiced = false; var audio: RemoteFile?; var gone = false }
@@ -368,6 +376,16 @@ final class OttoStore {
     /// bubble above it stays where it is while it grows.
     func doneComposing(guessOff: Bool = false) {
         ottoComposing = false
+        // More bubbles in the same span: their dots after a beat, so this one's growth and the next dots are drawn apart.
+        if serverComposing {
+            dotsLater?.cancel()
+            dotsLater = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(0.25))
+                guard !Task.isCancelled, let self, serverComposing, !ottoComposing else { return }
+                ottoComposing = true
+                dotsSince = .now
+            }
+        }
         guard typingOffHeld || guessOff else { return }
         typingOffHeld = false
         typingOffLater?.cancel()
@@ -378,8 +396,24 @@ final class OttoStore {
         }
     }
 
+    /// The server's `composing` frame. On: the dots. Off with no message to take their place (the call failed, or the
+    /// message is already in): they go once they've had their time, and a little after, so a message whose frame was
+    /// taken in just behind this one still grows out of them.
+    func heardComposing(_ on: Bool) {
+        serverComposing = on
+        dotsLater?.cancel()
+        if on { if !ottoComposing { ottoComposing = true; dotsSince = .now }; return }
+        guard ottoComposing, heldBack == nil else { return }
+        let left = max(0.25, Self.dotsMinimum - (ContinuousClock.now - dotsSince) / .seconds(1))
+        dotsLater = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(left))
+            guard !Task.isCancelled, let self, !serverComposing, heldBack == nil else { return }
+            doneComposing()   // and a "typing off" held for a message that never came goes through
+        }
+    }
+
     /// The server's word on the thinking bubble. An "off" while the dots show waits for the message: the server sends
-    /// it just after the message, which the dots' stand-in holds back (the live loop), and taken in first it took the
+    /// it just after the message, which the live loop holds back while its dots show, and taken in first it took the
     /// bubble down under the dots, a moment before the message took its place.
     func heardTyping(_ on: Bool) {
         serverTyping = true
@@ -991,18 +1025,37 @@ final class OttoStore {
         if ProcessInfo.processInfo.arguments.contains("-approvalCheck") { ApprovalCheck.run() }
         // `-helpersCheck`: the helpers frame, the capsule's words and the 6 s a done one stays (Helpers.swift).
         if ProcessInfo.processInfo.arguments.contains("-helpersCheck") { HelpersCheck.run() }
+        // `-todoCheck`: where the to-do window sits on the list (TodoWindow.top).
+        if ProcessInfo.processInfo.arguments.contains("-todoCheck") { TodoWindowCheck.run() }
         // `-searchCheck`: the drawer's search filter (Pips.swift).
         if ProcessInfo.processInfo.arguments.contains("-searchCheck") { PipSearchCheck.run() }
         // `-composing`: Otto writing a message that never lands, for the dots.
         if ProcessInfo.processInfo.arguments.contains("-composing") { ottoComposing = true }
         #endif
-        // `-thinking`: Otto stuck mid-reply, for the typing avatar.
+        // `-thinking`: Otto stuck mid-reply, for the header's step (`-thinkingStatus <label>`, `-thinkingShort <words>`).
+        // `-todos`: three to-dos; `-todos <n>` that many, the middle one in progress (30: that one at the server's 120
+        // characters), or the one at `-todosAt <i>`; `-todos done` nine, all done. `-stopping`: a Stop on its way.
         if ProcessInfo.processInfo.arguments.contains("-thinking") { ottoTyping = true; ottoStatus = UserDefaults.standard.string(forKey: "thinkingStatus") ?? "Reading ChatView.swift"
-            if ProcessInfo.processInfo.arguments.contains("-todos") {
-                ottoTodos = [TodoItem(text: "Read the share-sheet code", status: .completed),
-                             TodoItem(text: "Echoing shares to the open app", status: .in_progress),
-                             TodoItem(text: "Build and push", status: .pending)]
-            } }
+            ottoShort = UserDefaults.standard.string(forKey: "thinkingShort")
+            let args = ProcessInfo.processInfo.arguments
+            if let i = args.firstIndex(of: "-todos") {
+                let kind = i + 1 < args.count ? args[i + 1] : ""
+                if let n = Int(kind) {
+                    let at = UserDefaults.standard.string(forKey: "todosAt").flatMap(Int.init) ?? n / 2
+                    ottoTodos = (0..<n).map { k in
+                        TodoItem(text: n == 30 && k == at ? "Reconciling the March and April statements against the receipts folder, then flagging anything without a match"
+                                                          : "Follow up on invoice #\(k + 1)",
+                                 status: k < at ? .completed : k == at ? .in_progress : .pending)
+                    }
+                } else if kind == "done" {
+                    ottoTodos = (1...9).map { TodoItem(text: "Follow up on invoice #\($0)", status: .completed) }
+                } else {
+                    ottoTodos = [TodoItem(text: "Read the share-sheet code", status: .completed),
+                                 TodoItem(text: "Echoing shares to the open app", status: .in_progress),
+                                 TodoItem(text: "Build and push", status: .pending)]
+                }
+            }
+            if args.contains("-stopping") { stopping = true } }
         // `-helpers <live|after|mixed|one|eight|worst>`: Otto's helpers (Helper.sample); live and worst with Otto at work,
         // the rest after its reply. `-helpersOpen` opens the sheet, `-helpersStepsOpen` one row's steps in it.
         // `-helpers sequence` plays it out: three at work, one done, one stopped, the reply, one still at it.
@@ -1056,9 +1109,10 @@ final class OttoStore {
         Task { await checkForUpdate() }
         Task {
             // Each step is proof Otto is still at it, so it also restarts the timeout.
-            for await text in backend.statuses {
+            for await (text, short) in backend.statuses {
                 ottoTyping = true
                 ottoStatus = text
+                ottoShort = short
                 reconcileVoiceDelivery()
                 armTypingTimeout()
             }
@@ -1079,6 +1133,7 @@ final class OttoStore {
             // or a tapback ends them) stop: Otto often answers and then keeps working.
             for await on in backend.typing { heardTyping(on) }
         }
+        Task { for await on in backend.composing { heardComposing(on) } }
         Task {
             for await u in backend.approvalUpdates {
                 switch u {
@@ -1165,6 +1220,7 @@ final class OttoStore {
             }
         }
         var landed = ContinuousClock.now - .seconds(1)
+        var landedComposed = false
         for await incoming in backend.incoming {
             var m = incoming
             // As the server has it now, if it changed (or went) while it waited behind another message's dots.
@@ -1173,18 +1229,25 @@ final class OttoStore {
                 if let t = e.text { m.text = t; m.otp = nil }
                 if e.voiced { m.audio = e.audio; m.isVoice = e.audio != nil }
             }
-            // STAND-IN for the server's composing signal (see `ottoComposing`): a new message of Otto's, with the
-            // thread on screen, first shows the dots for a moment, then lands in the update that ends them. Later
-            // messages wait their turn behind it, each with its own dots after a beat (so the last one's growth and
-            // the next dots are drawn apart). Held back meanwhile, an edit or deletion still reaches it (`heldBack`).
-            // Delete once the server sends the signal.
+            // A message of Otto's that comes while the dots show (the server's `composing` span), with the thread on
+            // screen: held until the dots have had their time, then landed in the update that ends them, so it grows
+            // out of them. A later bubble of the same span gets dots of its own after a beat (`doneComposing`); one
+            // already waiting behind this one gets them here. Held back meanwhile (the beat too), an edit, a voice or a
+            // deletion still reaches it (`heldBack`), and what waits behind it keeps theirs (`early`). No span (an
+            // older server): no dots, and the message simply lands.
             var composed = false
-            if foreground, animated, m.from == .otto, !m.text.isEmpty, !messages.contains(where: { $0.wireID == m.wireID }) {
-                heldBack = m   // through the beat too: an edit or deletion meanwhile reaches it
-                if ContinuousClock.now - landed < .seconds(0.3) { try? await Task.sleep(for: .seconds(0.2)) }
-                guard heldBack != nil else { continue }   // deleted in the beat
-                ottoComposing = true
-                try? await Task.sleep(for: .seconds(0.6))
+            let queued = landedComposed && ContinuousClock.now - landed < .seconds(0.1)
+            if foreground, animated, m.from == .otto, !m.text.isEmpty, ottoComposing || serverComposing || queued,
+               !messages.contains(where: { $0.wireID == m.wireID }) {
+                heldBack = m
+                dotsLater?.cancel()
+                if !ottoComposing {
+                    try? await Task.sleep(for: .seconds(0.25))
+                    guard heldBack != nil else { continue }   // deleted in the beat, or let in by your send
+                    ottoComposing = true
+                    dotsSince = .now
+                }
+                try? await Task.sleep(until: dotsSince + .seconds(Self.dotsMinimum))
                 guard let held = heldBack else { doneComposing(); continue }   // deleted meanwhile
                 m = held
                 heldBack = nil
@@ -1193,6 +1256,7 @@ final class OttoStore {
             defer {
                 if composed { doneComposing(guessOff: !serverTyping) }
                 landed = ContinuousClock.now
+                landedComposed = composed
             }
             if !composed, !serverTyping, m.from == .otto { ottoTyping = false }
             // A reply held for a closed app is in /app/history too: a fresh launch reads
@@ -1214,12 +1278,14 @@ final class OttoStore {
             AccessibilityNotification.Announcement("Otto: \(m.text.prefix(300))").post()
         }
         messages.append(m)
+        // The reply is in: the to-do bubble goes with the dots (the server sends the list again if it changes).
+        if m.from == .otto { ottoTodos = [] }
         reconcileDesktop()
         if m.recorded?.contains(where: { $0.kind == "money" }) == true { Task { await syncSpending() } }   // a charge Otto just wrote down
         if let otp = m.otp { otpDrawer = m; offerToKeyboard(otp, sent: m.date) }
     }
 
-    /// A message the stand-in's queue may still hold (one is held now): not in the thread yet.
+    /// A message the live loop's queue may still hold (one is held now, behind its dots): not in the thread yet.
     /// ponytail: at most 20 kept; an id that never comes stays until relaunch, and past 20 a change waits for history.
     private func waiting(_ id: String) -> Bool {
         heldBack != nil && heldBack?.wireID != id && early.count < 20 && !messages.contains { $0.wireID == id }
@@ -1478,7 +1544,7 @@ final class OttoStore {
     }
 
     func send(_ text: String, shared: Bool = false, id: UUID = UUID()) {
-        // What the dots' stand-in holds came before this: it lands first, out of the dots, and the loop moves on.
+        // What the dots hold came before this: it lands first, out of the dots, and the loop moves on.
         if let h = heldBack { heldBack = nil; add(h); doneComposing() }
         var m = Message(id: id, from: .me, text: text, pending: true)
         if shared { m.shared = true }
