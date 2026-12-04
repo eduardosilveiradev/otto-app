@@ -19,6 +19,8 @@ import SwiftUI
     private(set) var watchedVisible = false
 
     @ObservationIgnored let view = ThreadScrollView()
+    /// The thread pulled left to show when each message was sent (TimeReveal). Sideways only: never moves the scroll.
+    @ObservationIgnored let reveal = TimeReveal()
     @ObservationIgnored private(set) var brain = ThreadScroll()
     @ObservationIgnored var reduceMotion = false
     @ObservationIgnored var watch: String? { didSet { if watch != oldValue { updateVisibility() } } }
@@ -79,6 +81,7 @@ import SwiftUI
         blankTap.cancelsTouchesInView = false
         blankTap.delegate = self
         view.addGestureRecognizer(blankTap)
+        reveal.attach(to: view)
         view.registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { [weak self] (_: ThreadScrollView, _: UITraitCollection) in
             self?.reflowing = CACurrentMediaTime() + 0.5
             self?.handle(.layoutChanged)
@@ -670,6 +673,154 @@ private final class TouchWatcher: UIGestureRecognizer {
     override func reset() { for _ in 0..<down { ended() }; down = 0 }
 }
 
+/// The thread pulled left shows when each message was sent, as in Messages (the rows read `x`: SendTime, in
+/// ChatView.swift). The pull follows the finger to the width of a time, then resists; let go, it springs back from
+/// wherever it is, so a grab on the way back holds it there. Its own pan, which the thread's scroll waits on: a
+/// mostly sideways drag to the left pulls, anything else scrolls, never both. It never touches the scroll view's
+/// offset or insets. Under Reduce Motion nothing slides: the rows step aside at once and the times fade in, then
+/// out on release before the rows step back.
+@MainActor @Observable final class TimeReveal: NSObject, UIGestureRecognizerDelegate {
+    /// How far the rows are pulled left, in points; 0 at rest.
+    private(set) var x: CGFloat = 0
+    /// Reduce Motion: the times are showing (they fade rather than slide).
+    private(set) var shown = false
+    /// The pull that brings every time fully in: the widest time at the current text size, and the gap before it.
+    @ObservationIgnored private(set) var width: CGFloat = 60
+    /// The times' size: the reader's text size, until the column would need more than the room beside a bubble.
+    @ObservationIgnored private(set) var fontSize: CGFloat = 12
+    @ObservationIgnored var reduceMotion = false
+    /// Between a time and the bubble it slid in beside.
+    static let gap: CGFloat = 10
+    /// The empty space beside a bubble at its widest (Row's inset). Your bubbles slide over by the column's width,
+    /// so a column wider than this would push them off the left edge: past it, the times stop growing.
+    static let room: CGFloat = 89
+    @ObservationIgnored private weak var scroll: UIScrollView?
+    /// The pull when the finger landed, before resistance (a grab on the way back starts there).
+    @ObservationIgnored private var from: CGFloat = 0
+    @ObservationIgnored private var speed: CGFloat = 0
+    @ObservationIgnored private var link: CADisplayLink?
+    @ObservationIgnored private var last: CFTimeInterval = 0
+    @ObservationIgnored private var back: Task<Void, Never>?
+
+    func attach(to v: UIScrollView) {
+        scroll = v
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(panned))
+        pan.delegate = self
+        v.addGestureRecognizer(pan)
+        v.panGestureRecognizer.require(toFail: pan)
+        #if DEBUG
+        // `-revealTimes`: the times held out, as if pulled, for screenshots.
+        if ProcessInfo.processInfo.arguments.contains("-revealTimes") {
+            Task { try? await Task.sleep(for: .seconds(2)); grab(); pull(width) }
+        }
+        if ProcessInfo.processInfo.arguments.contains("-revealCheck") { Task { await check() } }
+        #endif
+    }
+
+    #if DEBUG
+    /// `-revealCheck`: a pull, its resistance, a grab on the way back and the return, driven without a finger.
+    private func check() async {
+        try? await Task.sleep(for: .seconds(3))
+        let y = scroll?.contentOffset.y
+        var fails: [String] = []
+        func expect(_ ok: Bool, _ what: @autoclosure () -> String) { if !ok { fails.append(what()) } }
+        grab(); pull(20)
+        expect(reduceMotion ? x == width && shown : x == 20, "followed to \(x)")
+        pull(width + 200)
+        expect(reduceMotion || (x > width && x < width + 40), "past the mark at \(x) of \(width)")
+        release(velocity: 0)
+        try? await Task.sleep(for: .milliseconds(80))
+        let mid = x
+        expect(reduceMotion || (mid > 0 && mid < width + 40), "not on its way back: \(mid)")
+        grab(); pull(0)
+        expect(reduceMotion || abs(x - mid) < 0.5, "a grab at \(mid) held it at \(x)")
+        release(velocity: 0)
+        try? await Task.sleep(for: .seconds(1))
+        expect(x == 0 && !shown && link == nil, "not back at rest: \(x)")
+        expect(scroll?.contentOffset.y == y, "the thread scrolled")
+        print("REVEALCHECK \(fails.isEmpty ? "PASS" : "FAIL: " + fails.joined(separator: "; ")) width=\(width) reduceMotion=\(reduceMotion)")
+    }
+    #endif
+
+    /// Leftward and mostly sideways, decided on the first move (the drawer's swipe and a reply swipe go right).
+    func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+        guard let pan = g as? UIPanGestureRecognizer else { return false }
+        let v = pan.velocity(in: pan.view)
+        return v.x < 0 && -v.x > abs(v.y)
+    }
+
+    @objc private func panned(_ g: UIPanGestureRecognizer) {
+        let dx = -g.translation(in: g.view).x
+        switch g.state {
+        case .began: grab(); pull(dx)
+        case .changed: pull(dx)
+        default: release(velocity: -g.velocity(in: g.view).x)
+        }
+    }
+
+    func grab() {
+        stop()
+        back?.cancel()
+        width = measure()   // the text size may have changed since the last pull
+        // Caught past the mark on the way back: undo the resistance, so the rows don't jump under the finger.
+        from = x <= width ? max(0, x) : width - 80 * log(1 - min(0.99, (x - width) / 40))
+        if reduceMotion { x = width; shown = true }
+    }
+
+    func pull(_ dx: CGFloat) {
+        guard !reduceMotion else { return }
+        // To the mark with the finger, then resisting and easing to a stop 40pt on (the reply swipe's rubber band).
+        let t = max(0, from + dx)
+        x = t <= width ? t : width + 40 * (1 - exp(-(t - width) / 80))
+    }
+
+    /// `velocity`: the finger's, leftward positive. Only a motion back toward rest carries on into the spring.
+    func release(velocity v: CGFloat) {
+        guard !reduceMotion else {
+            shown = false   // the times fade out (SendTime), then the rows step back
+            back = Task { try? await Task.sleep(for: .seconds(0.2)); if !Task.isCancelled { x = 0 } }
+            return
+        }
+        speed = min(0, v)
+        guard link == nil else { return }
+        last = CACurrentMediaTime()
+        let l = CADisplayLink(target: self, selector: #selector(step))
+        l.add(to: .main, forMode: .common)
+        link = l
+    }
+
+    /// Critically damped, response 0.35 s: the thread's own spring (ThreadScroller.follow).
+    @objc private func step(_ l: CADisplayLink) {
+        let dt = min(1.0 / 30, l.targetTimestamp - last)
+        last = l.targetTimestamp
+        let w = 2 * .pi / 0.35
+        speed += (-w * w * x - 2 * w * speed) * dt
+        x += speed * dt
+        if abs(x) < 0.5, abs(speed) < 5 { x = 0; stop() }
+    }
+
+    private func stop() {
+        link?.invalidate()
+        link = nil
+        speed = 0
+    }
+
+    /// The widest time this phone writes (a two-digit hour, morning and evening), as SendTime draws it; sets `fontSize`.
+    private func measure() -> CGFloat {
+        let size = UIFontMetrics(forTextStyle: .caption1).scaledValue(for: 12, compatibleWith: scroll?.traitCollection)
+        let font = UIFont.monospacedDigitSystemFont(ofSize: size, weight: .regular)
+        let day = Calendar.current.startOfDay(for: .now)
+        let widest = [10, 22].map { h in
+            (day.addingTimeInterval(Double(h * 3600 + 58 * 60)).formatted(date: .omitted, time: .shortened) as NSString)
+                .size(withAttributes: [.font: font]).width
+        }.max() ?? 50
+        // Width scales with the size, so the cap is one step (floored, so it never rounds up past the room).
+        let fit = min(1, (Self.room - Self.gap) / ceil(widest))
+        fontSize = (size * fit * 2).rounded(.down) / 2
+        return min(Self.room, ceil(widest * fit) + Self.gap)
+    }
+}
+
 /// The scroll view in SwiftUI, with the thread's rows (SwiftUI, unchanged) hosted inside it.
 struct ThreadScrollContainer<Content: View>: UIViewControllerRepresentable {
     let scroller: ThreadScroller
@@ -696,6 +847,7 @@ struct ThreadScrollContainer<Content: View>: UIViewControllerRepresentable {
         c.rows.view = root
         scroller.view.isScrollEnabled = scrollEnabled
         scroller.reduceMotion = context.environment.accessibilityReduceMotion
+        scroller.reveal.reduceMotion = context.environment.accessibilityReduceMotion
     }
     private var root: AnyView {
         // At its own height and pinned to the host's top. A hosting controller centres its root, so the root is

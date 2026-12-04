@@ -151,7 +151,9 @@ does that on every idle beat), `-drowsy YES` or `NO` (the quiet-hours face, what
 does (`-openPersonAfter 5` waits that long first; `-openPerson "A|B"` opens one, then the other).
 `-pins one|many|worst` pins messages of the thread a seed laid out (`many` is the Mac's 20; `worst` adds a
 long unbroken newest pin and a photo, a card and a PDF the thread no longer has), and `-pinsOpen all` or
-`-pinsOpen one` opens the list or the newest pin's page.
+`-pinsOpen one` opens the list or the newest pin's page. `-revealTimes` holds the thread pulled left, every
+message's send time out, and `-revealCheck` pulls, grabs it on the way back and lets go, then prints whether it
+followed the pull and came to rest.
 
 A Release build with `OTHER_SWIFT_FLAGS='$(inherited) -DPERFDEMO'` also takes `-perfDemo`
 (sends, typing steps, tapbacks and replies in a loop, then prints how many frames ran late)

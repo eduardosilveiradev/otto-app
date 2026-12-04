@@ -1763,10 +1763,12 @@ private struct Row: View {
     /// What VoiceOver reads for the bubble: who, then what.
     private var spoken: String {
         let who = mine ? "You" : name(of: message)
-        if message.isVoice || message.audio != nil { return "\(who): voice message. \(message.text)" }
-        if let d = message.draft { return "\(who): \(d.head) \(d.body)" }
-        return "\(who): \(message.text)"
+        if message.isVoice || message.audio != nil { return "\(who): voice message. \(message.text), \(sentAt)" }
+        if let d = message.draft { return "\(who): \(d.head) \(d.body), \(sentAt)" }
+        return "\(who): \(message.text), \(sentAt)"
     }
+    /// When it was sent, as the thread pulled left shows it (SendTime) and VoiceOver reads it after the words.
+    private var sentAt: String { message.date.formatted(date: .omitted, time: .shortened) }
     /// The menu's other choices, for VoiceOver, which can't long-press: links are inside the
     /// combined element, so they're here too.
     private var spokenExtras: [(String, () -> Void)] {
@@ -1845,13 +1847,15 @@ private struct Row: View {
                 Image(uiImage: img).resizable().scaledToFit()
                     .frame(maxWidth: 253, maxHeight: 320)
                     .clipShape(.rect(cornerRadius: 18, style: .continuous))
+                    .bubbleMid()
                     .onTapGesture { MediaViewer.shared.start = message.id.uuidString }
-                    .accessibilityLabel(mine ? "You: photo" : "\(name(of: message)): photo")
+                    .accessibilityLabel("\(mine ? "You" : name(of: message)): photo, \(sentAt)")
                     .accessibilityAddTraits([.isImage, .isButton])
                     .modifier(Reactable(message: message, badge: !textShown, reactor: reactor, react: react, reply: reply, pin: pinChoice, copy: { UIPasteboard.general.image = img }))
             }
             ForEach(Array((message.files ?? []).enumerated()), id: \.element.id) { i, f in
                 Group { if StudySet.isStudy(f) { StudyBubble(file: f) } else { RemoteFileView(file: f, passNumber: passNumber(f)) } }
+                    .bubbleMid(Thumbs.image(for: message) == nil && i == 0)
                     .modifier(Reactable(message: message, badge: !textShown && Thumbs.image(for: message) == nil && i == 0, reactor: reactor, react: react, reply: reply,
                                         pin: pinChoice, copy: f.kind == "image" ? { if let d = MediaCache.data[f.id], let img = UIImage(data: d) { UIPasteboard.general.image = img } } : nil))
             }
@@ -1891,6 +1895,7 @@ private struct Row: View {
                     }
                 }
                 .clipShape(OutOfDots(width: grow || grew ? grownWidth : 1, height: grow || grew ? grownHeight : 1, tail: tail))
+                .bubbleMid(Thumbs.image(for: message) == nil && (message.files ?? []).isEmpty)
                 // Before the menu, so the bubble lifts with its tapback (and its tail), as it looks in the thread.
                 .overlay(alignment: mine ? .topLeading : .topTrailing) {
                     if let r = message.reaction { Tapback(emoji: r, mine: mine) }
@@ -1948,7 +1953,7 @@ private struct Row: View {
             if !mine, let card = message.card, !card.shown.isEmpty {
                 // A card with no bubble over it carries the message's menu (Pin, and the rest a bubble has).
                 if textShown || Thumbs.image(for: message) != nil || !(message.files ?? []).isEmpty { CardView(card: card, press: press) }
-                else { CardView(card: card, press: press).modifier(Reactable(message: message, badge: true, reactor: reactor, react: react, reply: reply, pin: pinChoice)) }
+                else { CardView(card: card, press: press).bubbleMid().modifier(Reactable(message: message, badge: true, reactor: reactor, react: react, reply: reply, pin: pinChoice)) }
             }
             if !mine, let ids = message.jobs, !ids.isEmpty {
                 // Each coding job this message started, as the Mac has it now. One it hasn't told us about
@@ -1965,6 +1970,8 @@ private struct Row: View {
                 // LinkPreview already caps itself at 280 and hugs its content.
                 LinkPreview(metadata: md)
                     .clipShape(.rect(cornerRadius: 18, style: .continuous))
+                    // A bare link: its card is the message's only bubble.
+                    .bubbleMid(!textShown && Thumbs.image(for: message) == nil && (message.files ?? []).isEmpty && (mine || message.card?.shown.isEmpty ?? true))
                     // Before the menu, so a bare link's card lifts with its tapback.
                     .overlay(alignment: mine ? .topLeading : .topTrailing) {
                         if !textShown, let r = message.reaction { Tapback(emoji: r, mine: mine) }
@@ -2059,6 +2066,8 @@ private struct Row: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { bubbleWidth = $0 }
         .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
         .padding(mine ? .leading : .trailing, inset)
+        // Yours slide aside for the time; Otto's only as far as a wide time needs (large text).
+        .modifier(SendTime(time: sentAt, free: mine ? 0 : max(0, rowWidth - bubbleWidth), reveal: threadScroller?.reveal))
         .scaleEffect(highlighted && !still ? 1.03 : 1, anchor: mine ? .trailing : .leading)
         .brightness(highlighted ? 0.12 : 0)
         // Its own: the thread's rows are hosted apart, so the highlight's animation doesn't reach them from outside.
@@ -2119,6 +2128,49 @@ private struct Row: View {
         .sensoryFeedback(.error, trigger: message.failed == true) { _, new in new }
         .sensoryFeedback(.impact(weight: .light), trigger: swipe >= Self.replyAt) { _, new in new }
         .sensoryFeedback(.impact(weight: .light), trigger: reacted)
+    }
+}
+
+extension VerticalAlignment {
+    /// The middle of a message's first bubble (its photo, file, words, card or link card), for the time beside it.
+    fileprivate enum BubbleMid: AlignmentID { static func defaultValue(in d: ViewDimensions) -> CGFloat { d[VerticalAlignment.center] } }
+    fileprivate static let bubbleMid = VerticalAlignment(BubbleMid.self)
+}
+
+extension View {
+    /// Marks the middle of a message's first bubble for its time (SendTime). Only on the first: a stack averages
+    /// every one it's given, which put the time between a link's words and its card.
+    @ViewBuilder fileprivate func bubbleMid(_ first: Bool = true) -> some View {
+        if first { alignmentGuide(.bubbleMid) { $0[VerticalAlignment.center] } } else { self }
+    }
+}
+
+/// When the message was sent, slid in at the right edge while the thread is pulled left (TimeReveal), across from
+/// the middle of its bubble. Yours slide aside with the pull, as in Messages; Otto's stay where they are unless the
+/// time needs more than the empty space beside them (`free`). Its own view, so a pull runs only this, never the row.
+private struct SendTime: ViewModifier {
+    let time: String
+    let free: CGFloat
+    let reveal: TimeReveal?
+    @Environment(\.accessibilityReduceMotion) private var still
+    func body(content: Content) -> some View {
+        let x = reveal?.x ?? 0
+        content
+            .offset(x: -max(0, x - free))
+            .overlay(alignment: Alignment(horizontal: .trailing, vertical: .bubbleMid)) {
+                if let reveal, x > 0 {
+                    Text(time)
+                        .font(.system(size: reveal.fontSize)).monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1).fixedSize()
+                        // Reduce Motion: in and out by fading, with its own animation (the thread's rows strip theirs).
+                        .opacity(still && !reveal.shown ? 0 : 1)
+                        .animation(.easeOut(duration: 0.2), value: reveal.shown)
+                        .transition(still ? .opacity.animation(.easeOut(duration: 0.2)) : .identity)
+                        .offset(x: reveal.width - x)
+                        .accessibilityHidden(true)   // the bubble's label says it
+                }
+            }
     }
 }
 
