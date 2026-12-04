@@ -37,6 +37,11 @@
  *
  * GET /app/dash/people lists made-up people, for iPhone Search.
  *
+ * What's new as otto-core's docs/app-api.md has it, unless `old` (404, as an Otto from before the log): GET
+ * /app/dash/changelog answers the doc's sample, and the what's-new message is the doc's frame. Its button is the app's
+ * own: a tap on it must never reach this log.
+ *   curl -X POST 'localhost:<port>/test/whatsnew'              the what's-new message, to whoever is connected and to history
+ *
  * Pins as otto-core's pins.ts keeps them: GET /app/pins, POST /app/pins and /app/pins/unpin {id} (404 for an id history
  * hasn't got), and the whole list as a "pins" frame to every app on each change and on every connect. Your messages go
  * into history, so they can be pinned too.
@@ -59,6 +64,14 @@ const talks = new Map<unknown, Talk>()
 const answerText = process.env.TALK_TEXT ?? 'Sunlight is a mix of every colour. The air scatters blue light much more than red.'
 const dropAt = process.env.TALK_DROP, downFor = Number(process.env.TALK_DOWN ?? 7) * 1000
 let downUntil = 0, dropped = false
+const changelog = {   // docs/app-api.md's example, as written
+  channel: 'nightly', currentVersion: '0.17', currentName: '2026-12-06:0.17',
+  releases: [{ name: '2026-12-06:0.17', version: '0.17', date: '2026-12-06', entries: [
+    { kind: 'new', text: 'Coding jobs appear on their project boards.', app: 'Mac', highlight: true },
+    { kind: 'fixed', text: 'Reminders keep their schedule through edits.', app: null, highlight: false }] }],
+  unreleased: { name: null, version: null, date: null, entries: [
+    { kind: 'fixed', text: 'Voice replies finish in Talk and Siri.', app: 'iPhone', highlight: false }] },
+}
 const rows: Record<string, unknown>[] = [   // the thread since start, as /app/history serves it
   { dir: 'out', text: 'Morning. Two things today: the dentist at 16:00 and the boiler man between 9 and 11.', ts: new Date(Date.now() - 3600_000).toISOString(), id: 'h1' },
   { dir: 'out', text: '', ts: new Date(Date.now() - 3500_000).toISOString(), id: 'h2', card: { title: 'This week', blocks: [{ type: 'progress', value: 0.6, label: '3 of 5 workouts' }], actions: [{ label: 'Log a workout', data: 'log a workout' }] } },
@@ -237,6 +250,15 @@ Bun.serve({
     if (p === '/app/dash/rules') return Response.json({ rules: [...rules.values()] })
     if (p.startsWith('/app/dash/rules/') && req.method === 'DELETE') return Response.json({ revoked: rules.delete(decodeURIComponent(p.slice('/app/dash/rules/'.length))) })
     if (p === '/app/dash/people') return Response.json({ cards: people })
+    if (p === '/app/dash/changelog') return Response.json(changelog)
+    if (p === '/test/whatsnew') {
+      const m = { type: 'message', id: crypto.randomUUID().slice(0, 8), ts: new Date().toISOString(), text: '2026-12-06:0.17 is live.', buttons: [], card: {
+        title: 'what\u2019s new in 2026-12-06:0.17',
+        blocks: [{ type: 'list', items: [{ title: 'new on Mac', detail: 'Coding jobs appear on their project boards.' }] }, { type: 'text', text: '1 fix' }],
+        actions: [{ label: 'full changelog', data: 'open changelog' }] } }
+      rows.push({ dir: 'out', ...m }); for (const ws of sockets) ws.send(JSON.stringify(m))
+      return Response.json({ ok: true })
+    }
     if (p === '/app/dash/memory') return Response.json({ items: memory, canForget: true, summary: { text: 'You work in design.', note: 'Rewritten nightly.' }, generatedAt: new Date().toISOString(), graph: { c: [], clusters: [] } })
     if (p === '/app/dash/memory/item') return Response.json({ body: 'Flat white, oat milk. No sugar.' })
     if (p === '/app/dash/memory/forget') { const { id } = await req.json() as { id: string }; const i = memory.findIndex(m => m.id === id); if (i >= 0) memory.splice(i, 1); log('forget', id, i >= 0); return Response.json({ ok: i >= 0 }) }

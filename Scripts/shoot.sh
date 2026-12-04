@@ -299,6 +299,17 @@ shot health stale 6 "The watch hasn't synced: the numbers stay, named for their 
 shot health worst 6 "Worst case: no sleep, no readings, a long activity name, not synced since Friday" $O -details -screen Health -healthWorst
 shot sleep worst 6 "No sleep recorded, and gaps in the two weeks" $O -details -screen Sleep -healthWorst
 shot rules worst 6 "Worst case: the longest rule, one used once, one used 1,284 times, one with no dates" $O -details -screen Rules -rulesWorst
+# What's new: the change log (WhatsNew.swift). The sample is a nightly copy, this week's changes on top.
+shot whatsnew list 6 "What's new on a nightly copy: this week's changes, not released yet, then the releases" $O -details -screen WhatsNew
+shot whatsnew empty 6 "No releases yet" $O -details -screen WhatsNew -emptyDash
+shot whatsnew one 6 "One release" $O -details -screen WhatsNew -changelog one
+shot whatsnew long 6 "A year of weekly releases: the newest month in full, older ones folded by month, then by year (2025 holds one)" $O -details -screen WhatsNew -changelog long
+shot whatsnew quiet 6 "A release that was behind the scenes only, and one with only the Mac's lines" $O -details -screen WhatsNew -changelog quiet
+shot whatsnew wordy 6 "A very long sentence, an address with no spaces and a two-letter line" $O -details -screen WhatsNew -changelog wordy
+shot whatsnew nightly-empty 6 "Nightly with nothing since the release: no this-week group" $O -details -screen WhatsNew -changelog nightlyEmpty
+shot whatsnew loading 4 "The log on its way" $O -details -screen WhatsNew -changelog loading
+shot whatsnew error 12 "Can't reach your Mac, with Try again" $DEAD $N -details -screen WhatsNew
+shot chat whatsnew-card 6 "The what's-new card in the thread; its button opens What's new" $O -cardThread whatsnew
 shot activity jobs-empty 6 "No background jobs" $O -details -screen Activity -activityTab Jobs -emptyDash
 shot calls error 6 "Can't reach your Mac (no callbot)" $O -details -screen Calls
 shot loops stale 6 "A refresh that failed: the page keeps what it had and says how old it is" $O -details -screen Loops -staleDash

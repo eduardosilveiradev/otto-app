@@ -1822,6 +1822,8 @@ final class OttoStore {
     }
 
     func tap(_ button: ActionButton, on id: Message.ID) {
+        // The what's-new card's door to the change log: opened here, never sent, and the card keeps it.
+        if button.data == ActionButton.openChangelog { openPage = "WhatsNew"; return }
         if button.data?.hasPrefix(PipStore.buttonPrefix) == true {   // a pip's: goes back to the pip
             if let i = messages.firstIndex(where: { $0.id == id }) { messages[i].buttons = [] }
             pips.press(button, in: "app")

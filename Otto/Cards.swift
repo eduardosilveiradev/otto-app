@@ -133,11 +133,12 @@ extension ActionButton {
     func tapLabel(ink: Color = .actionInk.opacity(0.7)) -> Text {
         let mark = { (symbol: String) in Text(Image(systemName: symbol)).foregroundStyle(ink) }
         let words = Text(verbatim: label)
+        if data == Self.openChangelog { return words }   // opens a screen here: nothing is sent, so no reply mark
         if url != nil { return Text("\(words)\u{00A0}\(mark("arrow.up.forward.square"))") }
         return Text("\(mark(copy != nil ? "doc.on.doc" : "arrow.turn.down.right"))\u{00A0}\(words)")
     }
     /// What VoiceOver hears after the label: the mark is silent, so a link or a copy says what it does instead.
-    var tapHint: Text { url != nil ? Text("Opens in your browser") : copy != nil ? Text("Copies it") : Text(verbatim: "") }
+    var tapHint: Text { data == Self.openChangelog ? Text("Opens What’s new") : url != nil ? Text("Opens in your browser") : copy != nil ? Text("Copies it") : Text(verbatim: "") }
 }
 
 /// The buttons under a bubble (Otto's or a pip's): each its own pill on the grey one step off the page, with a
@@ -620,6 +621,13 @@ extension Card {
                   actions: [ActionButton(label: "Accept", data: "accept the bike shop quote"),
                             ActionButton(label: "Website", data: nil, url: "https://example.com"),
                             ActionButton(label: "Copy the quote", data: nil, copy: "Rim and spokes, €96, ready Friday")])),
+            // The what's-new card as docs/app-api.md has the server send it; its button opens What's new.
+            ("whatsnew", "", "2026-12-06:0.17 is live.",
+             Card(title: "what’s new in 2026-12-06:0.17", blocks: [
+                .list([.init(title: "new", detail: "Done to-dos clear themselves an hour after you tick them."),
+                       .init(title: "new on iPhone", detail: "Reply bubbles stay in order when you catch up.")]),
+                .text(.init(text: "1 fix", style: nil))],
+                  actions: [ActionButton(label: "full changelog", data: ActionButton.openChangelog)])),
             ("text", "anything i should know about the move", "one thing.",
              Card(blocks: [.text(.init(text: "The movers need the lift booked for Saturday morning. The building office closes at noon on Friday.", style: nil)),
                            .text(.init(text: "From the email on Tuesday.", style: "caption"))])),
@@ -644,7 +652,7 @@ extension Card {
         let keep = only.map { Set($0.split(separator: ",").map(String.init)) }
         let t = Date.now.addingTimeInterval(-600)
         return all.filter { keep?.contains($0.0) ?? true }.flatMap { _, ask, answer, card in
-            [Message(from: .me, text: ask, date: t, read: true), Message(from: .otto, text: answer, date: t, card: card)]
+            (ask.isEmpty ? [] : [Message(from: .me, text: ask, date: t, read: true)]) + [Message(from: .otto, text: answer, date: t, card: card)]
         } + buttons.filter { keep?.contains($0.0) ?? false }.flatMap { _, ask, answer, b in
             [Message(from: .me, text: ask, date: t, read: true), Message(from: .otto, text: answer, date: t, buttons: b)]
         }

@@ -8,6 +8,11 @@ enum MockDash {
         // `-emptyDash`: every list empty, for the empty states. `-mockCalls`: Otto on a live call.
         if CommandLine.arguments.contains("-emptyDash"), let e = empty[path] { return Data(e.utf8) }
         if path == "calls" { return CommandLine.arguments.contains("-mockCalls") ? Data(calls.utf8) : nil }
+        // `-changelog <case>`: one of the log's states (WhatsNew.swift); `none`, an Otto from before the log.
+        if path == "changelog", let c = UserDefaults.standard.string(forKey: "changelog") {
+            if c == "none" { return nil }
+            if let d = DashChangelog.fixture(c) { return d }
+        }
         // `-rulesWorst`: the longest label a server might store, a rule used once, one used 1,284 times, one with no dates.
         if path == "rules", CommandLine.arguments.contains("-rulesWorst") {
             return Data(#"""
@@ -40,6 +45,7 @@ enum MockDash {
         "loops": #"{"open":[],"plan":{"close":[],"propose":[],"avoidance":[]},"recent":[]}"#,
         "jobs": #"{"jobs":[]}"#, "capabilities": #"{"entries":[]}"#, "triggers": #"{"triggers":[]}"#,
         "calls": #"{"calls":[]}"#, "health": #"{"connected":false}"#, "packages": #"{"packages":[]}"#, "rules": #"{"rules":[]}"#,
+        "changelog": #"{"channel":"release","currentVersion":null,"currentName":null,"releases":[],"unreleased":null}"#,
         "trips": #"{"trips":[],"current":null,"problems":{}}"#, "people": #"{"cards":[]}"#,
         "memory": #"{"items":[],"summary":{"text":"","note":"Rewritten nightly from what Otto keeps."},"generatedAt":"2026-11-04T03:00:00Z","graph":{"c":[],"clusters":[]}}"#,
     ]
@@ -80,6 +86,24 @@ enum MockDash {
     #endif
 
     private static let json: [String: String] = [
+        // Invented notes. Nightly: this week's changes on top, then the releases.
+        "changelog": """
+        {"channel":"nightly","currentVersion":"0.17","currentName":"2026-12-06:0.17",
+         "releases":[
+          {"name":"2026-12-06:0.17","version":"0.17","date":"2026-12-06","entries":[
+            {"kind":"new","text":"Otto tells you when it hits a limit or a hiccup, and again when it’s back.","app":null,"highlight":true},
+            {"kind":"new","text":"A warning before the week’s usage runs out, at 80% and at 95%.","app":null,"highlight":true},
+            {"kind":"new","text":"Coding jobs appear on their project boards.","app":"Mac","highlight":true},
+            {"kind":"fixed","text":"A button tapped while Otto was restarting is no longer lost.","app":null,"highlight":false}]},
+          {"name":"2026-11-29:0.16","version":"0.16","date":"2026-11-29","entries":[
+            {"kind":"new","text":"Done to-dos clear themselves an hour after you tick them.","app":null,"highlight":true},
+            {"kind":"fixed","text":"Reply bubbles stay in order when you catch up.","app":"iPhone","highlight":false},
+            {"kind":"fixed","text":"The Mac app can ask for the microphone.","app":"Mac","highlight":false}]}],
+         "unreleased":{"name":null,"version":null,"date":null,"entries":[
+            {"kind":"new","text":"Voice replies finish in Talk and Siri.","app":"iPhone","highlight":false},
+            {"kind":"fixed","text":"Finished jobs stop staying pinned in the sidebar.","app":"Mac","highlight":false},
+            {"kind":"fixed","text":"Reminders keep their schedule through edits.","app":null,"highlight":false}]}}
+        """,
         "rules": """
         {"rules":[
           {"id":"apply:diet","label":"memory clean-ups","created":"2026-11-03T09:12:00Z","uses":4,"lastUsed":"2026-11-14T03:00:00Z"},
