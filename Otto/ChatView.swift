@@ -1849,13 +1849,13 @@ private struct Row: View {
                     .clipShape(.rect(cornerRadius: 18, style: .continuous))
                     .bubbleMid()
                     .onTapGesture { MediaViewer.shared.start = message.id.uuidString }
-                    .accessibilityLabel("\(mine ? "You" : name(of: message)): photo, \(sentAt)")
+                    .accessibilityLabel(mine ? "You: photo" : "\(name(of: message)): photo")
                     .accessibilityAddTraits([.isImage, .isButton])
                     .modifier(Reactable(message: message, badge: !textShown, reactor: reactor, react: react, reply: reply, pin: pinChoice, copy: { UIPasteboard.general.image = img }))
             }
             ForEach(Array((message.files ?? []).enumerated()), id: \.element.id) { i, f in
                 Group { if StudySet.isStudy(f) { StudyBubble(file: f) } else { RemoteFileView(file: f, passNumber: passNumber(f)) } }
-                    .bubbleMid(Thumbs.image(for: message) == nil && i == 0)
+                    .bubbleMid(!message.isPhoto && i == 0)
                     .modifier(Reactable(message: message, badge: !textShown && Thumbs.image(for: message) == nil && i == 0, reactor: reactor, react: react, reply: reply,
                                         pin: pinChoice, copy: f.kind == "image" ? { if let d = MediaCache.data[f.id], let img = UIImage(data: d) { UIPasteboard.general.image = img } } : nil))
             }
@@ -1895,7 +1895,7 @@ private struct Row: View {
                     }
                 }
                 .clipShape(OutOfDots(width: grow || grew ? grownWidth : 1, height: grow || grew ? grownHeight : 1, tail: tail))
-                .bubbleMid(Thumbs.image(for: message) == nil && (message.files ?? []).isEmpty)
+                .bubbleMid(!message.isPhoto && (message.files ?? []).isEmpty)
                 // Before the menu, so the bubble lifts with its tapback (and its tail), as it looks in the thread.
                 .overlay(alignment: mine ? .topLeading : .topTrailing) {
                     if let r = message.reaction { Tapback(emoji: r, mine: mine) }
@@ -1971,7 +1971,7 @@ private struct Row: View {
                 LinkPreview(metadata: md)
                     .clipShape(.rect(cornerRadius: 18, style: .continuous))
                     // A bare link: its card is the message's only bubble.
-                    .bubbleMid(!textShown && Thumbs.image(for: message) == nil && (message.files ?? []).isEmpty && (mine || message.card?.shown.isEmpty ?? true))
+                    .bubbleMid(!textShown && !message.isPhoto && (message.files ?? []).isEmpty && (mine || message.card?.shown.isEmpty ?? true))
                     // Before the menu, so a bare link's card lifts with its tapback.
                     .overlay(alignment: mine ? .topLeading : .topTrailing) {
                         if !textShown, let r = message.reaction { Tapback(emoji: r, mine: mine) }
@@ -2837,7 +2837,11 @@ private struct SpokenActions: ViewModifier {
             if let copy { content.accessibilityAction(named: "Copy", copy) } else { content }
         } else {
             labelled(content)
-                .accessibilityValue(message.reaction.map { "\(Row.tapbackNames[$0] ?? $0) from \(reactor)" } ?? "")
+                // When it was sent, unless the label already says it (a text bubble's does): a photo, file, card or
+                // bare link carries it here, once per message, as the thread pulled left shows it.
+                .accessibilityValue([message.reaction.map { "\(Row.tapbackNames[$0] ?? $0) from \(reactor)" },
+                                     label == nil ? message.date.formatted(date: .omitted, time: .shortened) : nil]
+                    .compactMap { $0 }.joined(separator: ", "))
                 .accessibilityAction(named: "Reply", reply)
                 .accessibilityActions {
                     if message.from == .otto && !message.isConversation {

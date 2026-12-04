@@ -785,6 +785,7 @@ private final class TouchWatcher: UIGestureRecognizer {
         guard link == nil else { return }
         last = CACurrentMediaTime()
         let l = CADisplayLink(target: self, selector: #selector(step))
+        l.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
         l.add(to: .main, forMode: .common)
         link = l
     }
