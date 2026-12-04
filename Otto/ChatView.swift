@@ -924,11 +924,14 @@ struct Composer: View {
     private var todos: [TodoItem] { thread.isOtto && recorder.started == nil ? store.openTodos : [] }
     /// Otto's helpers still at it after the reply: the capsule over the box.
     private var helpers: [Helper] { thread.isOtto && recorder.started == nil ? store.helpers : [] }
-    /// Otto at work on a to-do list: its bubble has the to-dos and the helpers, and the pill and capsule keep their
-    /// place unseen, as they were when it started (`asWorkBegan`). Taken out and put back with every reply, or coming
-    /// and going mid-turn, they bobbed the composer and the thread with it. Without a list they stay, and take taps.
+    /// Otto at work on a to-do list: its bubble has the to-dos and the helpers, so the pill and capsule step out of
+    /// the composer, room and all (kept unseen, their room was an empty band under the bubble). A reply clears the
+    /// list until Otto next updates it, so they wait `grace` for it before coming back (`atWork`): out and back with
+    /// every reply, they bobbed the composer and the thread with it. Otto done: back at once. Without a list they
+    /// stay, and take taps.
     private var working: Bool { thread.typing && !thread.typingTodos.isEmpty }
-    @State private var asWorkBegan: (todos: [TodoItem], helpers: [Helper])?
+    @State private var atWork = false
+    private static let grace: Duration = .seconds(3)
     private var capsule: Bool { Helper.summary(helpers) != nil }
     @State private var helpersOpen = false
     /// An approval put off with Later. It needs you, so it takes the to-dos' place until it's answered.
@@ -969,23 +972,9 @@ struct Composer: View {
             ApprovalPill(request: waiting, waiting: store.approvals.count { store.hiddenApprovals.contains($0.id) }) { store.reopenApproval(waiting.id) }.transition(.opacity)
         } else if let lapsed {
             ApprovalPill(request: lapsed, lapsed: true) { store.lapsedApproval = nil }.transition(.opacity)
-        } else {
-            if let held = asWorkBegan {
-                // Otto at work: glassless copies of them as they were, hidden, keeping their room (the swap is one frame,
-                // no fade, so the room never holds both). Not the real ones at opacity 0: in the glass container their
-                // glass and words were still drawn, and a pill you could see took no taps. Nothing held, nothing here:
-                // an empty stack would still take the stack's 8pt.
-                if Helper.summary(held.helpers) != nil || !held.todos.isEmpty {
-                    VStack(alignment: .leading, spacing: 8) {
-                        if Helper.summary(held.helpers) != nil { HelperCapsule(helpers: held.helpers, ghost: true) {} }
-                        if !held.todos.isEmpty { TodoPill(items: held.todos, open: .constant(false), ghost: true) }
-                    }
-                    .hidden()
-                }
-            } else {
-                if capsule { HelperCapsule(helpers: helpers) { helpersOpen = true }.transition(.opacity) }
-                if !todos.isEmpty { TodoPill(items: todos, open: $todosOpen).transition(.opacity) }
-            }
+        } else if !atWork {
+            if capsule { HelperCapsule(helpers: helpers) { helpersOpen = true }.transition(.opacity) }
+            if !todos.isEmpty { TodoPill(items: todos, open: $todosOpen).transition(.opacity) }
         }
         HStack(alignment: .bottom, spacing: 12) {
             if thread.isOtto {
@@ -1088,6 +1077,7 @@ struct Composer: View {
         .animation(still ? nil : .snappy(duration: 0.22), value: todos)
         .animation(still ? nil : .snappy(duration: 0.22), value: todosOpen)
         .animation(still ? nil : .snappy(duration: 0.22), value: capsule)
+        .animation(still ? nil : .snappy(duration: 0.22), value: atWork)
         }
         // Messages pulls the bar in toward the edges while the keyboard is up.
         .padding(.horizontal, focused ? 15 : 27)
@@ -1112,13 +1102,13 @@ struct Composer: View {
         // Re-measured: the bar's bottom padding changes with focus, and a stale height left the thread resting 12pt high.
         .onChange(of: focused) { ui.focused = focused; if focused { todosOpen = false }; ui.relayout() }
         .onChange(of: todos) { if todos.isEmpty { todosOpen = false }; ui.relayout() }
-        .onChange(of: working, initial: true) {
-            var t = Transaction(); t.disablesAnimations = true
-            withTransaction(t) {
-                asWorkBegan = working ? (todos, helpers) : nil
-                if working { todosOpen = false }
-            }
+        .task(id: working) {
+            if working { atWork = true; todosOpen = false; return }
+            if thread.typing { try? await Task.sleep(for: Self.grace) }
+            if !Task.isCancelled { atWork = false }
         }
+        .onChange(of: thread.typing) { if !thread.typing { atWork = false } }
+        .onChange(of: atWork) { ui.relayout() }
         .onChange(of: todosOpen) { ui.relayout() }
         .onChange(of: capsule) { ui.relayout() }
         // On the composer, not the capsule: the capsule goes when the last one finishes.
@@ -2910,7 +2900,8 @@ struct TodoBubble: View {
 struct TodoWindow: View {
     let items: [TodoItem]
     static let rows = 3, openRows = 8
-    @State private var open = false
+    /// `-todoWindowOpen`: open, for screenshots.
+    @State private var open = ProcessInfo.processInfo.arguments.contains("-todoWindowOpen")
     /// The window's first row as last laid out, to tell a short step from a long hop.
     @State private var was = 0
     @ScaledMetric(relativeTo: .footnote) private var row: CGFloat = 18
@@ -3402,8 +3393,6 @@ private struct Tick: Shape {
 struct TodoPill: View {
     let items: [TodoItem]
     @Binding var open: Bool
-    /// No glass: the composer's stand-in while Otto works, hidden, for its room only.
-    var ghost = false
     @Environment(\.accessibilityReduceMotion) private var still
 
     var body: some View {
@@ -3444,7 +3433,7 @@ struct TodoPill: View {
             }
         }
         .padding(.horizontal, 12)
-        .glassEffect(ghost ? .identity : .regular.interactive(), in: .rect(cornerRadius: 17, style: .continuous))
+        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 17, style: .continuous))
         .sensoryFeedback(.selection, trigger: open)
     }
 }
@@ -3755,6 +3744,8 @@ final class KeyboardDock: UIViewController, UIGestureRecognizerDelegate {
     private var glowBottom: NSLayoutConstraint!
     /// How far the bar was sunk below its frame (Composer's offset) at the last layout.
     private var lastSink: CGFloat = 12
+    /// The composer's height changed since the last layout: told to the scroller with the cover it makes.
+    private var resized = false
     private let onPan: ((UIPanGestureRecognizer) -> Void)?
 
     init(store: OttoStore, thread chat: any ChatThread, onDrawer: (() -> Void)? = nil, onPan: ((UIPanGestureRecognizer) -> Void)? = nil) {
@@ -3846,6 +3837,7 @@ final class KeyboardDock: UIViewController, UIGestureRecognizerDelegate {
         ui.height = h
         guard abs(h - composerHeight.constant) > 0.5 else { return }
         composerHeight.constant = h
+        resized = true
         if animated { UIView.animate(withDuration: 0.2) { self.view.layoutIfNeeded() } }
     }
 
@@ -3871,9 +3863,10 @@ final class KeyboardDock: UIViewController, UIGestureRecognizerDelegate {
             a.addAnimations { self.scroller.setCover(covered) }
             a.startAnimation()
         } else {
-            scroller.setCover(covered)
+            scroller.setCover(covered, resized: resized)
         }
         guard abs(ui.bottomInset - covered) > 0.5 else { return }
+        resized = false   // only once the cover has moved: a height can be measured a pass before the frame takes it
         // Inside the keyboard's animation block this runs once, with the final frame; a
         // drag-to-dismiss calls it every frame outside any block. On the keyboard's curve, so what
         // SwiftUI sizes from it (the fade behind the composer, in black or white) rises with the

@@ -281,7 +281,8 @@ import SwiftUI
 
     /// What the composer, keyboard and trays cover at the bottom. Called from inside their animation when they
     /// animate, so the offset change below rides the same curve, frame for frame.
-    func setCover(_ c: CGFloat) {
+    /// `resized`: the composer itself changed height (a pill coming or going), not the keyboard.
+    func setCover(_ c: CGFloat, resized: Bool = false) {
         guard abs(c - cover) > 0.01 else { return }
         // Where the thread was: taking in the inset below can make UIKit pull a reader near the end in first.
         let old = cover, y0 = view.contentOffset.y, end0 = maxOffset
@@ -291,6 +292,9 @@ import SwiftUI
         slack()
         view.verticalScrollIndicatorInsets.bottom = c
         switch brain.handle(.coverChanged) {
+        // The composer's own height changing while the spring carries the thread to the end (the to-dos pill back as
+        // Otto's to-do bubble goes): the spring takes that on too. Glued, the thread stepped by it mid-flight.
+        case .follow where resized && link != nil && isEnd: left += c - old
         case .follow: glue()
         default:
             // Not pinned: the same messages stay above the composer. A jump under way re-aims from there.
