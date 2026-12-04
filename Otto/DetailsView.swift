@@ -42,6 +42,10 @@ struct DetailsView: View {
     @State private var scanning = false
     /// A watch is connected on the Mac: only then is there a Health row (most people running this have none).
     @State private var hasHealth = false
+    /// "Ring my phone" on its way to the Mac: the switch moves under the finger, and the Mac's answer settles it.
+    @State private var ringFlip: Bool?
+    /// The Mac didn't answer the last flip, so the switch slid back: said under it.
+    @State private var ringUnchanged = false
     enum ServerCheck: Equatable { case checking, connected, failed(String) }
     #if DEBUG
     /// `-details -checkServer` opens scrolled to the server fields and submits them, for screenshots.
@@ -110,6 +114,24 @@ struct DetailsView: View {
                                 Button("\(h) hour\(h == 1 ? "" : "s")") { Task { await store.setSnooze(.minutes(h * 60)) } }
                             }
                         }
+                    }
+                    // The Mac's value, never a guess: no row until it has said, and it flips off by itself when the Mac does.
+                    if let ring = store.ringPhone {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Toggle("Ring my phone", isOn: Binding(get: { ringFlip ?? ring.on }, set: { flipRing($0) }))
+                                .disabled(ringFlip != nil)
+                                .accessibilityHint("Otto rings this phone for everything until you use your Mac again.")
+                            Text("Otto rings this phone for everything until you use your Mac again.")
+                                .font(.footnote).foregroundStyle(.secondary)
+                                .accessibilityHidden(true)   // the switch's hint
+                            if ringUnchanged {
+                                Text("Didn’t change: your Mac didn’t answer. Try again.").font(.footnote).foregroundStyle(Color.redInk)
+                                    .transition(.opacity)
+                            }
+                        }
+                        .animation(.spring(duration: 0.3, bounce: 0), value: ringUnchanged)
+                        .onChange(of: ring) { ringUnchanged = false }   // the Mac has said something newer
+                        .id("ring")
                     }
                     // Only once the server has said: a guessed "on" that can't be changed is worse than no row.
                     if let speak = speakReplies {
@@ -288,6 +310,8 @@ struct DetailsView: View {
                 }
                 #endif
                 #if DEBUG
+                // `-ringPhone`: its row, mid-screen at any text size.
+                if CommandLine.arguments.contains("-ringPhone") { try? await Task.sleep(for: .seconds(2)); proxy.scrollTo("ring", anchor: .center); return }
                 // `-notificationsOff`: the row that says so sits beside the settings, down the card.
                 if CommandLine.arguments.contains("-notificationsOff") { try? await Task.sleep(for: .seconds(2)); proxy.scrollTo("server", anchor: .bottom); return }
                 #endif
@@ -297,6 +321,20 @@ struct DetailsView: View {
                 proxy.scrollTo("server", anchor: .center)
             }
             }
+        }
+    }
+
+    /// As SettingsView's flips: the switch slides over at once; no answer from the Mac slides it back and says so.
+    private func flipRing(_ on: Bool) {
+        ringFlip = on
+        Task {
+            let outcome = await store.backend.ringPhone(on)
+            if case .done(let r) = outcome { store.showRing(r) }
+            withAnimation(.spring(duration: 0.3, bounce: 0)) {
+                ringUnchanged = if case .done = outcome { false } else { true }
+                ringFlip = nil
+            }
+            if ringUnchanged { AccessibilityNotification.Announcement("Didn’t change: your Mac didn’t answer.").post() }
         }
     }
 

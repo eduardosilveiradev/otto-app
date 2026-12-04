@@ -42,6 +42,10 @@
  * into history, so they can be pinned too.
  *   curl -X POST 'localhost:<port>/test/pin?id=h2'            pin (or /test/unpin) as the Mac would, from another device
  *   curl -X POST 'localhost:<port>/test/showoff?seconds=20'    show-off mode for 20 s: pins go empty, and come back with no frame
+ *
+ * "Ring my phone" as otto-core's deskquiet.ts keeps it, unless `old`: a ring.phone frame on every connect and every change,
+ * {"type":"ring.phone","on"} from any app sets it and comes back to all of them, and an off while off sends nothing.
+ *   curl -X POST 'localhost:<port>/test/ring?on=0'             the Mac turns it off (input there); on=1 turns it on
  */
 const port = Number(process.argv[2] ?? 4599), delay = Number(process.argv[3] ?? 0), old = process.argv[4] === 'old', noscreen = process.argv[4] === 'noscreen', noimage = process.argv[4] === 'noimage'
 const log = (...a: unknown[]) => console.log(new Date().toISOString().slice(11, 23), ...a)
@@ -59,6 +63,14 @@ const rows: Record<string, unknown>[] = [   // the thread since start, as /app/h
   { dir: 'out', text: 'Morning. Two things today: the dentist at 16:00 and the boiler man between 9 and 11.', ts: new Date(Date.now() - 3600_000).toISOString(), id: 'h1' },
   { dir: 'out', text: '', ts: new Date(Date.now() - 3500_000).toISOString(), id: 'h2', card: { title: 'This week', blocks: [{ type: 'progress', value: 0.6, label: '3 of 5 workouts' }], actions: [{ label: 'Log a workout', data: 'log a workout' }] } },
 ]
+let ringUntil = 0
+const ringFrame = () => JSON.stringify(Date.now() < ringUntil ? { type: 'ring.phone', on: true, until: new Date(ringUntil).toISOString() } : { type: 'ring.phone', on: false })
+function setRing(on: boolean, why: string) {
+  if (!on && Date.now() >= ringUntil) return   // off already: nothing to say
+  ringUntil = on ? Date.now() + 12 * 3600_000 : 0
+  log(`ring my phone ${on ? 'on' : 'off'}: ${why}`)
+  for (const ws of sockets) ws.send(ringFrame())
+}
 type Pin = { id: string; pinnedAt: string; message: Record<string, unknown> }
 let pins: Pin[] = [], showoffUntil = 0
 const visiblePins = () => Date.now() < showoffUntil ? [] : pins
@@ -211,6 +223,7 @@ Bun.serve({
     if (p === '/test/turn') { void turn(Number(u.searchParams.get('todos') ?? 9), Number(u.searchParams.get('bubbles') ?? 1), Number(u.searchParams.get('compose') ?? process.env.COMPOSE_MS ?? 900)); return Response.json({ ok: true }) }
     if (old) return new Response('not found', { status: 404 })
     if (p === '/app/approvals') return Response.json([...approvals.values()])
+    if (p === '/test/ring' && !old) { setRing(u.searchParams.get('on') === '1', 'from /test/ring'); return Response.json({ on: Date.now() < ringUntil }) }
     if (p === '/test/working') { for (const ws of sockets) { ws.send(JSON.stringify({ type: 'typing', on: true })); ws.send(JSON.stringify({ type: 'status', text: 'Reading your mail' })) }; return Response.json({ ok: true }) }
     if (p === '/test/browser') { browsing = true; held = false; for (const ws of sockets) ws.send(browserFrame()); return Response.json({ ok: true }) }
     if (p === '/app/browser/hold') { held = (await req.json() as { hold: boolean }).hold === true; for (const ws of sockets) ws.send(browserFrame()); return Response.json({ held }) }
@@ -236,6 +249,7 @@ Bun.serve({
       ws.send(pinsFrame())
       for (const a of approvals.values()) ws.send(frame(a))
       if (browsing && !old) ws.send(browserFrame())
+      if (!old) ws.send(ringFrame())
     },
     close(ws) {
       sockets.delete(ws); log('socket closed')
@@ -284,6 +298,7 @@ Bun.serve({
           return
         }
         if (f.type === 'approval_alerted') { alerted.add(f.id); return }
+        if (f.type === 'ring.phone') { if (!old && typeof f.on === 'boolean') setRing(f.on, 'from the app'); return }
         if (f.type === 'message' && typeof f.id === 'string') {
           rows.push({ dir: 'in', text: f.text ?? '', ts: new Date().toISOString(), id: f.id })
           if (process.env.TURN_ON_SEND) setTimeout(() => void turn(Number(process.env.TURN_ON_SEND), 1), 600)

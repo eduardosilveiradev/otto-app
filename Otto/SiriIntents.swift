@@ -186,6 +186,44 @@ struct CallOtto: AppIntent {
     }
 }
 
+/// "Ring my phone" from Shortcuts, the Action button, Control Center or an automation (leaving home): every message
+/// rings this phone, Mac app open or not, until the Mac is used again. Over the socket, without opening the app.
+struct RingMyPhone: AppIntent {
+    static let title: LocalizedStringResource = "Ring My Phone"
+    static let description = IntentDescription("Have Otto ring this phone for every message, even with your Mac open, until you use your Mac again. Or turn that off.")
+    static let supportedModes: IntentModes = [.background]
+    // A leaving-home automation runs on a locked phone, and a switch for where alerts go gives nothing away.
+    static let authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed
+
+    @Parameter(title: "Ring my phone", default: .on) var state: RingSwitch
+    static var parameterSummary: some ParameterSummary { Summary("Ring my phone: \(\.$state)") }
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        .result(dialog: "\(await Self.answer(state == .on))")
+    }
+
+    /// What it says, in every case: done, can't reach the Mac, or a Mac whose Otto is too old for it.
+    @MainActor static func answer(_ on: Bool) async -> String {
+        let store = OttoStore.shared
+        guard store.backend is LiveBackend else { return String(localized: "Otto isn’t set up on this phone yet, so nothing changed.") }
+        switch await store.backend.ringPhone(on) {
+        case .done(let r):
+            store.showRing(r)
+            return r.on ? String(localized: "Otto will ring this phone for everything until you use your Mac again.")
+                : String(localized: "Ring my phone is off.")
+        case .unknown: return String(localized: "The Otto on your Mac doesn’t have Ring my phone yet, so nothing changed.")
+        case .unreachable: return String(localized: "Couldn’t reach your Mac, so nothing changed.")
+        }
+    }
+}
+
+enum RingSwitch: String, AppEnum {
+    case on, off
+    static let typeDisplayRepresentation: TypeDisplayRepresentation = "Ring My Phone"
+    static let caseDisplayRepresentations: [RingSwitch: DisplayRepresentation] = [.on: "On", .off: "Off"]
+}
+
 struct OttoShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(intent: MessageOtto(),
@@ -204,5 +242,9 @@ struct OttoShortcuts: AppShortcutsProvider {
                     // Not "Talk to Otto": that one is Message Otto's.
                     phrases: ["Talk with \(.applicationName)", "\(.applicationName) talk mode", "Start talk mode in \(.applicationName)"],
                     shortTitle: "Talk with Otto", systemImageName: "waveform")
+        AppShortcut(intent: RingMyPhone(),
+                    phrases: ["Ring my phone with \(.applicationName)", "Turn \(\.$state) ring my phone in \(.applicationName)",
+                              "\(.applicationName), ring my phone \(\.$state)"],
+                    shortTitle: "Ring My Phone", systemImageName: "iphone.radiowaves.left.and.right")
     }
 }

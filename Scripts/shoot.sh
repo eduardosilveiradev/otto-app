@@ -280,6 +280,9 @@ shot details card 6 "Contact card: today, sections, settings, server" $O -detail
 shot details snoozed 6 "Snoozed, with what's held" $O -details -snoozed
 shot details pair-link-pasted 16 "A pairing link pasted into the address: both fields filled and checked at once; the call keys it carried wait for a Mac that answers" $O -details -pasteLink 'otto://pair?server=http://127.0.0.1:9&token=demo-token&vapiKey=pk_demo&vapiAssistant=asst_demo'
 shot details notifications-off 9 "Notifications refused on this phone: the card says so beside its settings, with the way to turn them on" $O -details -notificationsOff
+shot details ring-on 6 "Ring my phone on, as the Mac says it: every message rings this phone until the Mac is used" $O -details -ringPhone on
+shot details ring-off 6 "Ring my phone off. A Mac from before the switch says nothing, and the row isn't there (details-card)" $O -details -ringPhone off
+shot details ring-turned-off 12 "On at launch, then the Mac turns it off 8 s in (it was used again): the open card's switch follows" $O -details -ringPhone later
 shot details server-check-failed 13 "Server check under the token: can't reach" $DEAD $N -details -checkServer
 for s in Loops Schedules Calls Memory People Money Health Sleep Trips Passport Packages Status Devices Rules Glasses Settings; do
   l=$(echo $s | tr A-Z a-z)
