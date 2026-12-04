@@ -1,6 +1,14 @@
 import SwiftUI
 
 #if DEBUG || SCROLLLAB
+/// Otto's long answer, for the cases that stop the thread under your message.
+private let basilAnswer = "Here’s how:\n\n" + [
+    "Pick a pot one size up, with a hole in the bottom.", "Water the basil an hour before, so the roots hold together.",
+    "Put a layer of fresh potting soil in the new pot.", "Tip the old pot on its side and ease the plant out by the base.",
+    "Loosen the outer roots with your fingers; leave the middle alone.", "Set it in so the top of the roots sits just under the rim.",
+    "Fill around it with soil and press it down lightly.", "Water until it runs out of the bottom, then let it drain.",
+    "Keep it out of strong sun for two or three days.", "After that, back to a bright window, and pinch the tips to keep it bushy.",
+].enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n\n")
 
 /// `-scrollCase <case>`: one way the thread moves on its own, replayed with invented messages, while a display
 /// link writes the thread's scroll position for every frame to `tmp/scroll-lab-<case>.tsv` in the app's container.
@@ -193,13 +201,7 @@ import SwiftUI
             let asked = UUID()
             await l.step("send", after: 1) { l.store.messages.append(Message(id: asked, from: .me, text: "how do I repot a basil plant?", pending: true)) }
             await l.step("dots", after: 1) { l.store.ottoComposing = true }
-            let steps = ["Pick a pot one size up, with a hole in the bottom.", "Water the basil an hour before, so the roots hold together.",
-                         "Put a layer of fresh potting soil in the new pot.", "Tip the old pot on its side and ease the plant out by the base.",
-                         "Loosen the outer roots with your fingers; leave the middle alone.", "Set it in so the top of the roots sits just under the rim.",
-                         "Fill around it with soil and press it down lightly.", "Water until it runs out of the bottom, then let it drain.",
-                         "Keep it out of strong sun for two or three days.", "After that, back to a bright window, and pinch the tips to keep it bushy."]
-            let answer = "Here’s how:\n\n" + steps.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n\n")
-            await l.step("long answer", after: 0.6) { l.store.ottoComposing = false; l.otto(answer) }
+            await l.step("long answer", after: 0.6) { l.store.ottoComposing = false; l.otto(basilAnswer) }
             await l.step("rest", after: 1.5) {
                 let top = l.scroller.labTop(asked.uuidString), want = l.scroller.view.contentInset.top + 8
                 l.expect(!l.scroller.pinned && top != nil && abs(top! - want) < 1, "your message at the top (\(top ?? -1), want \(want)), not pinned")
@@ -209,6 +211,37 @@ import SwiftUI
             await l.step("rest again", after: 1.2) {
                 let top = l.scroller.labTop(asked.uuidString), want = l.scroller.view.contentInset.top + 8
                 l.expect(top != nil && abs(top! - want) < 1 && l.scroller.unread?.count == 1, "held there, one new below")
+            }
+        },
+        // Three of Otto's at once through the live loop. While the first one's dots show, the server edits the second and
+        // deletes the third, both still queued behind it; then you send during the second one's dots. The second lands
+        // as edited, the third never does, and the reply the dots held lands before what you sent.
+        "composequeue": { l in
+            guard let mock = l.store.backend as? MockBackend else { l.expect(false, "needs the mock backend"); return }
+            let a = Message(from: .otto, text: "first, with its dots"), b = Message(from: .otto, text: "second, before its edit"),
+                c = Message(from: .otto, text: "third, deleted before it lands")
+            await l.step("three at once", after: 1) { mock.labSay([a, b, c]) }
+            await l.step("edit and delete, queued", after: 0.3) { mock.labEdit(b.wireID, "second, as edited"); mock.labDelete(c.wireID) }
+            await l.step("send during the second's dots", after: 0.75) { l.store.send("sent while Otto writes") }
+            await l.step("rest", after: 2.5) {
+                let ms = l.store.messages
+                l.expect(!ms.contains { $0.wireID == c.wireID }, "the deleted one never landed")
+                l.expect(ms.contains { $0.wireID == b.wireID && $0.text == "second, as edited" }, "the second landed as edited")
+                let ib = ms.firstIndex { $0.wireID == b.wireID }, im = ms.firstIndex { $0.text == "sent while Otto writes" }
+                l.expect(ib != nil && im != nil && ib! < im!, "the held reply before what you sent (\(ib ?? -1), \(im ?? -1))")
+            }
+        },
+        // A finger resting on the thread as the long answer lands: when it lets go, the thread stops with your message at
+        // the top, as it does with no finger. It used to follow to the end, taking your message out of view.
+        "longfinger": { l in
+            let asked = UUID()
+            await l.step("send", after: 1) { l.store.messages.append(Message(id: asked, from: .me, text: "how do I repot a basil plant?", pending: true)) }
+            await l.step("finger down", after: 1) { l.scroller.labPress(true) }
+            await l.step("long answer under it", after: 0.3) { l.otto(basilAnswer) }
+            await l.step("lift", after: 1) { l.scroller.labPress(false) }
+            await l.step("rest", after: 1.5) {
+                let top = l.scroller.labTop(asked.uuidString), want = l.scroller.view.contentInset.top + 8
+                l.expect(!l.scroller.pinned && top != nil && abs(top! - want) < 1, "your message at the top (\(top ?? -1), want \(want)), not pinned")
             }
         },
         // The server's order: its "typing off" a moment after the message, which the dots hold back. Taken in during the
