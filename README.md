@@ -37,6 +37,11 @@ what Otto knows about your day.
   pass, memory (search, topics, the summary), people, money, trips, activity,
   status and paired devices. They read the server's `/app/dash/*` API with the
   app's own token.
+- What's new, in the contact card: the change log for the server and both apps,
+  newest release first, each line marked New or Fixed and with the app's name
+  when it only touches this phone. A nightly copy sees this week's changes on
+  top, not released yet. The card Otto sends after a release opens the same
+  screen. With an Otto from before the log, the row isn't there
 - People in iPhone Search: once the People page has loaded, type a name in
   Search to see who that person is to you (relationship, where they work, their
   city). Their notes and memories stay out of it. Tap the result to open their

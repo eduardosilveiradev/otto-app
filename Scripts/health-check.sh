@@ -6,6 +6,7 @@ cd "$(dirname "$0")/.."
 D=$(mktemp -d)
 { echo 'import Foundation'
   echo 'enum ECB { struct Rates { let base: String; let date: String; let rates: [String: Double] } }'
+  echo 'enum DashChangelog { static func fixture(_ c: String) -> Data? { nil } }'
   sed -n '/^struct DashHealth/,/^}/p' Otto/Dash.swift
   sed '1d' Otto/MockDash.swift
   cat <<'SWIFT'

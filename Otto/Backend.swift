@@ -69,6 +69,8 @@ struct ActionButton: Identifiable, Hashable, Codable {
     var url: String? = nil
     /// Copy button: tapping puts this on the clipboard and never comes back as an event.
     var copy: String? = nil
+    /// The one action the app answers itself: open What's new (docs/app-api.md, "Changelog").
+    static let openChangelog = "open changelog"
 }
 
 struct Message: Identifiable, Codable, Equatable {
@@ -564,6 +566,8 @@ final class MockBackend: OttoBackend {
         let enc = JSONEncoder()
         #if DEBUG
         if CommandLine.arguments.contains("-emptyDash"), path == "triggers" { return MockDash.data(path) }
+        // `-changelog loading`: the log's answer never comes, for the loading state.
+        if path == "changelog", UserDefaults.standard.string(forKey: "changelog") == "loading" { try? await Task.sleep(for: .seconds(3600)) }
         #endif
         if path == "triggers" { return try? enc.encode(["triggers": Self.triggers]) }
         if let canned = MockDash.data(path) { return canned }

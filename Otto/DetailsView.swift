@@ -42,6 +42,11 @@ struct DetailsView: View {
     @State private var scanning = false
     /// A watch is connected on the Mac: only then is there a Health row (most people running this have none).
     @State private var hasHealth = false
+    /// The change log, read once per opening for the row's version and dot.
+    @State private var changelog: DashChangelog?
+    /// This Mac has a change log. Only its 404 (an Otto from before the log) takes the row away, not a Mac that's asleep.
+    @AppStorage("otto.hasChangelog") private var hasChangelog = false
+    @AppStorage("otto.changelogSeen") private var changelogSeen = ""
     /// "Ring my phone" on its way to the Mac: the switch moves under the finger, and the Mac's answer settles it.
     @State private var ringFlip: Bool?
     /// The Mac didn't answer the last flip, so the switch slid back: said under it.
@@ -100,6 +105,7 @@ struct DetailsView: View {
                 Section {
                     NavigationLink { StatusScreen() } label: { Label("Status", systemImage: "gauge.with.dots.needle.33percent") }
                     NavigationLink { DevicesScreen() } label: { Label("Devices", systemImage: "iphone") }
+                    if hasChangelog { whatsNew }
                     if hasRules || rulesSeen {
                         NavigationLink { RulesScreen() } label: { Label("Allowed without asking", systemImage: "checkmark.shield") }
                     }
@@ -231,6 +237,10 @@ struct DetailsView: View {
                 let probe: DashHealth.Probe? = await store.backend.dash("health")
                 hasHealth = probe.map { $0.connected && $0.hidden != true } ?? false
             }
+            .task {
+                changelog = await store.backend.dash("changelog")
+                if changelog != nil { hasChangelog = true } else if store.backend.dashFailure("changelog") == 404 { hasChangelog = false }
+            }
             // A door's page (Doors' "packages", "money"), taken once, whether the card was just opened for it or already up.
             .onChange(of: store.openPage, initial: true) { _, page in if let page { screen = page; store.openPage = nil } }
             .onChange(of: store.openPerson, initial: true) { _, name in if let name { person = name; store.openPerson = nil } }
@@ -260,6 +270,7 @@ struct DetailsView: View {
                 case "Settings": SettingsView()
                 case "Glasses": GlassesScreen()
                 case "Rules": RulesScreen()
+                case "WhatsNew": WhatsNewScreen()
                 default: DevicesScreen()
                 }
             }
@@ -321,6 +332,21 @@ struct DetailsView: View {
                 proxy.scrollTo("server", anchor: .center)
             }
             }
+        }
+    }
+
+    /// What's new, with the version this copy runs and a dot until its newest release has been opened once.
+    private var whatsNew: some View {
+        let newest = changelog?.releases.first?.name
+        return NavigationLink { WhatsNewScreen() } label: {
+            LabeledContent {
+                HStack(spacing: 6) {
+                    if let newest, newest != changelogSeen {
+                        Circle().fill(Color.otto).frame(width: 8, height: 8).accessibilityLabel("New release")
+                    }
+                    if let name = changelog?.currentName { Text(verbatim: name).monospacedDigit() }
+                }
+            } label: { Label("What’s new", systemImage: "newspaper").labelStyle(PlainIcon()) }   // LabeledContent drops the section's style
         }
     }
 
