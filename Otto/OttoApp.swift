@@ -293,6 +293,19 @@ final class OttoStore {
     var pins: [Pin] = []
     /// Pinning or unpinning didn't take: the thread says why, once.
     var pinProblem: PinProblem?
+    /// "Ring my phone" as the Mac last said it; nil while it hasn't (no socket, or a server from before it), which hides its row.
+    var ringPhone: RingPhone?
+    @ObservationIgnored private var ringEnd: Task<Void, Never>?
+    func showRing(_ r: RingPhone?) {
+        ringPhone = r
+        ringEnd?.cancel()
+        guard let until = r?.until else { return }
+        // The Mac turns it off at `until` only when something next asks it, so no frame may come then: off here too.
+        ringEnd = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(max(0, until.timeIntervalSinceNow)))
+            if !Task.isCancelled { self?.ringPhone = RingPhone(on: false, until: nil) }
+        }
+    }
     /// What Otto is doing in Chrome: the tile over the thinking orb. Memory only, like the frames
     /// it comes from; the picture is decoded once here, not on every pass of the thread.
     var browser: LiveBrowser?
@@ -1025,6 +1038,11 @@ final class OttoStore {
         if ProcessInfo.processInfo.arguments.contains("-approvalCheck") { ApprovalCheck.run() }
         // `-helpersCheck`: the helpers frame, the capsule's words and the 6 s a done one stays (Helpers.swift).
         if ProcessInfo.processInfo.arguments.contains("-helpersCheck") { HelpersCheck.run() }
+        // `-ringCheck on|off`: what the Ring My Phone intent says, against whatever server the app is pointed at.
+        if let i = ProcessInfo.processInfo.arguments.firstIndex(of: "-ringCheck") {
+            let on = ProcessInfo.processInfo.arguments.dropFirst(i + 1).first != "off"
+            Task { print("ringCheck \(on ? "on" : "off"):", await RingMyPhone.answer(on)) }
+        }
         // `-todoCheck`: where the to-do window sits on the list (TodoWindow.top).
         if ProcessInfo.processInfo.arguments.contains("-todoCheck") { TodoWindowCheck.run() }
         // `-searchCheck`: the drawer's search filter (Pips.swift).
@@ -1121,6 +1139,7 @@ final class OttoStore {
         Task { for await list in backend.jobLists { jobs.set(list) } }
         Task { for await list in backend.helperLists { showHelpers(list) } }
         Task { for await list in backend.pinLists { showPins(list) } }
+        Task { for await r in backend.ringPhones { showRing(r) } }
         Task { for await tile in backend.browserTiles { browser = tile.map { LiveBrowser(tile: $0, shot: $0.image.flatMap(UIImage.init(data:))) } } }
         Task {
             for await items in backend.todoLists {

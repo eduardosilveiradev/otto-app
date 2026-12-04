@@ -56,6 +56,11 @@ import Foundation
 ///                  {"type":"pins","pins":[{"id","pinnedAt":"<ISO>","message":<its history row as it read when pinned>}]}   the
 ///                   pinned messages, oldest first, at most 20, whole: on every connect (empty too) and after every change from any
 ///                   device. Empty while show-off mode is live; the hello's "showoff":{"until"} says when to read GET /app/pins again
+///                  {"type":"ring.phone","on":true,"until":"<ISO>"} or {"type":"ring.phone","on":false}   "ring my phone": while on,
+///                   every message rings this phone, Mac app open or not. On every connect and every change (the Mac turns it off
+///                   at its first real input, or at `until`); a server from before the switch never sends it
+///     app -> otto  {"type":"ring.phone","on":bool}   turns it on (again: 12 more hours) or off. No ack: the frame above comes
+///                   back to every app, this one too; an off when it's already off gets nothing back
 ///   talk mode, on the same socket (otto-core's otto/talk.ts has the whole protocol; Talk.swift speaks it):
 ///     app -> otto  {"type":"talk.start"}, {"type":"talk.audio","audio":"<base64 16 kHz mono s16le, ≤ 200 ms>"},
 ///                  {"type":"talk.end"} (the phone's pause), {"type":"talk.cut"} (you talked over Otto), {"type":"talk.stop"}
@@ -93,6 +98,7 @@ final class LiveBackend: OttoBackend {
     let jobLists: AsyncStream<[CodeJob]>
     let helperLists: AsyncStream<[Helper]>
     let pinLists: AsyncStream<[Pin]>
+    let ringPhones: AsyncStream<RingPhone?>
     let desktopSync: DesktopSync?
     let reads: AsyncStream<[String]>
     let typing: AsyncStream<Bool>
@@ -118,6 +124,10 @@ final class LiveBackend: OttoBackend {
     private let jobsOut: AsyncStream<[CodeJob]>.Continuation
     private let helpersOut: AsyncStream<[Helper]>.Continuation
     private let pinsOut: AsyncStream<[Pin]>.Continuation
+    private let ringOut: AsyncStream<RingPhone?>.Continuation
+    /// "Ring my phone" as this connection's server last said it, nil until it has; and how many times it has said.
+    private var ring: RingPhone?
+    private var ringFrames = 0
     /// Show-off mode ends on its own with no frame: the pins are read again then.
     private var showoffEnd: Task<Void, Never>?
     private let readIDs: AsyncStream<[String]>.Continuation
@@ -179,6 +189,7 @@ final class LiveBackend: OttoBackend {
         (jobLists, jobsOut) = AsyncStream.makeStream()
         (helperLists, helpersOut) = AsyncStream.makeStream()
         (pinLists, pinsOut) = AsyncStream.makeStream()
+        (ringPhones, ringOut) = AsyncStream.makeStream()
         (reads, readIDs) = AsyncStream.makeStream()
         (typing, typingOn) = AsyncStream.makeStream()
         (composing, composingOn) = AsyncStream.makeStream()
@@ -291,6 +302,31 @@ final class LiveBackend: OttoBackend {
                 pinsOut.yield(list)
             }
         }
+    }
+
+    /// "Ring my phone", on or off, now or never: the frame has no ack, so an outbox would hold it at its head for good,
+    /// and a replayed "on" would turn it back on after the Mac had turned it off. The answer is the frame that comes back.
+    /// From a background launch (Shortcuts, the Action button) the socket may still be on its way, so it's waited for.
+    func ringPhone(_ on: Bool) async -> RingOutcome {
+        await probe()   // a socket iOS froze reads as live: settle it first
+        let up = { self.lock.withLock { self.live && self.socket?.state == .running } }
+        var end = Date.now.addingTimeInterval(10)
+        while !up(), Date.now < end { try? await Task.sleep(for: .milliseconds(100)) }
+        end = Date.now.addingTimeInterval(3)   // the Mac says it right after the connect
+        while up() && lock.withLock({ ring == nil }), Date.now < end { try? await Task.sleep(for: .milliseconds(100)) }
+        let (task, now, seen) = lock.withLock { (live ? socket : nil, ring, ringFrames) }
+        guard let task else { return .unreachable }
+        guard let now else { return .unknown }
+        if !on && !now.on { return .done(now) }   // off already, and a second off gets no answer
+        guard let json = try? JSONSerialization.data(withJSONObject: ["type": "ring.phone", "on": on]),
+              (try? await task.send(.string(String(decoding: json, as: UTF8.self)))) != nil else { return .unreachable }
+        end = Date.now.addingTimeInterval(5)
+        while Date.now < end {
+            // Counted, not compared: an "on" while on comes back as the same value.
+            if let r = lock.withLock({ ringFrames > seen ? ring : nil }), r.on == on { return .done(r) }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        return .unreachable
     }
 
     /// Straight onto the open socket, no outbox: the store keeps unsent messages
@@ -530,6 +566,8 @@ final class LiveBackend: OttoBackend {
                 refusals = Pairing.refused(status: (task.response as? HTTPURLResponse)?.statusCode, close: task.closeCode.rawValue) ? refusals + 1 : 0
                 lock.withLock { if socket === task { socket = nil }; live = false; drop = why }
                 composingOn.yield(false)   // a span can't outlive the socket: the next connect says where it is
+                // Nor can "ring my phone": the Mac may turn it off while we can't hear, and the next connect says it again.
+                if lock.withLock({ defer { ring = nil }; return ring != nil }) { ringOut.yield(nil) }
                 task.cancel(with: .goingAway, reason: nil)
                 let stale = lock.withLock { () -> URLSession in
                     defer { wsSession = URLSession(configuration: .default) }
@@ -606,6 +644,14 @@ final class LiveBackend: OttoBackend {
             if k.type == "helpers" { if let f = try? JSONDecoder().decode(HelperFrame.self, from: data) { helpersOut.yield(f.helpers) }; return }
             if k.type == "jobs" { if let w = try? JSONDecoder().decode(CodeJobs.self, from: data) { jobsOut.yield(w.jobs) }; return }
             if k.type == "pins" { if let list = Self.pins(from: data) { pinsOut.yield(list) }; return }
+            if k.type == "ring.phone" {
+                struct Ring: Decodable { let on: Bool; let until: String? }
+                guard let w = try? JSONDecoder().decode(Ring.self, from: data) else { return }
+                let r = RingPhone(on: w.on, until: w.on ? Self.date(w.until) : nil)
+                lock.withLock { ring = r; ringFrames += 1 }
+                ringOut.yield(r)
+                return
+            }
             // Show-off mode, turned on or off from any device: it ends on its own at `until`, with no frame.
             struct Showoff: Decodable { let until: String? }
             if k.type == "showoff" { rereadPins(after: (try? JSONDecoder().decode(Showoff.self, from: data))?.until); return }

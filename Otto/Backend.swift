@@ -364,6 +364,26 @@ protocol OttoBackend: AnyObject {
     /// `id` nil reads the list (GET /app/pins); otherwise pins (`on`) or unpins that message.
     /// The list as the Mac now has it, or why not.
     func pins(_ id: String?, on: Bool) async -> PinOutcome
+    /// "Ring my phone" as the Mac says it, on every connect and every change; nil once the socket drops.
+    /// A server from before the switch never says, so its row never shows.
+    var ringPhones: AsyncStream<RingPhone?> { get }
+    /// Turns it on or off: the Mac's value once it has said, or why not.
+    func ringPhone(_ on: Bool) async -> RingOutcome
+}
+
+/// While on, Otto rings this phone for every message, even with the Mac app open (otto-core docs/app-api.md,
+/// "Ring my phone"). The Mac turns it off at the first real input there, and by `until` at the latest.
+struct RingPhone: Equatable {
+    let on: Bool
+    let until: Date?
+}
+
+enum RingOutcome {
+    case done(RingPhone)
+    /// Reached, but it has never said: a server from before the switch.
+    case unknown
+    /// No socket, or no answer.
+    case unreachable
 }
 
 enum PinOutcome {
@@ -415,6 +435,8 @@ extension OttoBackend {
     func seen(helper id: String) async {}
     var pinLists: AsyncStream<[Pin]> { AsyncStream { _ in } }
     func pins(_ id: String?, on: Bool) async -> PinOutcome { .failed }
+    var ringPhones: AsyncStream<RingPhone?> { AsyncStream { _ in } }
+    func ringPhone(_ on: Bool) async -> RingOutcome { .unknown }
     func jobAction(_ verb: JobVerb, id: String, text: String?) async -> JobOutcome { .failed(String(localized: "This is sample data: there’s no Mac to tell.")) }
     func pipRequest(_ method: String, _ path: String, query: [URLQueryItem], body: Data?) async -> PipResponse? { nil }
 }
@@ -457,6 +479,34 @@ final class MockBackend: OttoBackend {
         #if DEBUG || SCROLLLAB
         (edits, editOut) = AsyncStream.makeStream()
         (deletes, deleteOut) = AsyncStream.makeStream()
+        #endif
+        (ringPhones, ringOut) = AsyncStream.makeStream()
+        #if DEBUG
+        // `-ringPhone on|off`: the Mac says "ring my phone" is on or off; `-ringPhone later` on, then turned off
+        // 8 s in, as the Mac does when it's used again. Without it the Mac never says: a server from before the switch.
+        let args = ProcessInfo.processInfo.arguments
+        if let i = args.firstIndex(of: "-ringPhone"), i + 1 < args.count {
+            let on = RingPhone(on: true, until: .now.addingTimeInterval(12 * 3600))
+            ringOut.yield(args[i + 1] == "off" ? RingPhone(on: false, until: nil) : on)
+            if args[i + 1] == "later" {
+                Task { [ringOut] in try? await Task.sleep(for: .seconds(8)); ringOut.yield(RingPhone(on: false, until: nil)) }
+            }
+        }
+        #endif
+    }
+
+    let ringPhones: AsyncStream<RingPhone?>
+    private let ringOut: AsyncStream<RingPhone?>.Continuation
+    /// Plays along as the Mac would, but only where a fixture has said it has the switch.
+    func ringPhone(_ on: Bool) async -> RingOutcome {
+        #if DEBUG
+        guard ProcessInfo.processInfo.arguments.contains("-ringPhone") else { return .unknown }
+        let r = RingPhone(on: on, until: on ? .now.addingTimeInterval(12 * 3600) : nil)
+        try? await Task.sleep(for: .milliseconds(300))
+        ringOut.yield(r)
+        return .done(r)
+        #else
+        return .unknown
         #endif
     }
 
