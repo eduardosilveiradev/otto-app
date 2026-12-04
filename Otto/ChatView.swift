@@ -925,12 +925,13 @@ struct Composer: View {
     /// Otto's helpers still at it after the reply: the capsule over the box.
     private var helpers: [Helper] { thread.isOtto && recorder.started == nil ? store.helpers : [] }
     /// Otto at work on a to-do list: its bubble has the to-dos and the helpers, so the pill and capsule step out of
-    /// the composer, room and all (kept unseen, their room was an empty band under the bubble). From the first list
-    /// until Otto stops (`atWork`), not only while a list is in: each reply clears the list until the server sends it
-    /// again, and out and back with every reply they bobbed the composer and the thread with it. Without a list they
+    /// the composer, room and all (kept unseen, their room was an empty band under the bubble). A reply clears the
+    /// list until Otto next updates it, so they wait `grace` for it before coming back (`atWork`): out and back with
+    /// every reply, they bobbed the composer and the thread with it. Otto done: back at once. Without a list they
     /// stay, and take taps.
     private var working: Bool { thread.typing && !thread.typingTodos.isEmpty }
     @State private var atWork = false
+    private static let grace: Duration = .seconds(3)
     private var capsule: Bool { Helper.summary(helpers) != nil }
     @State private var helpersOpen = false
     /// An approval put off with Later. It needs you, so it takes the to-dos' place until it's answered.
@@ -1101,7 +1102,11 @@ struct Composer: View {
         // Re-measured: the bar's bottom padding changes with focus, and a stale height left the thread resting 12pt high.
         .onChange(of: focused) { ui.focused = focused; if focused { todosOpen = false }; ui.relayout() }
         .onChange(of: todos) { if todos.isEmpty { todosOpen = false }; ui.relayout() }
-        .onChange(of: working, initial: true) { if working { atWork = true; todosOpen = false } }
+        .task(id: working) {
+            if working { atWork = true; todosOpen = false; return }
+            if thread.typing { try? await Task.sleep(for: Self.grace) }
+            if !Task.isCancelled { atWork = false }
+        }
         .onChange(of: thread.typing) { if !thread.typing { atWork = false } }
         .onChange(of: atWork) { ui.relayout() }
         .onChange(of: todosOpen) { ui.relayout() }

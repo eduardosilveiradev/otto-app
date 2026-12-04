@@ -175,8 +175,10 @@ private let basilAnswer = "Here’s how:\n\n" + [
         },
         // Otto at work through twelve to-dos that are also your open ones (the server's open_todos is the list's undone
         // items), and two replies landing mid-turn, each clearing the list until the server sends it again. The
-        // composer keeps one height through them. Cued at each state for a shot (the gap from the last row to the field
-        // is measured from its pixels): idle, at work, the replies in, the dots, the keyboard up, Otto done.
+        // composer lets the pill's room go while Otto works (it was an empty band under the bubble) and keeps one height
+        // through the replies; a reply with no list after it brings the pill back. Cued at each state for a shot (the gap
+        // from the last row to the field is measured from its pixels): idle, at work, the replies in, the dots, the
+        // keyboard up, Otto done.
         // With `-todoWindowOpen` the window is open.
         "todogap": { l in
             let list = (1...12).map { TodoItem(text: "Follow up on invoice #\($0)", status: $0 == 1 ? .in_progress : .pending) }
@@ -186,9 +188,13 @@ private let basilAnswer = "Here’s how:\n\n" + [
                 (l.store.backend as? MockBackend)?.labSay(texts)
             }
             await l.step("open to-dos", after: 0.5) { l.store.openTodos = list }
-            await l.step("shot idle", after: 1.5) { l.cue("idle") }
+            var idle: CGFloat = 0
+            await l.step("shot idle", after: 1.5) { idle = l.scroller.view.contentInset.bottom; l.cue("idle") }
             await l.step("Otto at work", after: 1.5) { l.store.heardTyping(true); l.store.ottoStatus = "Checking"; l.store.ottoTodos = list }
-            await l.step("shot working", after: 1.5) { l.cue("working") }
+            await l.step("shot working", after: 1.5) {
+                l.expect(l.scroller.view.contentInset.bottom < idle - 30, "the pill's room let go while Otto works")
+                l.cue("working")
+            }
             var held: CGFloat = 0
             await l.step("two replies", after: 1.5) { held = l.scroller.view.contentInset.bottom; say(["here’s where it stands", "two of them are already paid"]) }
             await l.step("list again", after: 2.5) { l.store.ottoTodos = list }
@@ -201,7 +207,12 @@ private let basilAnswer = "Here’s how:\n\n" + [
             await l.step("shot dots", after: 1) { l.cue("dots") }
             await l.step("third reply", after: 1.5) { (l.store.backend as? MockBackend)?.labSay(["the rest are due friday"]); l.store.heardComposing(false) }
             await l.step("list again", after: 1.5) { l.store.ottoTodos = list }
-            await l.step("keyboard up", after: 1) { l.focus(true) }
+            await l.step("reply, no list after it", after: 1.5) { say(["still checking the last one"]) }
+            await l.step("pill back", after: 4.5) {
+                l.expect(abs(l.scroller.view.contentInset.bottom - idle) < 0.5, "the pill back once the list didn't come")
+            }
+            await l.step("list again", after: 0.5) { l.store.ottoTodos = list }
+            await l.step("keyboard up", after: 1.5) { l.focus(true) }
             await l.step("shot keyboard", after: 1.5) { l.cue("keyboard") }
             await l.step("keyboard down", after: 1.5) { l.focus(false) }
             await l.step("Otto done", after: 1.5) { l.store.heardTyping(false) }
