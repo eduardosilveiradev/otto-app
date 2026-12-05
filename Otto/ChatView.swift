@@ -966,6 +966,14 @@ struct Composer: View {
 
     struct Attachment: Identifiable { let id = UUID(); let image: UIImage }
 
+    /// A long press on the field while it's down (or VoiceOver's "Record voice note"): the voice button's
+    /// own start, then the same bar with send and cancel (and its one haptic). The draft, a reply and photos wait
+    /// under it. Not over a talk, a call or the keyboard's dictation: each has the microphone.
+    private func holdToRecord() {
+        guard !TalkLauncher.shared.open, !TalkSession.active, !CallManager.active, !Dictation.active, !VoiceRecorder.active else { return }
+        Task { await recorder.start() }
+    }
+
     private var canSend: Bool { !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty }
 
     /// Who a group's composer can @mention.
@@ -1049,7 +1057,8 @@ struct Composer: View {
                         }
                         .accessibilityLabel("Send voice message")
                     } else {
-                        ComposerTextView(text: $draft, focused: $focused, placeholder: "Message", mentions: members.map(\.name)) { images in
+                        ComposerTextView(text: $draft, focused: $focused, placeholder: "Message", mentions: members.map(\.name),
+                                         onHold: thread.isOtto ? holdToRecord : nil) { images in
                             // Group and pip threads have no photos on the server.
                             guard thread.isOtto else { return }
                             withAnimation(.snappy) { attachments += images.map { Attachment(image: $0) } }
@@ -1307,6 +1316,8 @@ struct ComposerTextView: UIViewRepresentable {
     let placeholder: String
     /// Names to set in bold after an @; empty everywhere but a group.
     var mentions: [String] = []
+    /// A long press while the field is down; nil where there are no voice notes. Focused, a long press stays the system's.
+    var onHold: (() -> Void)? = nil
     let onImages: ([UIImage]) -> Void
     private static let maxLines: CGFloat = 6
 
@@ -1322,11 +1333,16 @@ struct ComposerTextView: UIViewRepresentable {
         v.delegate = context.coordinator
         v.placeholder.text = placeholder
         v.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let hold = UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.held))
+        hold.delegate = context.coordinator
+        v.addGestureRecognizer(hold)
         return v
     }
 
     func updateUIView(_ v: PastingTextView, context: Context) {
         v.onImages = onImages
+        v.onHold = onHold
+        v.accessibilityCustomActions = onHold == nil ? nil : [UIAccessibilityCustomAction(name: "Record voice note") { [weak v] _ in v?.onHold?(); return true }]
         if v.text != text { v.text = text; Self.boldMentions(v, mentions) }
         v.placeholder.isHidden = !text.isEmpty
         if focused && !v.isFirstResponder { DispatchQueue.main.async { v.becomeFirstResponder() } }
@@ -1359,7 +1375,7 @@ struct ComposerTextView: UIViewRepresentable {
         v.typingAttributes[.font] = body
     }
 
-    final class Coordinator: NSObject, UITextViewDelegate {
+    final class Coordinator: NSObject, UITextViewDelegate, UIGestureRecognizerDelegate {
         var parent: ComposerTextView
         init(_ p: ComposerTextView) { parent = p }
         func textViewDidChange(_ v: UITextView) {
@@ -1370,11 +1386,27 @@ struct ComposerTextView: UIViewRepresentable {
         }
         func textViewDidBeginEditing(_ v: UITextView) { if !parent.focused { parent.focused = true } }
         func textViewDidEndEditing(_ v: UITextView) { if parent.focused { parent.focused = false } }
+
+        /// On recognition (half a second), not on lift.
+        @objc func held(_ g: UILongPressGestureRecognizer) {
+            if g.state == .began { (g.view as? PastingTextView)?.onHold?() }
+        }
+        /// Decided at touch-down: focused, the press never joins, so the loupe, selection and menu are untouched.
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            guard let v = g.view as? PastingTextView else { return false }
+            return v.onHold != nil && !v.isFirstResponder
+        }
+        /// Down, the field's own long press (which would focus it and bring up the keyboard) waits for this one.
+        /// A tap loses nothing: this fails the moment the finger lifts.
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+            other.view === g.view
+        }
     }
 }
 
 final class PastingTextView: UITextView {
     var onImages: ([UIImage]) -> Void = { _ in }
+    var onHold: (() -> Void)?
     let placeholder = UILabel()
 
     override init(frame: CGRect, textContainer: NSTextContainer?) {
