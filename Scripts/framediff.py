@@ -76,7 +76,7 @@ for i, f in enumerate(frames()):
         if ctop is None or t - since < 0.5: continue
         up = t
     comp.append((t, ctop)); kb.append((t, ktop))
-    bottom = int(((ctop or 820) - 64) * S)   # above the composer's row and anything over it (the to-dos pill)
+    bottom = int(((ctop or 820) - 64) * S)   # above the composer's row and anything over it (the helpers capsule)
     lo = int(TOP * S)
     prof = f[:, 16 * S:386 * S].mean(axis=1)
     L = runs(f[:, 24 * S:44 * S].mean(axis=1), lo, bottom)

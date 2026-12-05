@@ -266,7 +266,7 @@ final class OttoStore {
     @ObservationIgnored private var dotsLater: Task<Void, Never>?
     /// Long enough for the dot to open into the bubble of dots (ComposingDots) and be read as such.
     static let dotsMinimum = 0.7
-    /// Otto's open to-dos while it isn't working: the pill over the composer.
+    /// Otto's open to-dos while it isn't working: the pill in the header.
     var openTodos: [TodoItem] = []
     /// Otto's helpers (Helpers.swift), as the Mac last listed them less the done ones past their 6 s. Not tied to
     /// the dots: they keep working after the reply, and their frames say nothing about the turn.
@@ -469,6 +469,8 @@ final class OttoStore {
     var demoFocus = false
     /// Bumped to press the composer's send button (the scroll lab).
     var demoSend = 0
+    /// Opens and closes the to-do pill's list (the scroll lab).
+    var demoTodosOpen = false
     #endif
 
     /// Asks the Mac for its jobs. A miss keeps what's on screen; a second ask while one is out waits for it.
@@ -1097,7 +1099,7 @@ final class OttoStore {
                                                     url: "https://example.com/", ts: 1, control: kind == "control",
                                                     held: kind == "control" && ProcessInfo.processInfo.arguments.contains("-browserHold")), shot: shot)
         }
-        // `-openTodos`: two open to-dos for the pill over the composer (`-todosOpen` opens it);
+        // `-openTodos`: two open to-dos for the pill in the header (`-todosOpen` opens it);
         // `-openTodos one` just one, `-openTodos many` the server's cap of 30, the one in progress at its 120 characters,
         // `-openTodos 9` that many.
         if let i = ProcessInfo.processInfo.arguments.firstIndex(of: "-openTodos") {

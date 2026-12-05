@@ -295,8 +295,8 @@ import SwiftUI
         slack()
         view.verticalScrollIndicatorInsets.bottom = c
         switch brain.handle(.coverChanged) {
-        // The composer's own height changing while the spring carries the thread to the end (the to-dos pill back as
-        // Otto's to-do bubble goes): the spring takes that on too. Glued, the thread stepped by it mid-flight.
+        // The composer's own height changing while the spring carries the thread to the end (the helpers capsule back
+        // as Otto's to-do bubble goes): the spring takes that on too. Glued, the thread stepped by it mid-flight.
         case .follow where resized && link != nil && isEnd: left += c - old
         case .follow: glue()
         default:

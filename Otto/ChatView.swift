@@ -75,6 +75,15 @@ struct ChatView: View {
     /// "Hold to stop Otto", once ever, on the bubble that carries the menu.
     @AppStorage("stopHintShown") private var stopHintShown = false
     @State private var stopHint = false
+    /// The header's to-do pill opened into its list (`-todosOpen`: once the thread is up, for screenshots).
+    @State private var todosOpen = false
+    /// Your open to-dos, in the header while Otto isn't working: at work, its bubble has the list and the bar the step.
+    private var todos: [TodoItem] { thread.isOtto && !thread.typing ? store.openTodos : [] }
+    /// Height for the open list: what's between the bar and the box, so it never covers the field.
+    private var todoRoom: CGFloat {
+        let v = scroller.view
+        return max(120, v.bounds.height - v.contentInset.top - v.verticalScrollIndicatorInsets.bottom - v.safeAreaInsets.bottom - 40)
+    }
     /// Asleep for longer than a dropped socket takes to come back (a second or two), so a blip never flashes a line.
     @State private var unreachable = false
     @Environment(\.openURL) private var openURL
@@ -814,6 +823,11 @@ struct ChatView: View {
                     .accessibilityLabel("Update Otto")
                 }
                 Spacer()
+                // In the bar, which is always there: the pill coming, going, counting or opening moves nothing.
+                if !todos.isEmpty {
+                    TodoPill(items: todos, open: $todosOpen, room: todoRoom)
+                        .transition(.opacity)
+                }
                 // A tap opens whichever of Call Otto and Talk was last picked from the menu a hold brings up.
                 let talk = phonePick == "talk"
                 Button { if talk { TalkLauncher.shared.open = true } else { CallLauncher.shared.start() } } label: {
@@ -852,6 +866,9 @@ struct ChatView: View {
                     phoneHint = false
                 }
             }
+            // Over the title, whose name runs up to 240pt wide: under it, the to-do pill's taps opened the card.
+            // The row's empty middle takes no touches, so the face and name still do.
+            .zIndex(1)
             // Hidden while the contact card is up, so the header's face doesn't show through its glass as a
             // second, blurred Otto; it's back under the card as it closes, for the card's face to land on.
             title.tint(.primary).opacity(cardUp ? 0 : 1)
@@ -887,6 +904,18 @@ struct ChatView: View {
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 6)
+        .animation(still ? nil : .easeOut(duration: 0.2), value: todos.isEmpty)
+        // Typing in the box, or the list going (Otto at work, the last one done), closes it.
+        .onChange(of: ui.focused) { if ui.focused { todosOpen = false } }
+        .onChange(of: todos.isEmpty) { if todos.isEmpty { todosOpen = false } }
+        .task {
+            guard ProcessInfo.processInfo.arguments.contains("-todosOpen") else { return }
+            try? await Task.sleep(for: .seconds(1.5))
+            if !TalkLauncher.shared.open { todosOpen = true }   // a popover takes talk's cover down
+        }
+        #if DEBUG || SCROLLLAB
+        .onChange(of: store.demoTodosOpen) { todosOpen = store.demoTodosOpen }
+        #endif
         // Bar text grows only so far, as in Messages' own bar: past this, a name would run into the buttons.
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
@@ -918,23 +947,19 @@ struct Composer: View {
     @State private var showLibrary = false
     @State private var picked: [PhotosPickerItem] = []
     @State private var recorder = VoiceRecorder()
-    /// The to-do pill opened into its list.
-    @State private var todosOpen = ProcessInfo.processInfo.arguments.contains("-todosOpen")
-    /// Otto's open to-dos, over the box.
-    private var todos: [TodoItem] { thread.isOtto && recorder.started == nil ? store.openTodos : [] }
     /// Otto's helpers still at it after the reply: the capsule over the box.
     private var helpers: [Helper] { thread.isOtto && recorder.started == nil ? store.helpers : [] }
-    /// Otto at work on a to-do list: its bubble has the to-dos and the helpers, so the pill and capsule step out of
-    /// the composer, room and all (kept unseen, their room was an empty band under the bubble). A reply clears the
-    /// list until Otto next updates it, so they wait `grace` for it before coming back (`atWork`): out and back with
-    /// every reply, they bobbed the composer and the thread with it. Otto done: back at once. Without a list they
-    /// stay, and take taps.
+    /// Otto at work on a to-do list: its bubble has the helpers, so the capsule steps out of the composer, room and
+    /// all (kept unseen, its room was an empty band under the bubble). A reply clears the list until Otto next updates
+    /// it, so it waits `grace` for it before coming back (`atWork`): out and back with every reply, it bobbed the
+    /// composer and the thread with it. Otto done: back at once. Without a list it stays, and takes taps.
+    /// (Your open to-dos are in the header (TodoPill), where coming and going moves nothing.)
     private var working: Bool { thread.typing && !thread.typingTodos.isEmpty }
     @State private var atWork = false
     private static let grace: Duration = .seconds(3)
     private var capsule: Bool { Helper.summary(helpers) != nil }
     @State private var helpersOpen = false
-    /// An approval put off with Later. It needs you, so it takes the to-dos' place until it's answered.
+    /// An approval put off with Later. It needs you, so it takes the helpers' place until it's answered.
     private var waiting: ApprovalRequest? { thread.isOtto && recorder.started == nil ? store.waitingApproval : nil }
     /// One the Mac let lapse before an answer: said once, in the same place, until tapped away.
     private var lapsed: ApprovalRequest? { thread.isOtto && recorder.started == nil ? store.lapsedApproval : nil }
@@ -972,9 +997,8 @@ struct Composer: View {
             ApprovalPill(request: waiting, waiting: store.approvals.count { store.hiddenApprovals.contains($0.id) }) { store.reopenApproval(waiting.id) }.transition(.opacity)
         } else if let lapsed {
             ApprovalPill(request: lapsed, lapsed: true) { store.lapsedApproval = nil }.transition(.opacity)
-        } else if !atWork {
-            if capsule { HelperCapsule(helpers: helpers) { helpersOpen = true }.transition(.opacity) }
-            if !todos.isEmpty { TodoPill(items: todos, open: $todosOpen).transition(.opacity) }
+        } else if !atWork, capsule {
+            HelperCapsule(helpers: helpers) { helpersOpen = true }.transition(.opacity)
         }
         HStack(alignment: .bottom, spacing: 12) {
             if thread.isOtto {
@@ -1074,8 +1098,6 @@ struct Composer: View {
         }
         }
         .animation(still ? nil : .snappy(duration: 0.22), value: mentionMatches.map(\.id))
-        .animation(still ? nil : .snappy(duration: 0.22), value: todos)
-        .animation(still ? nil : .snappy(duration: 0.22), value: todosOpen)
         .animation(still ? nil : .snappy(duration: 0.22), value: capsule)
         .animation(still ? nil : .snappy(duration: 0.22), value: atWork)
         }
@@ -1100,16 +1122,14 @@ struct Composer: View {
         .accessibilityHidden(ui.searching)
         .onChange(of: ui.searching) { ui.relayout() }
         // Re-measured: the bar's bottom padding changes with focus, and a stale height left the thread resting 12pt high.
-        .onChange(of: focused) { ui.focused = focused; if focused { todosOpen = false }; ui.relayout() }
-        .onChange(of: todos) { if todos.isEmpty { todosOpen = false }; ui.relayout() }
+        .onChange(of: focused) { ui.focused = focused; ui.relayout() }
         .task(id: working) {
-            if working { atWork = true; todosOpen = false; return }
+            if working { atWork = true; return }
             if thread.typing { try? await Task.sleep(for: Self.grace) }
             if !Task.isCancelled { atWork = false }
         }
         .onChange(of: thread.typing) { if !thread.typing { atWork = false } }
         .onChange(of: atWork) { ui.relayout() }
-        .onChange(of: todosOpen) { ui.relayout() }
         .onChange(of: capsule) { ui.relayout() }
         // On the composer, not the capsule: the capsule goes when the last one finishes.
         .sheet(isPresented: $helpersOpen) { HelperSheet() }
@@ -3444,53 +3464,52 @@ private struct Tick: Shape {
     }
 }
 
-/// Otto's open to-dos over the composer while it isn't working: a quiet "2 to-dos" that opens
-/// in place into the list, the one in progress first. Six at most; the rest are counted.
+/// Otto's open to-dos in the header while it isn't working: a glass "2" with a checklist, beside the phone button,
+/// that opens the list in a popover, the one in progress first. It scrolls inside `room`, so it never covers the box.
 struct TodoPill: View {
     let items: [TodoItem]
     @Binding var open: Bool
+    let room: CGFloat
     @Environment(\.accessibilityReduceMotion) private var still
+    /// The list as it was when it opened: a popover resized while up drew only part of its rows. The count stays live.
+    @State private var shown: [TodoItem] = []
 
     var body: some View {
         // Two filters, not a sort: the order Otto gave stays within each group.
         let list = items.filter { $0.status == .in_progress } + items.filter { $0.status != .in_progress }
         let label = items.count == 1 ? "1 to-do" : "\(items.count) to-dos"
-        VStack(alignment: .leading, spacing: 8) {
-            Button { withAnimation(.snappy(duration: 0.22)) { open.toggle() } } label: {
-                HStack(spacing: 6) {
-                    // The list nods and the number rolls when a to-do comes or goes.
-                    Image(systemName: "checklist").symbolEffect(.bounce, value: still ? 0 : items.count)
-                    Text(label).monospacedDigit()
-                        .contentTransition(still ? .opacity : .numericText(value: Double(items.count)))
-                    Image(systemName: "chevron.down")
-                        .font(size: 10, weight: .semibold, relativeTo: .caption2)
-                        .rotationEffect(.degrees(open && !still ? 180 : 0))
-                        .opacity(open && still ? 0 : 1)
-                }
-                .font(size: 13, weight: .medium, relativeTo: .footnote)
-                .foregroundStyle(.secondary)
-                .frame(minHeight: 34)
-                // 44pt to tap, reaching into the gap above the box rather than up into the thread's strip.
-                .padding(.bottom, 10).contentShape(.rect).padding(.bottom, -10)
+        Button { shown = list; open = true } label: {
+            HStack(spacing: 5) {
+                // The list nods and the number rolls when a to-do comes or goes.
+                Image(systemName: "checklist").symbolEffect(.bounce, value: still ? 0 : items.count)
+                Text("\(items.count)").monospacedDigit()
+                    .contentTransition(still ? .opacity : .numericText(value: Double(items.count)))
+                    .animation(still ? nil : .snappy(duration: 0.22), value: items.count)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(label)
-            .accessibilityValue(open ? "Shown" : "Hidden")
-            .accessibilityHint(open ? "Hides the list" : "Shows the list")
-            if open {
-                VStack(alignment: .leading, spacing: 6) {
-                    TodoList(items: Array(list.prefix(6)), working: false)
-                    if list.count > 6 {
-                        Text("\(list.count - 6) more").font(size: 13, relativeTo: .footnote).foregroundStyle(.secondary)
-                    }
-                }
-                .padding(.bottom, 12)
-                .transition(.opacity)
-            }
+            .font(size: 15, weight: .medium, relativeTo: .subheadline)
+            .padding(.horizontal, 12)
+            .frame(minWidth: 44, minHeight: 44)
+            .glassEffect(.regular.interactive(), in: .capsule)
         }
-        .padding(.horizontal, 12)
-        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 17, style: .continuous))
+        .tint(.primary)
+        .accessibilityLabel(label)
+        .accessibilityHint("Shows the list")
         .sensoryFeedback(.selection, trigger: open)
+        .onChange(of: open) { shown = open ? list : [] }   // opened from elsewhere (-todosOpen, the lab)
+        .popover(isPresented: $open, arrowEdge: .top) {
+            ScrollView {
+                TodoList(items: shown.isEmpty ? list : shown, working: false)
+                    .padding(16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            // As tall as the list up to `room`: left to the popover, the scroll view drew only its first rows.
+            .frame(idealWidth: 320, maxHeight: room)
+            .fixedSize(horizontal: false, vertical: true)
+            // The bar caps its text size; the list, in a popover of its own, takes the reader's.
+            .dynamicTypeSize(DynamicTypeSize(UIApplication.shared.preferredContentSizeCategory) ?? .large)
+            .presentationCompactAdaptation(.popover)
+        }
     }
 }
 
