@@ -158,18 +158,18 @@ shot chat todos-window-9-start 6 "Nine, the first in progress: only the bottom f
 shot chat todos-window-9-end 6 "Nine, the last in progress: only the top fades" $O -demoThread -thinking -todos 9 -todosAt 8
 shot chat todos-window-30 6 "Worst case: 30, the one in progress at the server's 120 characters, cut to its line" $O -demoThread -thinking -todos 30
 shot chat todos-window-done 6 "Nine, all done: the last three" $O -demoThread -thinking -todos done
-shot chat todos-working-nolist 6 "Otto working with no list: the open to-dos pill stays, and opens on a tap" $O -demoThread -thinking -openTodos
+shot chat todos-working-nolist 6 "Otto working with no list: the step in the header, the open to-dos pill steps aside" $O -demoThread -thinking -openTodos
 shot chat todos-window-composing 6 "The list over the dots" $O -demoThread -thinking -todos 9 -composing
 shot chat spinner-think 6 "Header step: a plain Thinking step beside Otto's working face" $O -demoThread -thinking -thinkingStatus Thinking
 shot chat spinner-look 6 "Header step: reading a file (the face works the same for every kind)" $O -demoThread -thinking -thinkingStatus "Reading ChatView.swift"
 shot chat spinner-away 6 "Header step: waiting on the web" $O -demoThread -thinking -thinkingStatus "Searching the web for tangerine"
 shot chat spinner-do 6 "Header step: running a command" $O -demoThread -thinking -thinkingStatus "Running tests"
 shot chat todos-none 6 "No open to-dos: nothing over the composer" $O -demoThread
-shot chat todos-two 6 "Two open to-dos while Otto is idle: the pill over the composer" $O -demoThread -openTodos
+shot chat todos-two 6 "Two open to-dos while Otto is idle: the pill in the header, beside the phone" $O -demoThread -openTodos
 shot chat todos-one 6 "A single open to-do" $O -demoThread -openTodos one
-shot chat todos-many 6 "Worst case opened: 30 to-dos, a 120-character one in progress; six shown, the rest counted" $O -demoThread -openTodos many -todosOpen
-shot chat todos-expanded 6 "To-do pill tapped open: the one in progress first" $O -demoThread -openTodos -todosOpen
-shot chat todos-while-typing 6 "Otto working on a list: the list is in the bubble, the pill steps aside" $O -demoThread -thinking -todos -openTodos
+shot chat todos-many 6 "Worst case opened: 30 to-dos, a 120-character one in progress first; the list scrolls in its popover, clear of the field" $O -demoThread -openTodos many -todosOpen
+shot chat todos-expanded 6 "To-do pill tapped open: a popover under it, the one in progress first" $O -demoThread -openTodos -todosOpen
+shot chat todos-while-typing 6 "Otto working on a list: the list is in the bubble, the step in the header, the pill steps aside" $O -demoThread -thinking -todos -openTodos
 shot chat browser-tile 6 "Otto in Chrome: the live page tile at the end of the thread" $O -demoThread -thinking -browserTile
 shot chat browser-tile-private 6 "Sign-in page: caption only, no picture" $O -demoThread -thinking -browserTile private
 shot chat browser-tile-long 6 "Worst case: the server's 100-character caption, two lines kept" $O -demoThread -thinking -todos -browserTile long
@@ -223,7 +223,7 @@ shot sheet approval-scopes-worst 6 "Worst case: the longest rule a server might 
 shot sheet approval-draft 6 "An email Otto wants to send in your name: every recipient and every word" $O -demoThread -approvalDemo draft
 shot sheet approval-draft-worst 6 "Worst case: fourteen recipients, an unbreakable address, no subject, a channel this build can't name" $O -demoThread -approvalDemo draft-worst
 shot chat approval-waiting 6 "A payment put off with Later: waiting over the composer, with its time left" $O -demoThread -paymentDemo -approvalLater
-shot chat approval-waiting-todos 6 "A change put off with Later takes the to-dos' place until it's answered" $O -demoThread -approvalDemo -approvalLater -openTodos
+shot chat approval-waiting-todos 6 "A change put off with Later waits over the composer; the to-dos stay in the header" $O -demoThread -approvalDemo -approvalLater -openTodos
 shot chat approval-waiting-worst 6 "Worst case: a long payee and a five-figure total, at an accessibility text size" $O -demoThread -approvalWorst -approvalLater -UIPreferredContentSizeCategoryName UICTContentSizeCategoryAccessibilityL
 shot chat approval-waiting-two 6 "Two put off with Later: the pill shows the newest and says two are waiting" $O -demoThread -paymentDemo -approvalDemo -approvalLater
 shot pips approval-in-chats 7 "An approval raised while the drawer is out: its sheet over it" $B -pipsFixture -pipsScreen conversations -approvalDemo

@@ -338,7 +338,7 @@ struct ApprovalPill: View {
             .font(size: 13, weight: .medium, relativeTo: .footnote)
             .padding(.vertical, stacked ? 8 : 0)
             .frame(minHeight: 34)
-            // 44pt to tap, reaching into the gap above the box, as the to-do pill does.
+            // 44pt to tap, reaching into the gap above the box, as the helpers capsule does.
             .padding(.bottom, 10).contentShape(.rect).padding(.bottom, -10)
         }
         .buttonStyle(.plain)
@@ -467,7 +467,7 @@ struct ApprovalSheet: View {
                                 Image(systemName: "chevron.up.chevron.down").imageScale(.small).accessibilityHidden(true)
                             }
                             .font(.subheadline.weight(.medium))
-                            // 44pt to tap, reaching into the gaps above and below, as the pill over the composer does.
+                            // 44pt to tap, reaching into the gaps above and below, as the capsule over the composer does.
                             .padding(.vertical, 13).contentShape(.rect).padding(.vertical, -13)
                         }
                         .accessibilityLabel("How long this lasts")
