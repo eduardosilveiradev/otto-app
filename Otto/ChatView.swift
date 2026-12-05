@@ -942,11 +942,10 @@ struct Composer: View {
     struct Attachment: Identifiable { let id = UUID(); let image: UIImage }
 
     /// A long press on the field while it's down (or VoiceOver's "Record voice note"): the voice button's
-    /// own start, then the same bar with send and cancel. The draft, a reply and photos wait under it.
-    /// Not over a talk, a call or the keyboard's dictation: each has the microphone.
+    /// own start, then the same bar with send and cancel (and its one haptic). The draft, a reply and photos wait
+    /// under it. Not over a talk, a call or the keyboard's dictation: each has the microphone.
     private func holdToRecord() {
         guard !TalkLauncher.shared.open, !TalkSession.active, !CallManager.active, !Dictation.active, !VoiceRecorder.active else { return }
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
         Task { await recorder.start() }
     }
 
