@@ -265,19 +265,31 @@ cat >> "$T/check.swift" <<'SWIFT'
                     serverID: "b\(i + 1)", replyTo: i == 0 ? "q1" : nil)
         }
         backend.rows = [asked] + bubbles
-        var first = bubbles[0]
-        first.date = t0.addingTimeInterval(1.4)
-        for start in [[asked, first], [asked], []] {   // mid-reply catch-up, then a reload from history
+        // As they came in live, each stamped when it went out.
+        let paced = bubbles.enumerated().map { i, m in var m = m; m.date = t0.addingTimeInterval(1.4 + 1.8 * Double(i)); return m }
+        // Mid-reply catch-up after one or two came in live, then a reload with only yours, then history alone.
+        for start in [[asked, paced[0]], [asked] + paced[0...1], [asked], []] {
             store.messages = start
             await store.catchUp(notify: false)
             assert(store.messages.map(\.wireID) == ["q1", "b1", "b2", "b3"], "quoted reply out of order: \(store.messages.map(\.wireID))")
             assert(store.messages.map(\.replyTo) == [nil, "q1", nil, nil] && store.messages[3].buttons.count == 1)
         }
-        // The same without the quote is unchanged.
+        // Without the quote, the same.
         backend.rows = [asked] + bubbles.map { var m = $0; m.replyTo = nil; return m }
-        store.messages = [asked]
-        await store.catchUp(notify: false)
-        assert(store.messages.map(\.wireID) == ["q1", "b1", "b2", "b3"])
+        for start in [[asked, paced[0]], [asked]] {
+            store.messages = start
+            await store.catchUp(notify: false)
+            assert(store.messages.map(\.wireID) == ["q1", "b1", "b2", "b3"])
+        }
+        // A quoted reply in one bubble: the quote and its buttons on that one.
+        var single = bubbles[0]
+        single.buttons = bubbles[2].buttons
+        backend.rows = [asked, single]
+        for start in [[asked], []] {
+            store.messages = start
+            await store.catchUp(notify: false)
+            assert(store.messages.map(\.wireID) == ["q1", "b1"] && store.messages[1].replyTo == "q1" && store.messages[1].buttons.count == 1)
+        }
         print("voice delivery checks passed")
     }
 }
