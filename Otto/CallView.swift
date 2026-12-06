@@ -144,7 +144,13 @@ final class CallManager {
         if let context { values["conversation"] = context }
         if !values.isEmpty { overrides["variableValues"] = values }
         // A failure comes back as an `.error` event (Vapi sends one before it throws); the timeout covers the rest.
-        attempt = Task { _ = try? await vapi.start(assistantId: assistant, assistantOverrides: overrides) }
+        // With this call's one-time pass, so the server knows it's you; it waits 2 seconds at most for it.
+        let backend = OttoStore.shared.backend
+        attempt = Task {
+            let overrides = await CallPass.overrides(overrides) { await backend.callPass() }
+            guard !Task.isCancelled else { return }   // hung up while the pass was on its way
+            _ = try? await vapi.start(assistantId: assistant, assistantOverrides: overrides)
+        }
     }
 
     /// Ends this attempt for good: nothing it sends later (a late answer, an event) changes the screen.

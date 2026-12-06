@@ -801,6 +801,10 @@ final class LiveBackend: OttoBackend {
         return try? Snooze.decoder.decode(Snooze.self, from: data)
     }
 
+    func callPass() async -> String? {
+        await CallPass.fetch(base: base, token: token) { try await session.data(for: $0) }
+    }
+
     func dashData(_ method: String, _ path: String, query: [URLQueryItem], body: Data?) async -> Data? {
         var c = URLComponents(url: base.appending(path: "app/dash/\(path)"), resolvingAgainstBaseURL: false)!
         if !query.isEmpty { c.queryItems = query }
