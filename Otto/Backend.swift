@@ -342,6 +342,8 @@ protocol OttoBackend: AnyObject {
     func settings(flip id: String?) async -> SettingsPage?
     /// One call to the dashboard API (`/app/dash/<path>`), the body of a 2xx or nil.
     func dashData(_ method: String, _ path: String, query: [URLQueryItem], body: Data?) async -> Data?
+    /// A one-time pass for the web call about to start (CallPass); nil without one.
+    func callPass() async -> String?
     /// The flight-day card (`/app/gate`); nil when the Mac didn't answer.
     func gate() async -> GateReply?
     /// The passport page (`/app/stamps`); nil when the Mac didn't answer.
@@ -412,6 +414,7 @@ extension OttoBackend {
     func speakReplies(set: Bool?) async -> Bool? { nil }
     func settings(flip id: String?) async -> SettingsPage? { nil }
     func dashData(_ method: String, _ path: String, query: [URLQueryItem], body: Data?) async -> Data? { nil }
+    func callPass() async -> String? { nil }
     func gate() async -> GateReply? { nil }
     func stamps() async -> StampsReply? { nil }
     var typing: AsyncStream<Bool> { AsyncStream { _ in } }
