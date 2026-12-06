@@ -17,13 +17,13 @@ backend = pathlib.Path('Otto/Backend.swift').read_text()
 live = pathlib.Path('Otto/LiveBackend.swift').read_text()
 parts = ['import Foundation', backend[backend.index('enum Sender:'):backend.index('struct CalEvent:')]]
 parts += ['''
-struct DashTrigger: Codable {}
-struct RecordedCard: Codable {}
-struct OTPCode: Codable { var code = "" }
-struct CallRecord: Codable {}
+struct DashTrigger: Codable, Hashable {}
+struct RecordedCard: Codable, Hashable {}
+struct OTPCode: Codable, Hashable { var code = "" }
+struct CallRecord: Codable, Hashable {}
 enum KeyboardCode { static func clear(_ code: String) {} }
-struct GroupLink: Codable {}
-struct Card: Codable { var actions: [ActionButton]? }
+struct GroupLink: Codable, Hashable {}
+struct Card: Codable, Hashable { var actions: [ActionButton]? }
 enum ImageStore { static func data(_ id: UUID) -> Data? { nil } }
 enum VoiceStore { static var audio: Data? = Data([1]); static func data(_ id: UUID) -> Data? { audio } }
 enum Notifier {
@@ -62,6 +62,10 @@ struct NotifierStub { func post(_ message: Message) {} }
     var foreground = true
     var ottoTyping = false
     var ottoStatus: String?
+    var ottoShort: String?
+    var ottoComposing = false
+    var typingOffHeld = false
+    var typingOffLater: Task<Void, Never>?
     var serverTyping = false
     var ottoTodos: [TodoItem] = []
     var syncCursor: Date?
@@ -73,7 +77,7 @@ struct NotifierStub { func post(_ message: Message) {} }
     func save() {}
     func armTypingTimeout() {}
 ''']
-for name in ['deliver', 'deliverVoice', 'retry', 'resendPending', 'markUndelivered', 'catchUp', 'drop', 'reconcileDesktop']:
+for name in ['deliver', 'deliverVoice', 'retry', 'resendPending', 'markUndelivered', 'catchUp', 'drop', 'reconcileDesktop', 'heardTyping']:
     parts.append(method(store, name))
 # Optional on the pre-fix revision, so the check demonstrates its missing activity recovery.
 if 'func reconcileVoiceDelivery()' in store:
@@ -85,7 +89,7 @@ start = store.index('            for await ids in backend.reads {')
 end = store.index('\n        }', start)
 parts.append('func read(_ ids: [String]) async {\n' + store[start:end].replace('for await ids in backend.reads', 'for ids in [ids]') + '\n}')
 for stream, signature, loop in [
-    ('statuses', 'status(_ text: String)', 'text in [text]'),
+    ('statuses', 'status(_ text: String, _ short: String? = nil)', '(text, short) in [(text, short)]'),
     ('todoLists', 'todos(_ items: [TodoItem])', 'items in [items]'),
     ('typing', 'typing(_ on: Bool)', 'on in [on]'),
     ('reactions', 'react(_ id: String, _ emoji: String)', '(id, emoji) in [(id, emoji)]'),
@@ -109,6 +113,9 @@ final class HistoryDecoder {
     static func date(_ s: String?) -> Date? { LiveBackend.date(s) }
     static func terminal(_ text: String, ts: String) -> Message { Message(from: .terminal, text: text) }
 ''', live[wire_start:wire_end], method(live, 'history')]
+# The row mapper history runs on each row.
+mapper = live.index('    private static func message(_ r: WireHistory)')
+parts.append(live[mapper:live.index('\n    }', mapper) + len('\n    }')])
 # The live echo frame's branch, exactly as handle() runs it.
 echo_start = live.index('        if f.type == "echo"')
 echo_end = live.index('\n        }', echo_start) + len('\n        }')
@@ -247,6 +254,30 @@ cat >> "$T/check.swift" <<'SWIFT'
         await store.catchUp(notify: false)
         assert(store.messages.count == 2 && store.messages[0].isVoice && store.messages[0].audio?.id == "f1" && store.messages[0].text == "call the plumber")
         assert(!store.messages[1].isVoice && store.messages[1].audio == nil)
+        // A reply in three bubbles that quotes yours: history has all three under one time, written before the
+        // first goes out, with the quote on the first and the buttons on the last. The first came in live, stamped
+        // when it was sent; a catch-up while the other two still pace out (a voice note's reconcile) puts them
+        // under it, so the quote sits over the first bubble and they read in the order written.
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let asked = Message(from: .me, text: "asked", date: t0, serverID: "q1")
+        let bubbles = ["one", "two", "three"].enumerated().map { i, text in
+            Message(from: .otto, text: text, date: t0.addingTimeInterval(1), buttons: i == 2 ? [ActionButton(label: "OK", data: "ok")] : [],
+                    serverID: "b\(i + 1)", replyTo: i == 0 ? "q1" : nil)
+        }
+        backend.rows = [asked] + bubbles
+        var first = bubbles[0]
+        first.date = t0.addingTimeInterval(1.4)
+        for start in [[asked, first], [asked], []] {   // mid-reply catch-up, then a reload from history
+            store.messages = start
+            await store.catchUp(notify: false)
+            assert(store.messages.map(\.wireID) == ["q1", "b1", "b2", "b3"], "quoted reply out of order: \(store.messages.map(\.wireID))")
+            assert(store.messages.map(\.replyTo) == [nil, "q1", nil, nil] && store.messages[3].buttons.count == 1)
+        }
+        // The same without the quote is unchanged.
+        backend.rows = [asked] + bubbles.map { var m = $0; m.replyTo = nil; return m }
+        store.messages = [asked]
+        await store.catchUp(notify: false)
+        assert(store.messages.map(\.wireID) == ["q1", "b1", "b2", "b3"])
         print("voice delivery checks passed")
     }
 }
