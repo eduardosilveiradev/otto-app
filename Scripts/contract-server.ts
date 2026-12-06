@@ -21,6 +21,9 @@
  *                                                            around the reply's bubbles (&compose= or COMPOSE_MS ms before
  *                                                            each, 900; 0 for a span of a few ms). `old` sends no `short` and no `composing`.
  *                                                            TURN_ON_SEND=<todos> plays one for every message you send.
+ *   curl -X POST 'localhost:<port>/test/quoted?drop=1'       a three-bubble reply quoting a message of yours, as otto-core sends one;
+ *                                                            drop=1 closes the socket after the first bubble, so the app catches
+ *                                                            the other two up from history while they still pace out.
  *
  * Talk (otto-core's otto/talk.ts), unless `old`: talk.start is answered, the turn's audio is taken and dropped, and
  * talk.end gets a transcript, then an answer whose voice is the WAV clips in TALK_CLIPS (a folder of s<sentence>-<n>.wav,
@@ -133,6 +136,28 @@ async function turn(todos: number, bubbles: number, compose = Number(process.env
   all({ type: 'typing', on: false }); all({ type: 'todos', items: [] })
 }
 
+/** As otto-core's toolcalls.ts: every bubble in history under one time before the first goes out, the quote on the
+ *  first and the buttons on the last, then paced out, each stamped as it goes. */
+async function quoted(drop: boolean) {
+  const wait = (ms: number) => new Promise(r => setTimeout(r, ms))
+  // Yours first, as an echo (sent from another device), so the quote has its message.
+  const ask = { dir: 'in', text: 'Can the boiler man come on Thursday instead?', ts: new Date().toISOString(), id: crypto.randomUUID() }
+  rows.push(ask); for (const ws of sockets) ws.send(JSON.stringify({ type: 'echo', id: ask.id, text: ask.text, ts: ask.ts }))
+  await wait(2000)
+  const ts = new Date().toISOString(), id = crypto.randomUUID().slice(0, 6)
+  const texts = ['Yes, Thursday works for him.', 'He can come between 9 and 11, same as before.', 'Shall I tell him?']
+  const bubbles = texts.map((text, i) => ({ type: 'message', id: `${id}-${i + 1}`, text, voice: null, ...(i === 0 ? { reply_to: ask.id } : {}),
+    ...(i === texts.length - 1 ? { buttons: [{ label: 'Tell him', data: 'tell him' }] } : {}) }))
+  rows.push(...bubbles.map(({ type, ...m }) => ({ dir: 'out', ts, ...m })))
+  for (const [i, m] of bubbles.entries()) {
+    // The first goes out a moment after history's time (the Mac does a little in between), so it's stamped later.
+    if (i) { for (const ws of sockets) ws.send(JSON.stringify({ type: 'typing', on: true })); await wait(1800) } else await wait(50)
+    log('send bubble', m.id); for (const ws of sockets) ws.send(JSON.stringify({ ...m, ts: new Date().toISOString() }))
+    if (i === 0 && drop) for (const ws of sockets) ws.close(1001, 'drop')
+  }
+  for (const ws of sockets) ws.send(JSON.stringify({ type: 'typing', on: false }))
+}
+
 function answer(to: string) {
   const m = { type: 'message', id: crypto.randomUUID().slice(0, 8), text: answerText, ts: new Date().toISOString(), voice: null, reply_to: to }
   log('answer as a message to', to)
@@ -233,6 +258,7 @@ Bun.serve({
     }
     if (p === '/app/brief') return Response.json({ asOf: new Date().toISOString(), events: [], inbox: [], bulk: 0, loops: [], triggers: [] })
     if (p === '/app/settings') return Response.json({ toggles: [] })
+    if (p === '/test/quoted') { void quoted(u.searchParams.get('drop') === '1'); return Response.json({ ok: true }) }
     if (p === '/test/turn') { void turn(Number(u.searchParams.get('todos') ?? 9), Number(u.searchParams.get('bubbles') ?? 1), Number(u.searchParams.get('compose') ?? process.env.COMPOSE_MS ?? 900)); return Response.json({ ok: true }) }
     if (old) return new Response('not found', { status: 404 })
     if (p === '/app/approvals') return Response.json([...approvals.values()])

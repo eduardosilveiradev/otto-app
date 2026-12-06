@@ -1525,6 +1525,8 @@ final class OttoStore {
         let index = Dictionary(messages.indices.map { (messages[$0].wireID, $0) }, uniquingKeysWith: { a, _ in a })
         var fresh: [Message] = []
         var gone = Set<String>()
+        // Each new row's predecessor in history, which it never lands above (see the insert below).
+        var after: [String: String] = [:], last: String?
         for h in all {
             if h.patch == "delete" { gone.insert(h.wireID); continue }
             if let kind = h.patch {   // an edit or tapback for a message older than the page
@@ -1536,9 +1538,12 @@ final class OttoStore {
             guard let i = index[h.wireID] else {
                 // Otto's rows from before history carried ids can only be matched by time.
                 if h.from == .otto && h.serverID == nil && h.date <= lastOtto.addingTimeInterval(1) { continue }
+                after[h.wireID] = last
+                last = h.wireID
                 fresh.append(h)
                 continue
             }
+            last = h.wireID
             // Otto's tapbacks, only on yours: the one on Otto's is your own, already here, and one you took off stays off.
             if let r = h.reaction, messages[i].from == .me { messages[i].reaction = r }
             if h.from == .me {
@@ -1559,7 +1564,14 @@ final class OttoStore {
         drop(gone)
         guard !fresh.isEmpty else { reconcileDesktop(); return }
         if !serverTyping && fresh.contains(where: { $0.from == .otto }) { ottoTyping = false }
-        for m in fresh { messages.insert(m, at: messages.lastIndex { $0.date <= m.date }.map { $0 + 1 } ?? 0) }
+        // By date, but under the row history has before it: a reply's bubbles share the one time history wrote them
+        // at, and one that came in live is stamped later, when it went out. By date alone, the rest of the reply
+        // caught up mid-pacing landed above it, and its quote ended up under them.
+        for m in fresh {
+            let byDate = messages.lastIndex { $0.date <= m.date }.map { $0 + 1 } ?? 0
+            let below = after[m.wireID].flatMap { p in messages.lastIndex { $0.wireID == p } }.map { $0 + 1 } ?? 0
+            messages.insert(m, at: max(byDate, below))
+        }
         reconcileDesktop()
         if notify { for m in fresh where m.from == .otto && m.quiet != true && backend.desktopSync?.snapshot.read.contains(m.wireID) != true { Notifier.shared.post(m) } }
     }
