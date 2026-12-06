@@ -1188,7 +1188,6 @@ final class FaceUIView: UIView {
         } else { badgeLayer.sublayers?.forEach { $0.removeFromSuperlayer() } }
         // Each badge grows and shrinks about its own middle, in the 100-unit box.
         let mid = switch state {
-        case .working: CGPoint(x: 80, y: 5)
         case .needs: CGPoint(x: 86, y: 15)
         case .gpt: CGPoint(x: 86, y: 86)
         default: CGPoint(x: 82, y: 12)   // the z
@@ -1208,15 +1207,7 @@ final class FaceUIView: UIView {
             return s
         }
         func disc(_ x: CGFloat, _ y: CGFloat, _ r: CGFloat) -> CGPath { CGPath(ellipseIn: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2), transform: nil) }
-        let dark = traitCollection.userInterfaceStyle == .dark
         switch shown.look.state {
-        case .working:
-            let pill = CGPath(roundedRect: CGRect(x: 60, y: -6, width: 40, height: 22), cornerWidth: 11, cornerHeight: 11, transform: nil)
-            _ = shape(pill, fill: dark ? UIColor(rgb: 0x3A3A3C) : .white, stroke: UIColor.black.withAlphaComponent(0.08), width: 1)
-            for (i, x) in [71, 80, 89].map(CGFloat.init).enumerated() {
-                let dot = shape(disc(x, 5, 2.7), fill: dark ? UIColor(rgb: 0xD1D1D6) : UIColor(rgb: 0x8A8A90))
-                if !calm { dot.add(Self.dotPulse(delay: Double(i) * 0.18), forKey: "dot") } else { dot.opacity = 0.6 }
-            }
         case .needs:
             _ = shape(disc(86, 15, 13), fill: ring, stroke: ring, width: 8)
             _ = shape(disc(86, 15, 13), fill: UIColor(rgb: 0xFF6A00))
