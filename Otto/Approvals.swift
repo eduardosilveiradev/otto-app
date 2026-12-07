@@ -375,6 +375,10 @@ struct ApprovalSheet: View {
         #endif
     }
     @Environment(\.dynamicTypeSize) private var size
+    /// A title too long for the bar would be cut off there, and it's the ask: so it's the sheet's first row instead, whole.
+    /// ponytail: by length, not measured. Beside Later the bar holds about 30 characters at the default text size and
+    /// 25 from extra-extra-large up (its title stops growing there); erring short only moves a title into the list.
+    private var titleInList: Bool { !paid && request.payment == nil && request.title.count > (size >= .xxLarge ? 20 : 30) }
     /// Paid: the decision has gone to the Mac, and the receipt prints before the sheet closes.
     /// `-receiptDemo`: straight to the receipt, for recordings (Face ID can't be tapped in the simulator).
     @State private var paid = ProcessInfo.processInfo.arguments.contains("-receiptDemo")
@@ -384,10 +388,8 @@ struct ApprovalSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                // A title too long for the bar is cut off there, and it's the ask: so it's also here, whole.
-                // ponytail: by length, not measured; the bar holds about 26 characters beside Later.
-                if !paid, request.payment == nil, request.title.count > (size.isAccessibilitySize ? 20 : 30) {
-                    Section { Text(request.title).font(.headline) }
+                if titleInList {
+                    Section { Text(request.title).font(.headline).accessibilityAddTraits(.isHeader) }
                 }
                 // At accessibility sizes what a lasting yes means is the first thing on the sheet (in the bar it could
                 // push the buttons off the screen; at the end of the list it would be out of sight of them).
@@ -416,7 +418,7 @@ struct ApprovalSheet: View {
             } action: { _, f in fade = f }
             // "Approved", not "Paid": the Mac has the go-ahead; the payment itself is Otto's to report in the chat.
             // The amount the way the sheet writes it ("€17.00"), not the server's "17.00 EUR".
-            .navigationTitle(paid ? "Approved" : request.payment.map { "Pay \($0.money($0.total))" } ?? request.title)
+            .navigationTitle(paid ? "Approved" : request.payment.map { "Pay \($0.money($0.total))" } ?? (titleInList ? "" : request.title))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if !paid {
