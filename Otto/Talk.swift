@@ -1,5 +1,6 @@
 import ActivityKit
 import AppIntents
+import AudioToolbox
 import AVFoundation
 import CoreMotion
 import ReplayKit
@@ -30,6 +31,32 @@ struct OpenWalkie: AppIntent {
     func perform() async throws -> some IntentResult {
         Doors.open("walkie")   // through the door that brings Otto's thread up first: talk's cover lives there, not on the drawer
         return .result()
+    }
+}
+
+// MARK: - Sounds
+
+/// Talk's five sounds (Otto/Sounds, made by Scripts/talk-tones.py), played as system sounds so the silent switch
+/// silences them as it does keyboard clicks. "Talk sounds" in Details turns them off.
+enum TalkTone: String {
+    case listening, heard, reply, ended, error
+    /// The longest is 0.38 s: the microphone's turns stay shut this long after one starts.
+    static let lasts: TimeInterval = 0.45
+    @MainActor private static var ids: [TalkTone: SystemSoundID] = [:]
+
+    @MainActor func play() {
+        let d = UserDefaults.standard
+        guard d.object(forKey: "talkSounds") == nil || d.bool(forKey: "talkSounds") else { return }
+        if Self.ids[self] == nil, let url = Bundle.main.url(forResource: "talk-\(rawValue)", withExtension: "wav") {
+            var id: SystemSoundID = 0
+            if AudioServicesCreateSystemSoundID(url as CFURL, &id) == noErr { Self.ids[self] = id }
+        }
+        #if DEBUG
+        NSLog("talk: tone %@ (%@)", rawValue, Self.ids[self] == nil ? "missing" : "loaded")
+        #endif
+        #if !targetEnvironment(simulator)   // the simulator plays system sounds out of the Mac's speakers
+        if let id = Self.ids[self] { AudioServicesPlaySystemSound(id) }
+        #endif
     }
 }
 
@@ -386,6 +413,9 @@ final class TalkSession {
     /// The connection asked whether it takes your screen.
     @ObservationIgnored private var screenAsked = -1
     @ObservationIgnored private var stamped = Date.distantPast
+    /// When a sound last started: a system sound skips the echo cancelling, so for its length the microphone is deaf
+    /// to new turns and Otto's voice waits.
+    @ObservationIgnored private var toneAt = Date.distantPast
     #if DEBUG
     @ObservationIgnored private var fakeShare: Task<Void, Never>?
     @ObservationIgnored private var firstSpoke: Date?
@@ -424,6 +454,14 @@ final class TalkSession {
         return store.messages.last { $0.id == you.id }?.failed == true ? you.id : nil
     }
 
+    /// One of talk's sounds, never over you or Otto.
+    func tone(_ t: TalkTone) {
+        guard !hearing, saying == nil else { return }
+        toneAt = .now
+        t.play()
+    }
+    private var toning: Bool { Date.now.timeIntervalSince(toneAt) < TalkTone.lasts }
+
     // MARK: Start and end
 
     func start() async {
@@ -444,6 +482,7 @@ final class TalkSession {
         observe()
         listen()
         await openMic()
+        if mic == .on { tone(.listening) }
         #if DEBUG
         if Self.fakeScreen { fakeSharing() }
         #endif
@@ -477,6 +516,7 @@ final class TalkSession {
         observers.forEach(NotificationCenter.default.removeObserver)
         observers = []
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        tone(.ended)
         Self.active = false
         UIApplication.shared.isIdleTimerDisabled = false
         Keepalive.update(background: UIApplication.shared.applicationState == .background)
@@ -487,6 +527,7 @@ final class TalkSession {
     func resume() async {
         guard !ended else { return }
         await openMic()
+        if mic == .on { tone(.listening) }
         show()
     }
 
@@ -500,6 +541,8 @@ final class TalkSession {
             let s = AVAudioSession.sharedInstance()
             // voiceChat: the phone's echo cancelling and voice levelling, as a FaceTime call has. HFP so AirPods' mics work.
             try s.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetoothHFP])
+            // Without it iOS mutes system sounds and haptics while the microphone is on: talk's sounds and its buzzes.
+            try? s.setAllowHapticsAndSystemSoundsDuringRecording(true)
             try s.setActive(true)
             let e = AVAudioEngine()
             // On before the format is read: it changes the input's format. A phone that refuses it talks without it.
@@ -622,6 +665,7 @@ final class TalkSession {
         if let f = fakeMic() { tap.fake(muted ? 0 : f); level = muted ? 0 : f }
         if let f = feedFake() { level = muted ? 0 : f }
         #endif
+        if toning { level = 0 }
         switch detector.step(level: level, dt: 0.05, ottoSpeaking: saying != nil) {
         case .start?: beginTurn()
         case .end(let send)?: finishTurn(send: send)
@@ -869,6 +913,7 @@ final class TalkSession {
             outgoing = o
             guessing = nil
             answering = o.turn
+            tone(.heard)
         case "talk.accepted":
             guard let o = outgoing, o.turn == f.turn else { return }
             try? FileManager.default.removeItem(at: o.note)
@@ -916,6 +961,7 @@ final class TalkSession {
             try? FileManager.default.removeItem(at: o.note)
             lines.removeAll { $0.id == o.line }
             awaiting = false; missed = true
+            tone(.error)
             return
         }
         // A turn left open on the Mac (or eight unanswered ones) refused the start: cleared, and tried once more.
@@ -1185,7 +1231,7 @@ final class TalkSession {
     private func clip(_ turn: String, _ base64: String) {
         guard var r = reply, r.turn == turn, !r.phone, let data = Data(base64Encoded: base64), let b = TalkMic.wav(data) else { return }
         let frames = Double(b.frameLength)
-        if r.clips == 0 { r.rate = b.format.sampleRate }
+        if r.clips == 0 { r.rate = b.format.sampleRate; tone(.reply) }
         r.clips += 1
         r.lastClip = .now
         let ends = r.longest > 0 && frames < r.longest * 0.9
@@ -1201,7 +1247,7 @@ final class TalkSession {
 
     /// Held clips to the player, back to back; the first of the answer starts Otto's voice (the one `play()`).
     private func release() {
-        guard var r = reply, !r.held.isEmpty, let engine else { return }
+        guard var r = reply, !r.held.isEmpty, let engine, r.queued > 0 || !toning else { return }   // the tick tries again
         if r.queued == 0 {
             _ = begin(r.line)
             awaiting = false
@@ -1242,7 +1288,7 @@ final class TalkSession {
         if r.phone { reply = nil; return }
         if r.clips == 0 { return phone(r) }
         release()
-        if let r = reply, r.played >= r.queued { finish(r) }
+        if let r = reply, r.held.isEmpty, r.played >= r.queued { finish(r) }
     }
 
     private func finish(_ r: Reply) {
@@ -1604,6 +1650,7 @@ struct TalkView: View {
         .onChange(of: session.ended) { _, over in if over && session.lines.isEmpty { dismiss() } }
         .sensoryFeedback(.impact(weight: .light), trigger: session.hearing) { _, now in now }   // felt as your turn starts
         .sensoryFeedback(.error, trigger: session.undelivered) { _, now in now != nil }
+        .onChange(of: session.undelivered) { _, now in if now != nil { session.tone(.error) } }
     }
 
     private var phase: TalkSession.Phase { session.phase }
