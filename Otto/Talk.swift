@@ -44,9 +44,9 @@ enum TalkTone: String {
     static let lasts: TimeInterval = 0.45
     @MainActor private static var ids: [TalkTone: SystemSoundID] = [:]
 
+    static var on: Bool { let d = UserDefaults.standard; return d.object(forKey: "talkSounds") == nil || d.bool(forKey: "talkSounds") }
+
     @MainActor func play() {
-        let d = UserDefaults.standard
-        guard d.object(forKey: "talkSounds") == nil || d.bool(forKey: "talkSounds") else { return }
         if Self.ids[self] == nil, let url = Bundle.main.url(forResource: "talk-\(rawValue)", withExtension: "wav") {
             var id: SystemSoundID = 0
             if AudioServicesCreateSystemSoundID(url as CFURL, &id) == noErr { Self.ids[self] = id }
@@ -185,6 +185,9 @@ final class TalkMic: @unchecked Sendable {
             file = f
         }
     }
+
+    /// The moments kept before a turn are dropped (one of talk's sounds was in them).
+    func forget() { lock.withLock { preroll = []; prerollFrames = 0 } }
 
     /// The stream's samples since last asked.
     func take() -> Data { lock.withLock { defer { pcm = Data() }; return pcm } }
@@ -414,7 +417,7 @@ final class TalkSession {
     @ObservationIgnored private var screenAsked = -1
     @ObservationIgnored private var stamped = Date.distantPast
     /// When a sound last started: a system sound skips the echo cancelling, so for its length the microphone is deaf
-    /// to new turns and Otto's voice waits.
+    /// to new turns and Otto's voice waits; then what the microphone kept of it is dropped. Reset once it has been.
     @ObservationIgnored private var toneAt = Date.distantPast
     #if DEBUG
     @ObservationIgnored private var fakeShare: Task<Void, Never>?
@@ -456,7 +459,7 @@ final class TalkSession {
 
     /// One of talk's sounds, never over you or Otto.
     func tone(_ t: TalkTone) {
-        guard !hearing, saying == nil else { return }
+        guard TalkTone.on, !hearing, saying == nil else { return }
         toneAt = .now
         t.play()
     }
@@ -666,6 +669,7 @@ final class TalkSession {
         if let f = feedFake() { level = muted ? 0 : f }
         #endif
         if toning { level = 0 }
+        else if toneAt != .distantPast { tap.forget(); toneAt = .distantPast }   // the turn's first syllable never carries the sound
         switch detector.step(level: level, dt: 0.05, ottoSpeaking: saying != nil) {
         case .start?: beginTurn()
         case .end(let send)?: finishTurn(send: send)
