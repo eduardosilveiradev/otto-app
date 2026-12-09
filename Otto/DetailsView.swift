@@ -20,6 +20,7 @@ struct DetailsView: View {
     @State private var speakReplies: Bool?
     /// Keepalive: instant notifications for some battery. Read by Keepalive.enabled.
     @AppStorage("stayAwake") private var stayAwake = true
+    @AppStorage("talkSounds") private var talkSounds = true
     @State private var done: Set<Loop.ID> = []
     /// `-screen Money` opens straight onto a page, for screenshots.
     @State private var screen = UserDefaults.standard.string(forKey: "screen")
@@ -148,6 +149,7 @@ struct DetailsView: View {
                                 Task { speakReplies = await store.backend.speakReplies(set: on) ?? !on }
                             }))
                     }
+                    Toggle("Talk sounds", isOn: $talkSounds)
                     Toggle("Stay connected in background", isOn: $stayAwake)
                     // Off or never asked (onboarding's "Not now"): said here, with the way to turn them on. Only
                     // ever on this tap: the system's prompt is never thrown up unasked.
