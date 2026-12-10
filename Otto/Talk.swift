@@ -36,17 +36,39 @@ struct OpenWalkie: AppIntent {
 
 // MARK: - Sounds
 
-/// Talk's five sounds (Otto/Sounds, made by Scripts/talk-tones.py), played as system sounds so the silent switch
-/// silences them as it does keyboard clicks. "Talk sounds" in Details turns them off.
+/// Talk's five sounds (Otto/Sounds, made by Scripts/talk-tones.py). The silent switch silences them on the
+/// phone, but not on headphones or external speakers. "Talk sounds" in Details turns them off.
 enum TalkTone: String {
     case listening, heard, reply, ended, error
     /// The longest is 0.38 s: the microphone's turns stay shut this long after one starts.
     static let lasts: TimeInterval = 0.45
     @MainActor private static var ids: [TalkTone: SystemSoundID] = [:]
+    @MainActor private static var player: AVAudioPlayer?
 
     static var on: Bool { let d = UserDefaults.standard; return d.object(forKey: "talkSounds") == nil || d.bool(forKey: "talkSounds") }
 
+    static func ignoresSilentSwitch(on outputs: [AVAudioSession.Port]) -> Bool {
+        !outputs.isEmpty && outputs.allSatisfy {
+            switch $0 {
+            case .headphones, .bluetoothHFP, .bluetoothA2DP, .bluetoothLE, .airPlay, .carAudio, .usbAudio, .lineOut:
+                true
+            default:
+                false
+            }
+        }
+    }
+
     @MainActor func play() {
+        #if !targetEnvironment(simulator)
+        Self.player?.stop()
+        if Self.ignoresSilentSwitch(on: AVAudioSession.sharedInstance().currentRoute.outputs.map(\.portType)) {
+            guard let url = Bundle.main.url(forResource: "talk-\(rawValue)", withExtension: "wav") else { return }
+            // Talk's playAndRecord session already ignores silent; system sounds do not use that session.
+            Self.player = try? AVAudioPlayer(contentsOf: url)
+            Self.player?.play()
+            return
+        }
+        #endif
         if Self.ids[self] == nil, let url = Bundle.main.url(forResource: "talk-\(rawValue)", withExtension: "wav") {
             var id: SystemSoundID = 0
             if AudioServicesCreateSystemSoundID(url as CFURL, &id) == noErr { Self.ids[self] = id }
