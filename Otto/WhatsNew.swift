@@ -153,7 +153,7 @@ private struct EntryRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(entry.text)
-            Text(entry.app.map { "\(kind) · \($0)" } ?? kind).font(.subheadline).foregroundStyle(Color.quietInk)
+            Text(entry.app.map { "\(kind) · \($0)" } ?? kind).font(.footnote).foregroundStyle(Color.quietInk)
         }
         .padding(.vertical, 2)
         .accessibilityElement(children: .combine)

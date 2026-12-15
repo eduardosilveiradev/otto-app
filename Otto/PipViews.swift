@@ -513,7 +513,7 @@ private struct ConversationCell: View {
                     let stacked = type.isAccessibilitySize
                     let line = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline))
                     line {
-                        Text(row.name).font(size: 17, weight: .semibold, relativeTo: .headline).lineLimit(1)
+                        Text(row.name).font(size: 17, weight: .semibold, relativeTo: .headline).lineLimit(stacked ? 2 : 1)
                         if pinned { Image(systemName: "pin.fill").font(size: 11, relativeTo: .caption2).foregroundStyle(Color.quietInk).accessibilityLabel("Pinned") }
                         if !stacked { Spacer(minLength: 8) }
                         Text(row.lastMessage.flatMap { LiveBackend.date($0.ts) }.map(PipClock.listTime) ?? "")

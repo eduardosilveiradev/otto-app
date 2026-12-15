@@ -4,6 +4,7 @@ import VisionKit
 
 /// The contact card: what Otto knows about today, and the few settings there are.
 struct DetailsView: View {
+    @Environment(\.dynamicTypeSize) private var type
     /// The header's face, so the one zooming in is the one that was there.
     var look: FaceLook? = nil
     @Environment(OttoStore.self) private var store
@@ -490,7 +491,7 @@ struct DetailsView: View {
             Section {
                 ForEach(b.inbox) { m in
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(m.subject).lineLimit(2)
+                        Text(m.subject).lineLimit(type.isAccessibilitySize ? nil : 2)
                         Text(m.from).font(.footnote).foregroundStyle(Color.quietInk)
                     }
                 }
@@ -512,7 +513,7 @@ struct DetailsView: View {
                             Image(systemName: closed ? "checkmark.circle.fill" : "circle")   // Reminders' mark, bare
                                 .font(.title3.weight(.light)).foregroundStyle(.secondary).frame(width: 26)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(l.title).strikethrough(closed).lineLimit(2)
+                                Text(l.title).strikethrough(closed).lineLimit(type.isAccessibilitySize ? nil : 2)
                                     .foregroundStyle(closed ? .secondary : .primary)
                                 if let due = l.due, !closed {
                                     let late = due < Calendar.current.startOfDay(for: .now)

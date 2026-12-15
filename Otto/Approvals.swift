@@ -448,7 +448,7 @@ struct ApprovalSheet: View {
                 let expiry = TimelineView(.periodic(from: .now, by: 15)) { tl in
                     if let m = request.minutesLeft(at: tl.date) {
                         Text("Expires in \(m) min").monospacedDigit()
-                            .font(.footnote).foregroundStyle(.secondary)
+                            .font(.footnote).foregroundStyle(Color.quietInk)
                     }
                 }
                 if wider.isEmpty { expiry } else {

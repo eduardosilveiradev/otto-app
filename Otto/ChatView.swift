@@ -1578,6 +1578,9 @@ private struct Row: View {
     var plainReceipt = false
     /// The empty space beside the bubble. A group's bubble starts further in, past the face.
     var inset: CGFloat = 89
+    /// At the accessibility sizes the bubble takes the whole row: huge words in a column 89pt short of it wrap every one or two.
+    @Environment(\.dynamicTypeSize) private var type
+    private var beside: CGFloat { type.isAccessibilitySize ? 0 : inset }
     @GestureState private var dragging = false
     // Where a fresh or growing bubble is on its way in. They start at the start, so the first frame drawn is there:
     // set to it on appear and animated back in the same turn, SwiftUI saw no change and drew none of the way.
@@ -1893,7 +1896,7 @@ private struct Row: View {
                 .accessibilityRemoveTraits(quote == nil ? .isButton : [])
                 .frame(maxWidth: .infinity, alignment: quoteMine ? .trailing : .leading)
                 // Out past the row's inset when it's the other side's, so it lines up with their bubbles.
-                .padding(mine ? .leading : .trailing, quoteMine == mine ? 0 : -89)
+                .padding(mine ? .leading : .trailing, quoteMine == mine || type.isAccessibilitySize ? 0 : -89)
                 .accessibilityLabel(quote.map { "In reply to \($0.from == .me ? "you" : name(of: $0)): \(Self.summary($0))" } ?? String(localized: "In reply to a deleted message"))
                 .accessibilityHint(quote == nil ? "" : "Shows the original message")
             }
@@ -2120,7 +2123,7 @@ private struct Row: View {
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { bubbleWidth = $0 }
         .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
-        .padding(mine ? .leading : .trailing, inset)
+        .padding(mine ? .leading : .trailing, beside)
         // Yours slide aside for the time; Otto's only as far as a wide time needs (large text).
         .modifier(SendTime(time: sentAt, free: mine ? 0 : max(0, rowWidth - bubbleWidth), reveal: threadScroller?.reveal))
         .scaleEffect(highlighted && !still ? 1.03 : 1, anchor: mine ? .trailing : .leading)

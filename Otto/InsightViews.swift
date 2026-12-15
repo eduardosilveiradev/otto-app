@@ -208,7 +208,8 @@ private struct MoneyList: View {
                             .foregroundStyle(month == nil || mo == month ? Color.primary : Color.primary.opacity(0.3))
                             .cornerRadius(5)
                     }
-                    .chartXAxis { AxisMarks { AxisValueLabel() } }   // month names, no vertical rules
+                    .chartXAxis { AxisMarks { AxisValueLabel().font(.caption).foregroundStyle(Color.quietInk) } }   // month names, no vertical rules
+                    .chartYAxis { AxisMarks { AxisGridLine(); AxisValueLabel().font(.caption).foregroundStyle(Color.quietInk) } }
                     .frame(height: 160)
                     .padding(.vertical, 6)
                 }
