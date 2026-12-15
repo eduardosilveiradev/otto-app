@@ -556,7 +556,7 @@ struct ApprovalSheet: View {
                         if let d = i.detail { Text(d).font(.footnote).foregroundStyle(Color.quietInk) }
                     }
                     Spacer(minLength: 8)
-                    Text(p.money(i.unit * Double(i.quantity))).monospacedDigit()
+                    Text(p.money(i.unit * Double(i.quantity))).monospacedDigit().lineLimit(1).layoutPriority(1)   // the name wraps first
                 }
                 .accessibilityElement(children: .combine)
             }

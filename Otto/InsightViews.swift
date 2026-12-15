@@ -174,13 +174,13 @@ private struct MoneyList: View {
                     let others = m.byCurrency.filter { $0.currency != cur }
                     if !others.isEmpty {
                         Text("plus " + others.map { money($0.total, $0.currency) }.joined(separator: ", "))
-                            .font(.footnote).foregroundStyle(.secondary)
+                            .font(.footnote).foregroundStyle(Color.quietInk)
                     }
                     if let r = rates, m.byCurrency.count > 1, m.byCurrency.first?.currency == r.base,
                        let all = ECB.combined(m.byCurrency, in: r) {
                         let on = dashDate(r.date)?.formatted(.dateTime.day().month(.abbreviated)) ?? r.date
                         Text("≈ \(money(all, r.base)) total · ECB \(on)")
-                            .font(.footnote).foregroundStyle(.secondary)
+                            .font(.footnote).foregroundStyle(Color.quietInk)
                             .accessibilityLabel("About \(money(all, r.base)) in all, at European Central Bank rates of \(on)")
                     }
                 }
@@ -223,7 +223,7 @@ private struct MoneyList: View {
                                     Text(c.category.prefix(1).uppercased() + c.category.dropFirst())   // sentence case, "Eating out"
                                     if category == c.category { Image(systemName: "checkmark").font(.footnote.weight(.semibold)).foregroundStyle(.primary) }
                                     Spacer()
-                                    Text(money(c.total, cur)).monospacedDigit().foregroundStyle(.secondary)
+                                    Text(money(c.total, cur)).monospacedDigit().foregroundStyle(Color.quietInk).lineLimit(1).layoutPriority(1)
                                 }
                                 GeometryReader { g in
                                     Capsule().fill(Color.primary.opacity(category == nil || category == c.category ? 1 : 0.25))
@@ -244,10 +244,10 @@ private struct MoneyList: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(r.merchant)
                             Text([day(r.date), r.category, r.method].compactMap { $0 }.joined(separator: " · "))
-                                .font(.footnote).foregroundStyle(.secondary)
+                                .font(.footnote).foregroundStyle(Color.quietInk)
                         }
-                        Spacer()
-                        Text(money(r.amount, r.currency)).monospacedDigit()
+                        Spacer(minLength: 8)
+                        Text(money(r.amount, r.currency)).monospacedDigit().lineLimit(1).layoutPriority(1)
                     }
                 }
             }

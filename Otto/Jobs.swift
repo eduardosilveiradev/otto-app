@@ -169,6 +169,8 @@ struct JobCard: View {
     @State private var answering = false
     /// The card grows into its sheet and shrinks back into place (the contact card's zoom).
     @Namespace private var zoom
+    /// At the accessibility sizes the title and question run on: cut short, the question sat over its answers as a fragment.
+    @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -177,16 +179,16 @@ struct JobCard: View {
                     CardHead(symbol: "apple.terminal", kind: String(localized: "Job")) { JobStateMark(job: job) }
                     Text(job.title.isEmpty ? String(localized: "Coding job") : job.title)
                         .font(size: 16, weight: .semibold, relativeTo: .callout).foregroundStyle(.primary)
-                        .multilineTextAlignment(.leading).lineLimit(3).padding(.top, 6)
+                        .multilineTextAlignment(.leading).lineLimit(type.isAccessibilitySize ? nil : 3).padding(.top, 6)
                     if job.needsYou, let q = job.question?.text, !q.isEmpty {
                         Text(q).font(size: 15, relativeTo: .subheadline).foregroundStyle(.primary)
-                            .multilineTextAlignment(.leading).lineLimit(4).padding(.top, 4)
+                            .multilineTextAlignment(.leading).lineLimit(type.isAccessibilitySize ? nil : 4).padding(.top, 4)
                     }
                     // Its age moves with the clock, like the desktop's.
                     // A job with no dates and no pull request has no line to show.
                     if !job.meta().isEmpty {
                         TimelineView(.periodic(from: .now, by: 30)) { tl in
-                            Text(job.meta(now: tl.date)).font(size: 13, relativeTo: .footnote).foregroundStyle(.secondary)
+                            Text(job.meta(now: tl.date)).font(size: 13, relativeTo: .footnote).foregroundStyle(Color.quietInk)
                                 .lineLimit(2).multilineTextAlignment(.leading)
                         }
                         // Off the question when there is one, so it doesn't read as the question's last line.
@@ -293,7 +295,7 @@ struct JobSheet: View {
                         if job.needsYou { NeedsMark().transition(.opacity) } else { Pill(text: job.stateLabel, tint: job.state == "failed" ? .red : .secondary).transition(.opacity) }
                         TimelineView(.periodic(from: .now, by: 30)) { tl in
                             Text([job.project, job.meta(now: tl.date)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
-                                .font(.footnote).foregroundStyle(.secondary)
+                                .font(.footnote).foregroundStyle(Color.quietInk)
                         }
                     }
                     // It moves on while the sheet is open: the pill cross-fades to where it stands now.
@@ -359,7 +361,7 @@ struct JobSheet: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: pr.title.map { "PR #\(pr.n) · \($0)" } ?? "PR #\(pr.n)").font(.subheadline.weight(.semibold))
                 let facts = [pr.add.map { "\($0.formatted()) added" }, pr.del.map { "\($0.formatted()) removed" }, pr.files.map { $0 == 1 ? "1 file" : "\($0.formatted()) files" }, pr.checks.flatMap { $0.isEmpty ? nil : "checks \($0)" }].compactMap { $0 }
-                if !facts.isEmpty { Text(facts.joined(separator: " · ")).font(.footnote).foregroundStyle(.secondary).monospacedDigit() }
+                if !facts.isEmpty { Text(facts.joined(separator: " · ")).font(.footnote).foregroundStyle(Color.quietInk) }
                 if job.conflicts { Text("It has conflicts with \(pr.base ?? "its base branch").").font(.footnote).foregroundStyle(Color.ottoInk) }
             }
             HStack(spacing: 8) {

@@ -222,7 +222,7 @@ struct DetailsView: View {
                 .listRowInsets(.vertical, 10)
                 }
                 // Messages' rows are glass over the blurred thread, not solid grey.
-                .listRowBackground(Rectangle().fill(Color(UIColor { $0.userInterfaceStyle == .dark ? .white.withAlphaComponent(0.11) : .white })))
+                .listRowBackground(Rectangle().fill(Color(UIColor { $0.userInterfaceStyle == .dark ? .white.withAlphaComponent($0.accessibilityContrast == .high ? 0.18 : 0.11) : .white })))
             }
             .listSectionSpacing(24)
             .contentMargins(.top, 8, for: .scrollContent)   // the face a short way under the bar, not 66pt down

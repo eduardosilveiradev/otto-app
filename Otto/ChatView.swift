@@ -2390,7 +2390,7 @@ struct RemoteFileView: View {
                         if opening { ProgressView().controlSize(.small) }
                         else { Image(systemName: missing ? "exclamationmark.triangle" : failed ? "arrow.clockwise" : isPass ? "wallet.pass" : "doc") }
                         if failed { Text.couldntLoad.lineLimit(1) }
-                        else { Text(missing ? "\(file.name) — no longer available" : isPass ? (passNumber.map { "Add Pass \($0) to Apple Wallet" } ?? "Add to Apple Wallet") : file.name).lineLimit(1) }
+                        else { Text(missing ? "\(file.name) — no longer available" : isPass ? (passNumber.map { "Add Pass \($0) to Apple Wallet" } ?? "Add to Apple Wallet") : file.name).lineLimit(2) }
                     }
                     .font(.body.leading(.tight))   // a one-line bubble: the same type, padding and corner as the rest of the run
                     .padding(.horizontal, 14).padding(.vertical, 9.5)
