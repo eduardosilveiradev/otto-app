@@ -523,7 +523,7 @@ private struct ConversationCell: View {
                     preview.font(size: 15, relativeTo: .subheadline).lineLimit(1).frame(minHeight: 20)
                 }
             }
-            .padding(.leading, 28).padding(.trailing, 20)
+            .padding(.horizontal, 28)   // 20pt inside the selected row's highlight, both sides
             .padding(.vertical, type.isAccessibilitySize ? 8 : 0)   // off the next row once text outgrows 64pt
             .frame(minHeight: 64)
             .contentShape(.rect)

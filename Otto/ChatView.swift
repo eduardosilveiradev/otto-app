@@ -703,6 +703,9 @@ struct ChatView: View {
         .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { [scroller] in scroller.setTop($0) }
         .background {
             ZStack {
+                BarOverThread(scroller: scroller)
+                    .ignoresSafeArea(edges: .top)
+                    .allowsHitTesting(false)
                 VStack(spacing: 0) {
                     Color(.systemBackground)
                     LinearGradient(stops: [(1.0, 0.0), (0.97, 0.2), (0.9, 0.375), (0.65, 0.55), (0.35, 0.72), (0.12, 0.88), (0.0, 1.0)].map { .init(color: Color(.systemBackground).opacity($0.0), location: $0.1) },
@@ -2053,6 +2056,7 @@ private struct Row: View {
             if mine, message.isVoice, !message.text.isEmpty {
                 Text(message.text).font(size: 15, relativeTo: .subheadline).foregroundStyle(Color.quietInk)
                     .multilineTextAlignment(.trailing).padding(.trailing, 4)
+                    .padding(.top, -3)   // 3pt from its note, the row's 6pt to the next: it was 11pt under one and 13pt over the other
             }
 
             // Otto's buttons, as pills under the bubble. A draft keeps its buttons inside its card.
@@ -2912,6 +2916,24 @@ private struct SpokenActions: ViewModifier {
     @ViewBuilder private func labelled(_ content: Content) -> some View {
         if let label { content.accessibilityElement(children: .combine).accessibilityLabel(label) } else { content }
     }
+}
+
+/// The bar's footprint over the thread, told to the thread's scroll view so its own soft edge (the blur Messages' bar
+/// has) runs under the whole bar, not only under the status bar: the thread is a UIKit scroll view under a SwiftUI bar
+/// and can't see the bar for itself. The fade above it does the rest: on its own this blurs but doesn't fade, and
+/// Otto's bubble showed plainly behind the face and the name.
+private struct BarOverThread: UIViewRepresentable {
+    let scroller: ThreadScroller
+    func makeUIView(context: Context) -> UIView {
+        let v = UIView()
+        v.isUserInteractionEnabled = false
+        let edge = UIScrollEdgeElementContainerInteraction()
+        edge.scrollView = scroller.view
+        edge.edge = .top
+        v.addInteraction(edge)
+        return v
+    }
+    func updateUIView(_ v: UIView, context: Context) {}
 }
 
 /// The tapback on a bubble's corner: Otto's on yours in grey, yours on Otto's in your bubble's colour.

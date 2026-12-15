@@ -88,7 +88,7 @@ struct ScheduleChip: View {
                 Image(systemName: "chevron.right").font(size: 12, weight: .semibold, relativeTo: .caption).foregroundStyle(.tertiary)
             }
             .padding(10)
-            .background(Color.chip, in: .rect(cornerRadius: 10, style: .continuous))
+            .background(Color.chip, in: .rect(cornerRadius: 8, style: .continuous))   // concentric: 14pt in from the bubble's 19
         }
         .buttonStyle(.press)
         .accessibilityLabel("Scheduled: \(trigger.gist)")

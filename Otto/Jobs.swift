@@ -383,7 +383,7 @@ struct JobSheet: View {
 
     private func steps(_ steps: [CodeJob.Step]) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("What it did").font(.subheadline.weight(.semibold))
+            Text("What it did").font(.headline)
             // Newest first, the last twelve: the whole transcript lives on the Mac.
             ForEach(Array(steps.suffix(12).reversed().enumerated()), id: \.offset) { _, s in
                 HStack(alignment: .firstTextBaseline, spacing: 10) {

@@ -218,7 +218,7 @@ private struct MoneyList: View {
                 Section {
                     ForEach(m.byCategory, id: \.self) { c in
                         Button { category = category == c.category ? nil : c.category } label: {
-                            VStack(alignment: .leading, spacing: 6) {
+                            VStack(alignment: .leading, spacing: 8) {
                                 HStack {
                                     Text(c.category.prefix(1).uppercased() + c.category.dropFirst())   // sentence case, "Eating out"
                                     if category == c.category { Image(systemName: "checkmark").font(.footnote.weight(.semibold)).foregroundStyle(.primary) }
@@ -233,6 +233,7 @@ private struct MoneyList: View {
                             }
                         }
                         .buttonStyle(.plain)
+                        .listRowSeparator(.hidden)   // the bars divide the rows: a hairline under each was a second rule
                     }
                 } header: { Text("By category · \(cur)") } footer: { Text("Tap one to see only its charges.") }
             }

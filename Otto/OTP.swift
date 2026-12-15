@@ -24,7 +24,7 @@ struct OTPChip: View {
                     Text("Show").font(size: 15, relativeTo: .subheadline).foregroundStyle(Color.actionInk)
                 }
                 .padding(10)
-                .background(Color.chip, in: .rect(cornerRadius: 10, style: .continuous))
+                .background(Color.chip, in: .rect(cornerRadius: 8, style: .continuous))   // concentric: 14pt in from the bubble's 19
             }
             .buttonStyle(.press)
             .accessibilityLabel("Verification code\(otp.sender.map { " from \($0)" } ?? ""). Show")
