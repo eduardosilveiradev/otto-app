@@ -290,13 +290,13 @@ struct JobSheet: View {
                     Text(job.title.isEmpty ? String(localized: "Coding job") : job.title)
                         .font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
                     HStack(alignment: .firstTextBaseline, spacing: 8) {   // the pill starts the line when the text beside it wraps
-                        JobStateMark(job: job)
+                        if job.needsYou { NeedsMark().transition(.opacity) } else { Pill(text: job.stateLabel, tint: job.state == "failed" ? .red : .secondary).transition(.opacity) }
                         TimelineView(.periodic(from: .now, by: 30)) { tl in
                             Text([job.project, job.meta(now: tl.date)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
                                 .font(.footnote).foregroundStyle(.secondary)
                         }
                     }
-                    // It moves on while the sheet is open: the mark changes in place to where it stands now.
+                    // It moves on while the sheet is open: the pill cross-fades to where it stands now.
                     .animation(.spring(duration: 0.35, bounce: 0), value: job.state)
                 }
 
