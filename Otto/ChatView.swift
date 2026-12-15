@@ -2924,9 +2924,6 @@ private struct Tapback: View {
             .frame(width: 32, height: 32)
             .background(mine ? Color(.systemGray5) : Color.outgoingBubble, in: .circle)
             .overlay(Circle().strokeBorder(Color(.systemBackground), lineWidth: 2.5))
-            // Messages' trail of two small bubbles, down into the corner of the message it's on. Behind the disc,
-            // each ringed in the background as the disc is, so the ring cuts them off the bubble under them.
-            .background { trail(8, x: 11, y: 13); trail(4, x: 16, y: 19) }
             .offset(x: mine ? -14 : 14, y: -17)
             // Pops onto the corner with a little overshoot, and a new pick pops in over the old.
             .id(emoji)
@@ -2934,13 +2931,6 @@ private struct Tapback: View {
                         : .scale(scale: 0.3, anchor: mine ? .bottomTrailing : .bottomLeading).combined(with: .opacity)
                             .animation(.spring(response: 0.35, dampingFraction: 0.6)))
             .accessibilityHidden(true)   // the bubble says it, as its value
-    }
-
-    /// One of the trail's bubbles: `d` across, its centre this far from the disc's, ringed 2.5pt as the disc is.
-    private func trail(_ d: CGFloat, x: CGFloat, y: CGFloat) -> some View {
-        Circle().fill(mine ? Color(.systemGray5) : Color.outgoingBubble).frame(width: d, height: d)
-            .padding(2.5).background(Color(.systemBackground), in: .circle)
-            .offset(x: mine ? x : -x, y: y)
     }
 }
 
