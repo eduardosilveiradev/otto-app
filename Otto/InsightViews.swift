@@ -180,20 +180,21 @@ private struct MoneyList: View {
                        let all = ECB.combined(m.byCurrency, in: r) {
                         let on = dashDate(r.date)?.formatted(.dateTime.day().month(.abbreviated)) ?? r.date
                         Text("≈ \(money(all, r.base)) total · ECB \(on)")
-                            .monospacedDigit().font(.footnote).foregroundStyle(.secondary)
+                            .font(.footnote).foregroundStyle(.secondary)
                             .accessibilityLabel("About \(money(all, r.base)) in all, at European Central Bank rates of \(on)")
                     }
                 }
                 .padding(.vertical, 4)
                 HStack {
-                    Menu(month.map(monthName) ?? "All months") {
+                    // A word and the up-down chevron, as the approval sheet draws its menu.
+                    Menu {
                         Button("All months") { month = nil }
                         ForEach(m.byMonth.map(\.month).sorted(by: >), id: \.self) { mo in Button(monthName(mo)) { month = mo } }
-                    }
+                    } label: { menuLabel(month.map(monthName) ?? String(localized: "All months")) }
                     Spacer()
-                    Menu(cur) {
+                    Menu {
                         ForEach(m.byCurrency, id: \.self) { c in Button("\(c.currency) · \(c.count)") { currency = c.currency } }
-                    }
+                    } label: { menuLabel(cur) }
                 }
                 .tint(Color.actionInk)
             }
@@ -203,7 +204,7 @@ private struct MoneyList: View {
             if series.count > 1 {
                 Section("By month · \(cur)") {
                     Chart(Array(series), id: \.0) { mo, total in
-                        BarMark(x: .value("Month", String(monthName(mo).prefix(3))), y: .value("Spent", total), width: .ratio(0.45))
+                        BarMark(x: .value("Month", String(monthName(mo).prefix(3))), y: .value("Spent", total), width: .fixed(min(28, 135 / CGFloat(series.count))))
                             .foregroundStyle(month == nil || mo == month ? Color.primary : Color.primary.opacity(0.3))
                             .cornerRadius(5)
                     }
@@ -262,6 +263,13 @@ private struct MoneyList: View {
 
     private func monthName(_ ym: String) -> String {
         dashDate(ym + "-01")?.formatted(.dateTime.month(.wide).year()) ?? ym
+    }
+
+    private func menuLabel(_ text: String) -> some View {
+        HStack(spacing: 4) {
+            Text(text)
+            Image(systemName: "chevron.up.chevron.down").imageScale(.small).accessibilityHidden(true)
+        }
     }
 }
 

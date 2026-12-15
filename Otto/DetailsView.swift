@@ -483,7 +483,7 @@ struct DetailsView: View {
                 LabeledContent(e.title) { Text(e.start.formatted(date: .omitted, time: .shortened)).foregroundStyle(Color.quietInk) }
             }
         } header: { Text("Today") } footer: {
-            Text("as of \(b.asOf.formatted(date: .omitted, time: .shortened))")
+            Text("As of \(b.asOf.formatted(date: .omitted, time: .shortened))")
         }
 
         if !b.inbox.isEmpty || b.bulk > 0 {
@@ -516,7 +516,7 @@ struct DetailsView: View {
                                     .foregroundStyle(closed ? .secondary : .primary)
                                 if let due = l.due, !closed {
                                     let late = due < Calendar.current.startOfDay(for: .now)
-                                    Text("\(late ? "was due" : "due") \(due.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()))")
+                                    Text("\(late ? "Was due" : "Due") \(due.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()))")
                                         .font(.footnote).foregroundStyle(late ? Color.redInk : Color.quietInk)
                                 }
                             }

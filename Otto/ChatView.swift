@@ -872,7 +872,8 @@ struct ChatView: View {
             .zIndex(1)
             // Hidden while the contact card is up, so the header's face doesn't show through its glass as a
             // second, blurred Otto; it's back under the card as it closes, for the card's face to land on.
-            title.tint(.primary).opacity(cardUp ? 0 : 1)
+            // Hidden under an approval sheet too: its top and badge poked over the sheet's edge.
+            title.tint(.primary).opacity(cardUp || store.shownApproval != nil ? 0 : 1)
                 // The pull-downs' way in for VoiceOver and Full Keyboard Access.
                 .accessibilityAction(named: "Search messages", openSearch)
                 // Touch and hold what Otto is doing to stop it: only with a Mac that can (its hello says so).
@@ -2391,9 +2392,9 @@ struct RemoteFileView: View {
                         if failed { Text.couldntLoad.lineLimit(1) }
                         else { Text(missing ? "\(file.name) — no longer available" : isPass ? (passNumber.map { "Add Pass \($0) to Apple Wallet" } ?? "Add to Apple Wallet") : file.name).lineLimit(1) }
                     }
-                    .font(size: 15, relativeTo: .subheadline)
-                    .padding(.horizontal, 12).padding(.vertical, 9)
-                    .background(.incomingBubble, in: .rect(cornerRadius: 18, style: .continuous))
+                    .font(.body.leading(.tight))   // a one-line bubble: the same type, padding and corner as the rest of the run
+                    .padding(.horizontal, 14).padding(.vertical, 9.5)
+                    .background(.incomingBubble, in: .rect(cornerRadius: 19, style: .continuous))
                 }
                 .tint(.primary)
                 .disabled(missing || opening)
@@ -2992,10 +2993,11 @@ struct TodoBubble: View {
         }
         .foregroundStyle(.secondary)
         .padding(.horizontal, 14).padding(.vertical, 12)
-        // The prototype's width; at the accessibility sizes the whole row, as a message's bubble takes.
-        .frame(maxWidth: type.isAccessibilitySize ? .infinity : 284, alignment: .leading)
-        .background(BubbleShape(mine: false, tail: true).fill(.incomingBubble))
+        // One width while the list changes: as wide as any bubble of Otto's gets, stopping at the row's 89pt inset
+        // (Row.inset); at the accessibility sizes the whole row, as a message's bubble takes.
         .frame(maxWidth: .infinity, alignment: .leading)
+        .background(BubbleShape(mine: false, tail: true).fill(.incomingBubble))
+        .padding(.trailing, type.isAccessibilitySize ? 0 : 89)
         // Under Reduce Motion the rows change at once; this would otherwise override the thread's nil.
         .animation(still ? nil : ThreadScroller.follow, value: helpers)
         .onChange(of: todos, initial: true) { if !todos.isEmpty { last = todos } }

@@ -187,9 +187,10 @@ struct JobCard: View {
                     if !job.meta().isEmpty {
                         TimelineView(.periodic(from: .now, by: 30)) { tl in
                             Text(job.meta(now: tl.date)).font(size: 13, relativeTo: .footnote).foregroundStyle(.secondary)
-                                .monospacedDigit().lineLimit(2).multilineTextAlignment(.leading)
+                                .lineLimit(2).multilineTextAlignment(.leading)
                         }
-                        .padding(.top, 2)
+                        // Off the question when there is one, so it doesn't read as the question's last line.
+                        .padding(.top, job.needsYou && !(job.question?.text ?? "").isEmpty ? 6 : 2)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -259,6 +260,8 @@ struct JobSheet: View {
     /// Felt: an answer or a steer gone, an action the Mac refused. A merge's own success is felt on the thread (Beats).
     @State private var answered = 0
     @State private var refused = 0
+    /// The steps' time column: "12:25 PM" in the caption size, so a one-digit hour doesn't shift the steps beside it.
+    @ScaledMetric(relativeTo: .caption) private var stamp: CGFloat = 54
 
     private var job: CodeJob? { store.jobs.byID[id] }
 
@@ -287,13 +290,13 @@ struct JobSheet: View {
                     Text(job.title.isEmpty ? String(localized: "Coding job") : job.title)
                         .font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
                     HStack(alignment: .firstTextBaseline, spacing: 8) {   // the pill starts the line when the text beside it wraps
-                        if job.needsYou { NeedsMark().transition(.opacity) } else { Pill(text: job.stateLabel, tint: job.state == "failed" ? .red : .secondary).transition(.opacity) }
+                        JobStateMark(job: job)
                         TimelineView(.periodic(from: .now, by: 30)) { tl in
                             Text([job.project, job.meta(now: tl.date)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
-                                .font(.footnote).foregroundStyle(.secondary).monospacedDigit()
+                                .font(.footnote).foregroundStyle(.secondary)
                         }
                     }
-                    // It moves on while the sheet is open: the pill cross-fades to where it stands now.
+                    // It moves on while the sheet is open: the mark changes in place to where it stands now.
                     .animation(.spring(duration: 0.35, bounce: 0), value: job.state)
                 }
 
@@ -383,7 +386,7 @@ struct JobSheet: View {
             ForEach(Array(steps.suffix(12).reversed().enumerated()), id: \.offset) { _, s in
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     Text(LiveBackend.date(s.ts).map { $0.formatted(date: .omitted, time: .shortened) } ?? "")
-                        .font(.caption).monospacedDigit().foregroundStyle(.secondary).frame(minWidth: 44, alignment: .leading)
+                        .font(.caption).monospacedDigit().foregroundStyle(.secondary).frame(width: stamp, alignment: .leading)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(s.text).font(.subheadline)
                         if let n = s.note, !n.isEmpty { Text(n).font(.footnote).foregroundStyle(.secondary) }
