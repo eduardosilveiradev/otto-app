@@ -526,6 +526,7 @@ struct ApprovalSheet: View {
         Section {
             VStack(alignment: .leading, spacing: 4) {
                 Text(p.money(p.total)).font(size: 34, weight: .semibold, relativeTo: .largeTitle)   // proportional: a tabular 1 leaves a gap at this size
+                    .lineLimit(1).minimumScaleFactor(0.5).allowsTightening(true)
                 Text(p.merchant).font(.headline)
                 if let site = p.site { Text(site).font(.subheadline).foregroundStyle(Color.quietInk) }
                 // The card is part of what Face ID approves, so it's with the amount, never under the fade.

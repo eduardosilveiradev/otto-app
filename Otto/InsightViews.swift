@@ -167,7 +167,8 @@ private struct MoneyList: View {
             Section {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(money(m.byCurrency.first { $0.currency == cur }?.total ?? 0, cur))
-                        .monospacedDigit().font(size: 40, weight: .semibold, relativeTo: .largeTitle)
+                        .font(size: 40, weight: .semibold, relativeTo: .largeTitle)   // proportional: a tabular 1 leaves a gap at this size
+                        .lineLimit(1).minimumScaleFactor(0.5).allowsTightening(true)
                     Text("\(month.map(monthName) ?? "All time")\(category.map { " · \($0)" } ?? "")")
                         .font(.subheadline).foregroundStyle(.secondary)
                     let others = m.byCurrency.filter { $0.currency != cur }
@@ -194,6 +195,7 @@ private struct MoneyList: View {
                         ForEach(m.byCurrency, id: \.self) { c in Button("\(c.currency) · \(c.count)") { currency = c.currency } }
                     }
                 }
+                .tint(Color.actionInk)
             }
 
             let series = m.byMonth.compactMap { mo in mo.totals.first { $0.currency == cur }.map { (mo.month, $0.total) } }
@@ -333,7 +335,7 @@ struct SleepScreen: View {
                 if let s {
                     VStack(alignment: .leading, spacing: 16) {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(hm(s.minutes)).monospacedDigit().font(size: 40, weight: .semibold, relativeTo: .largeTitle)
+                            Text(hm(s.minutes)).font(size: 40, weight: .semibold, relativeTo: .largeTitle)
                             Text(s.from.flatMap { f in s.to.map { "\(night) · \(f) to \($0)" } } ?? night).monospacedDigit().font(.subheadline).foregroundStyle(.secondary)
                             if let score = s.score {
                                 Text("Score \(score)\(s.qualifier.map { ", \($0)" } ?? "")").font(.footnote).foregroundStyle(.secondary)

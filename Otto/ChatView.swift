@@ -448,7 +448,8 @@ struct ChatView: View {
                         Row(thread: thread, message: m,
                             quote: quote, quoteGone: quote == nil && m.replyGone == true,
                             names: names,
-                            tail: runEnds,
+                            // A card or a job under Otto's bubble ends the run, as a draft card does: no tail mid-stack.
+                            tail: runEnds && (m.from == .me || ((m.jobs ?? []).isEmpty && (m.card?.shown.isEmpty ?? true))),
                             receipt: m.id == lastMine && m.pending != true && m.failed != true ? receipt(for: i, in: messages) : nil,
                             fresh: m.from == .me && m.pending == true && Date.now.timeIntervalSince(m.date) < 1,
                             grow: !still && bubble.morph?.id == m.id,
@@ -692,8 +693,8 @@ struct ChatView: View {
         .animation(still ? .easeOut(duration: 0.2) : .snappy, value: store.pins.isEmpty)
         // The thread fades out under the bar, as in Messages: the soft scroll edge alone blurs only up by the
         // status bar, so bubbles read sharp behind the face and the banners. Solid behind the bar's buttons and face,
-        // then a fade that starts 24pt up, behind the name, and is gone 12pt below the bar, eased at both ends so a
-        // line dissolves into the bar instead of being cut. The 40pt straight ramp it replaces sat wholly below the
+        // then a fade that starts 12pt up, behind the name, and is gone 20pt below the bar, eased at both ends so a
+        // line dissolves into the bar instead of being cut (the bar's edge itself is about 90% covered). The 40pt straight ramp it replaces sat wholly below the
         // bar: it washed out a whole line of the thread and hid the top half of the line at its edge.
         // (A material under the fade, to blur the letters as they go, was tried: on black it shows as a grey band.)
         // A pull down on the bar's empty space opens search too: the top of a long thread is a long way up.
@@ -704,11 +705,11 @@ struct ChatView: View {
             ZStack {
                 VStack(spacing: 0) {
                     Color(.systemBackground)
-                    LinearGradient(stops: [(1.0, 0.0), (0.97, 0.12), (0.85, 0.28), (0.6, 0.45), (0.32, 0.62), (0.1, 0.82), (0.0, 1.0)].map { .init(color: Color(.systemBackground).opacity($0.0), location: $0.1) },
+                    LinearGradient(stops: [(1.0, 0.0), (0.97, 0.2), (0.9, 0.375), (0.65, 0.55), (0.35, 0.72), (0.12, 0.88), (0.0, 1.0)].map { .init(color: Color(.systemBackground).opacity($0.0), location: $0.1) },
                                    startPoint: .top, endPoint: .bottom)
-                        .frame(height: 36)
+                        .frame(height: 32)
                 }
-                .padding(.bottom, -12)
+                .padding(.bottom, -20)
                 .ignoresSafeArea(edges: .top)
                 .allowsHitTesting(false)
                 Color.clear.contentShape(.rect)
@@ -2923,6 +2924,9 @@ private struct Tapback: View {
             .frame(width: 32, height: 32)
             .background(mine ? Color(.systemGray5) : Color.outgoingBubble, in: .circle)
             .overlay(Circle().strokeBorder(Color(.systemBackground), lineWidth: 2.5))
+            // Messages' trail of two small bubbles, down into the corner of the message it's on. Behind the disc,
+            // each ringed in the background as the disc is, so the ring cuts them off the bubble under them.
+            .background { trail(8, x: 11, y: 13); trail(4, x: 16, y: 19) }
             .offset(x: mine ? -14 : 14, y: -17)
             // Pops onto the corner with a little overshoot, and a new pick pops in over the old.
             .id(emoji)
@@ -2930,6 +2934,13 @@ private struct Tapback: View {
                         : .scale(scale: 0.3, anchor: mine ? .bottomTrailing : .bottomLeading).combined(with: .opacity)
                             .animation(.spring(response: 0.35, dampingFraction: 0.6)))
             .accessibilityHidden(true)   // the bubble says it, as its value
+    }
+
+    /// One of the trail's bubbles: `d` across, its centre this far from the disc's, ringed 2.5pt as the disc is.
+    private func trail(_ d: CGFloat, x: CGFloat, y: CGFloat) -> some View {
+        Circle().fill(mine ? Color(.systemGray5) : Color.outgoingBubble).frame(width: d, height: d)
+            .padding(2.5).background(Color(.systemBackground), in: .circle)
+            .offset(x: mine ? x : -x, y: y)
     }
 }
 
@@ -3446,7 +3457,7 @@ struct TodoList: View {
                     let ticked = item.status == .completed
                     Image(systemName: icon(item.status))
                         .font(size: 12, weight: .semibold, relativeTo: .caption)
-                        .foregroundStyle(item.status == .in_progress ? Color.accentColor : .secondary)
+                        .foregroundStyle(item.status == .in_progress ? Color.primary : Color.quietInk)
                         .symbolEffect(.pulse, isActive: working && item.status == .in_progress)
                         // The check is cut out of the disc and drawn in when the row is ticked off: the row persists,
                         // so this runs on the change and never for a list that arrives already done.
@@ -3461,9 +3472,8 @@ struct TodoList: View {
                         .frame(minWidth: 14)
                     Text(item.text)
                         .font(size: 13, weight: item.status == .in_progress ? .medium : .regular, relativeTo: .footnote)
-                        .foregroundStyle(item.status == .in_progress ? .primary : .secondary)
-                        .strikethrough(item.status == .completed, color: .secondary)
-                        .opacity(item.status == .completed ? 0.7 : 1)
+                        .foregroundStyle(item.status == .in_progress ? Color.primary : Color.quietInk)
+                        .strikethrough(item.status == .completed, color: Color.quietInk)
                         .lineLimit(row == nil ? nil : 1)
                         .fixedSize(horizontal: false, vertical: row == nil)
                 }
