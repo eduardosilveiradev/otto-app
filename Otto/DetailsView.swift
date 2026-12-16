@@ -347,7 +347,7 @@ struct DetailsView: View {
                     if let newest, newest != changelogSeen {
                         Circle().fill(Color.otto).frame(width: 8, height: 8).accessibilityLabel("New release")
                     }
-                    if let name = changelog?.currentName { Text(verbatim: name).monospacedDigit() }
+                    if let name = changelog?.currentName { Text(verbatim: DashChangelog.shown(name)) }   // as What's new heads it
                 }
             } label: { Label("What’s new", systemImage: "newspaper").labelStyle(PlainIcon()) }   // LabeledContent drops the section's style
         }

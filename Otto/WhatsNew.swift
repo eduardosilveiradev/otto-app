@@ -28,6 +28,14 @@ struct DashChangelog: Decodable {
         var releases: [Release]
     }
     let currentName: String?
+    /// A release's day ("2026-12-06"), read in this phone's zone so it's the same day that's shown (UTC midnight is
+    /// the day before, west of UTC).
+    static func day(_ iso: String?) -> Date? { iso.flatMap { try? Date.ISO8601FormatStyle(timeZone: .current).year().month().day().parse($0) } }
+    /// A release's name as What's new heads it: "2026-12-06:0.17" as "Dec 6, 2026 · 0.17"; anything else as written.
+    static func shown(_ name: String) -> String {
+        guard let i = name.lastIndex(of: ":"), let d = day(String(name[..<i])) else { return name }
+        return d.formatted(.dateTime.day().month(.abbreviated).year()) + " · " + name[name.index(after: i)...]
+    }
     /// Newest first.
     let releases: [Release]
     /// Only on the nightly channel: what landed since the last release.
@@ -136,8 +144,7 @@ private struct ReleaseSection: View {
         return Text("\(Text(verbatim: String(n[..<i])))\(small(String(n[i...])))")
     }
 
-    /// Read in this phone's zone, so it's the same day that's shown (UTC midnight is the day before, west of UTC).
-    private var day: Date? { release.date.flatMap { try? Date.ISO8601FormatStyle(timeZone: .current).year().month().day().parse($0) } }
+    private var day: Date? { DashChangelog.day(release.date) }
 
     /// "6 December 2026, version 0.17" for VoiceOver, which would read the name out digit by digit.
     private var spoken: String {

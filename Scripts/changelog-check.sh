@@ -37,6 +37,10 @@ assert(shaped(["2026-12-06", "2026-11-29", "2026-11-22", "2026-11-15", "2026-11-
 let long = shaped(["2026-12-06", "2026-11-29", "2026-11-22", "2026-11-15", "2026-11-08", "2026-10-30", "2026-01-04", "2025-12-28", "2025-06-01", "2024-03-03"])
 assert(long.full == ["2026-12-06"], "\(long.full)")
 assert(long.folds == ["2026-11×4", "2026-10×1", "2026-01×1", "2025×2", "2024×1"], "\(long.folds)")
+// A release name as What's new heads it: the day in this phone's words, then the number; anything else as written
+let shown = DashChangelog.shown("2026-12-06:0.17")
+assert(shown.hasSuffix(" · 0.17") && shown.contains("2026") && !shown.contains("2026-12-06"), shown)
+assert(DashChangelog.shown("nightly") == "nightly" && DashChangelog.shown("v2:0.3") == "v2:0.3")
 print("changelog ok")
 SWIFT
 } > "$T"
