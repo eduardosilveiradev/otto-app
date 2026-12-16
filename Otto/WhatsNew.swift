@@ -62,17 +62,20 @@ struct WhatsNewScreen: View {
                     Section {
                         ForEach(Array(week.enumerated()), id: \.offset) { EntryRow(entry: $1) }
                     } header: {
+                        // The reading grey for the whole header, not .secondary: inside a header that is the header's grey
+                        // dimmed again, and a part in it would be darker than the heading word beside it.
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("This week \(Text("not released yet").font(.footnote.weight(.regular)).foregroundStyle(.secondary))")
+                            Text("This week \(Text("not released yet").font(.footnote.weight(.regular)))")
                             Text("On your copy already. Everyone else gets it on Sunday.")
-                                .font(.footnote).foregroundStyle(.secondary)
+                                .font(.footnote)
                         }
+                        .foregroundStyle(Color.quietInk)
                         .textCase(nil)
                     }
                 }
                 ForEach(shape.full, id: \.self) { ReleaseSection(release: $0, dot: $0.name == newest && newest != seen) }
                 if !shape.folds.isEmpty {
-                    Section("Earlier") {
+                    Section {
                         ForEach(shape.folds, id: \.self) { fold in
                             NavigationLink {
                                 List { ForEach(fold.releases, id: \.self) { ReleaseSection(release: $0) } }
@@ -81,7 +84,7 @@ struct WhatsNewScreen: View {
                                 LabeledContent(fold.title) { Text("^[\(fold.releases.count) release](inflect: true)") }
                             }
                         }
-                    }
+                    } header: { Text("Earlier").foregroundStyle(Color.quietInk) }   // the releases' header grey
                 }
             }
             .emptyState(week.isEmpty && log.releases.isEmpty, "Nothing here yet", systemImage: "newspaper",
@@ -111,6 +114,7 @@ private struct ReleaseSection: View {
         } header: {
             // The dot inside the text, so it stays on the first line when the name wraps.
             Text("\(dot ? Text("\(Image(systemName: "circle.fill"))\u{00A0}").font(.system(size: 7)).foregroundStyle(Color.otto).baselineOffset(2) : Text(verbatim: ""))\(name)")
+            .foregroundStyle(Color.quietInk)   // the reading grey: the system's header grey sat lighter than the small version beside it
             .textCase(nil)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(spoken + (dot ? String(localized: ", new") : ""))
@@ -118,20 +122,28 @@ private struct ReleaseSection: View {
         }
     }
 
-    /// The server's name as written. Only the type changes after the last colon.
+    /// The day as this phone writes dates ("6 Dec 2026"), the number after it small: "2026-12-06:0.17" read as one
+    /// identifier. The server's name as written when the date doesn't parse; then only the type changes after the last colon.
     private var name: Text {
+        // In the header's colour (the reading grey, set on the header); proportional figures, as in a sentence.
+        func small(_ s: String) -> Text { Text(verbatim: s).font(.footnote.weight(.regular)) }
+        if let d = day {
+            let date = Text(verbatim: d.formatted(.dateTime.day().month(.abbreviated).year()))
+            return release.version.map { Text("\(date)\(small(" · " + $0))") } ?? date
+        }
         let n = release.name ?? release.date ?? ""
         guard let i = n.lastIndex(of: ":") else { return Text(verbatim: n) }
-        return Text("\(Text(verbatim: String(n[..<i])))\(Text(verbatim: String(n[i...])).font(.footnote.weight(.regular)).foregroundStyle(.secondary))")
-            .monospacedDigit()
+        return Text("\(Text(verbatim: String(n[..<i])))\(small(String(n[i...])))")
     }
+
+    /// Read in this phone's zone, so it's the same day that's shown (UTC midnight is the day before, west of UTC).
+    private var day: Date? { release.date.flatMap { try? Date.ISO8601FormatStyle(timeZone: .current).year().month().day().parse($0) } }
 
     /// "6 December 2026, version 0.17" for VoiceOver, which would read the name out digit by digit.
     private var spoken: String {
-        // Read in this phone's zone, so it's the same day that's shown (UTC midnight is the day before, west of UTC).
-        guard let d = release.date.flatMap({ try? Date.ISO8601FormatStyle(timeZone: .current).year().month().day().parse($0) }) else { return release.name ?? "" }
-        let day = d.formatted(.dateTime.day().month(.wide).year())
-        return release.version.map { String(localized: "\(day), version \($0)") } ?? day
+        guard let d = day else { return release.name ?? "" }
+        let when = d.formatted(.dateTime.day().month(.wide).year())
+        return release.version.map { String(localized: "\(when), version \($0)") } ?? when
     }
 }
 
@@ -141,7 +153,7 @@ private struct EntryRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(entry.text)
-            Text(entry.app.map { "\(kind) · \($0)" } ?? kind).font(.subheadline).foregroundStyle(.secondary)
+            Text(entry.app.map { "\(kind) · \($0)" } ?? kind).font(.footnote).foregroundStyle(Color.quietInk)
         }
         .padding(.vertical, 2)
         .accessibilityElement(children: .combine)

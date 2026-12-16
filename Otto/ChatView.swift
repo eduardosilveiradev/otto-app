@@ -448,7 +448,8 @@ struct ChatView: View {
                         Row(thread: thread, message: m,
                             quote: quote, quoteGone: quote == nil && m.replyGone == true,
                             names: names,
-                            tail: runEnds,
+                            // A card or a job under Otto's bubble ends the run, as a draft card does: no tail mid-stack.
+                            tail: runEnds && (m.from == .me || ((m.jobs ?? []).isEmpty && (m.card?.shown.isEmpty ?? true))),
                             receipt: m.id == lastMine && m.pending != true && m.failed != true ? receipt(for: i, in: messages) : nil,
                             fresh: m.from == .me && m.pending == true && Date.now.timeIntervalSince(m.date) < 1,
                             grow: !still && bubble.morph?.id == m.id,
@@ -676,14 +677,17 @@ struct ChatView: View {
             if thread.isOtto, !ui.searching, let latest = store.pins.last {
                 PinnedStrip(pin: latest, count: store.pins.count, local: thread.messages.first { $0.wireID == latest.id },
                             open: { openPin(latest) }, list: { pinSheet = .all }, unpin: { store.unpin(latest.id) })
+                    .padding(.bottom, 6)   // clear of the thread, as the header is
                     .transition(still ? .opacity : .move(edge: .top).combined(with: .opacity))
             }
             if thread.isOtto, let live = calls.live {
                 CallBanner(call: live) { openCall = live }
+                    .padding(.bottom, 6)
                     .transition(still ? .opacity : .move(edge: .top).combined(with: .opacity))
             }
             if thread.isOtto, let card = gate.visible() {
                 GateBanner(card: card) { showGate = true }
+                    .padding(.bottom, 6)
                     .transition(still ? .opacity : .move(edge: .top).combined(with: .opacity))
             }
         }
@@ -871,7 +875,8 @@ struct ChatView: View {
             .zIndex(1)
             // Hidden while the contact card is up, so the header's face doesn't show through its glass as a
             // second, blurred Otto; it's back under the card as it closes, for the card's face to land on.
-            title.tint(.primary).opacity(cardUp ? 0 : 1)
+            // Hidden under an approval sheet too: its top and badge poked over the sheet's edge.
+            title.tint(.primary).opacity(cardUp || ApprovalPresenter.shared.covering ? 0 : 1)
                 // The pull-downs' way in for VoiceOver and Full Keyboard Access.
                 .accessibilityAction(named: "Search messages", openSearch)
                 // Touch and hold what Otto is doing to stop it: only with a Mac that can (its hello says so).
@@ -1576,6 +1581,9 @@ private struct Row: View {
     var plainReceipt = false
     /// The empty space beside the bubble. A group's bubble starts further in, past the face.
     var inset: CGFloat = 89
+    /// At the accessibility sizes the bubble takes the whole row: huge words in a column 89pt short of it wrap every one or two.
+    @Environment(\.dynamicTypeSize) private var type
+    private var beside: CGFloat { type.isAccessibilitySize ? 0 : inset }
     @GestureState private var dragging = false
     // Where a fresh or growing bubble is on its way in. They start at the start, so the first frame drawn is there:
     // set to it on appear and animated back in the same turn, SwiftUI saw no change and drew none of the way.
@@ -1868,7 +1876,8 @@ private struct Row: View {
     }
 
     var body: some View {
-        VStack(alignment: mine ? .trailing : .leading, spacing: 6) {
+        // 4, as between two messages of one run (gap): at 6 a card sat closer to the next message than to its own.
+        VStack(alignment: mine ? .trailing : .leading, spacing: 4) {
             if quote != nil || quoteGone {
                 // Only Otto's messages get deleted, so a stub sits on its side.
                 let quoteMine = quote?.from == .me
@@ -1891,7 +1900,7 @@ private struct Row: View {
                 .accessibilityRemoveTraits(quote == nil ? .isButton : [])
                 .frame(maxWidth: .infinity, alignment: quoteMine ? .trailing : .leading)
                 // Out past the row's inset when it's the other side's, so it lines up with their bubbles.
-                .padding(mine ? .leading : .trailing, quoteMine == mine ? 0 : -89)
+                .padding(mine ? .leading : .trailing, quoteMine == mine || type.isAccessibilitySize ? 0 : -89)
                 .accessibilityLabel(quote.map { "In reply to \($0.from == .me ? "you" : name(of: $0)): \(Self.summary($0))" } ?? String(localized: "In reply to a deleted message"))
                 .accessibilityHint(quote == nil ? "" : "Shows the original message")
             }
@@ -2010,7 +2019,7 @@ private struct Row: View {
             if !mine, let ids = message.jobs, !ids.isEmpty {
                 // Each coding job this message started, as the Mac has it now. One it hasn't told us about
                 // yet is asked for; one it no longer lists draws nothing.
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 4) {
                     ForEach(ids, id: \.self) { id in
                         if let job = store.jobs.byID[id] { JobCard(job: job) }
                     }
@@ -2051,11 +2060,12 @@ private struct Row: View {
             if mine, message.isVoice, !message.text.isEmpty {
                 Text(message.text).font(size: 15, relativeTo: .subheadline).foregroundStyle(Color.quietInk)
                     .multilineTextAlignment(.trailing).padding(.trailing, 4)
+                    .padding(.top, -1)   // 3pt from its note: halfway to the next bubble it read as neither's
             }
 
             // Otto's buttons, as pills under the bubble. A draft keeps its buttons inside its card.
             if !message.buttons.isEmpty, message.draft == nil {
-                ActionPills(buttons: message.buttons, press: press)
+                ActionPills(buttons: message.buttons, press: press).padding(.top, 2)   // 6 under the bubble, for their tap targets (hitSlop)
             }
 
             // The caption rises out of the field under a sent bubble, with it (it would show before the bubble otherwise:
@@ -2100,6 +2110,7 @@ private struct Row: View {
                 .animation(.snappy, value: receipt)
             }
             }
+            .padding(.top, 2)   // 6 under the bubble
             .modifier(SendMorph(progress: (fresh && textShown) || sent ? morph : 1, lift: sentLift ?? lift, still: still))
             // "Sending…" to "Delivered" to "Read": the same height, and a fade between them.
             .animation(.easeOut(duration: 0.2), value: message.pending)
@@ -2117,7 +2128,7 @@ private struct Row: View {
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { bubbleWidth = $0 }
         .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
-        .padding(mine ? .leading : .trailing, inset)
+        .padding(mine ? .leading : .trailing, beside)
         // Yours slide aside for the time; Otto's only as far as a wide time needs (large text).
         .modifier(SendTime(time: sentAt, free: mine ? 0 : max(0, rowWidth - bubbleWidth), reveal: threadScroller?.reveal))
         .scaleEffect(highlighted && !still ? 1.03 : 1, anchor: mine ? .trailing : .leading)
@@ -2388,11 +2399,11 @@ struct RemoteFileView: View {
                         if opening { ProgressView().controlSize(.small) }
                         else { Image(systemName: missing ? "exclamationmark.triangle" : failed ? "arrow.clockwise" : isPass ? "wallet.pass" : "doc") }
                         if failed { Text.couldntLoad.lineLimit(1) }
-                        else { Text(missing ? "\(file.name) — no longer available" : isPass ? (passNumber.map { "Add Pass \($0) to Apple Wallet" } ?? "Add to Apple Wallet") : file.name).lineLimit(1) }
+                        else { Text(missing ? "\(file.name) — no longer available" : isPass ? (passNumber.map { "Add Pass \($0) to Apple Wallet" } ?? "Add to Apple Wallet") : file.name).lineLimit(2) }
                     }
-                    .font(size: 15, relativeTo: .subheadline)
-                    .padding(.horizontal, 12).padding(.vertical, 9)
-                    .background(.incomingBubble, in: .rect(cornerRadius: 18, style: .continuous))
+                    .font(.body.leading(.tight))   // a one-line bubble: the same type, padding and corner as the rest of the run
+                    .padding(.horizontal, 14).padding(.vertical, 9.5)
+                    .background(.incomingBubble, in: .rect(cornerRadius: 19, style: .continuous))
                 }
                 .tint(.primary)
                 .disabled(missing || opening)
@@ -2468,6 +2479,8 @@ enum VoiceStore {
 /// A voice note: play, a waveform that fills as it plays, the length.
 private struct VoiceRow: View {
     @Environment(OttoStore.self) private var store
+    /// The play button grows with the length beside it.
+    @ScaledMetric(relativeTo: .subheadline) private var disc: CGFloat = 26
     let message: Message
     let mine: Bool
     @State private var duration: TimeInterval?
@@ -2491,9 +2504,9 @@ private struct VoiceRow: View {
         HStack(spacing: 8) {
             Button { Task { await player.toggle(key, load: load) } } label: {
                 Image(systemName: playing ? "pause.fill" : "play.fill")
-                    .font(.system(size: 11, weight: .bold))
+                    .font(.system(size: disc * 11 / 26, weight: .bold))
                     .foregroundStyle(mine ? .outgoingBubble : .incomingBubble)
-                    .frame(width: 26, height: 26)
+                    .frame(width: disc, height: disc)
                     .background(ink, in: .circle)
                     .contentTransition(still ? .opacity : .symbolEffect(.replace))
                     .opacity(waiting ? 0.4 : 1)
@@ -2991,10 +3004,11 @@ struct TodoBubble: View {
         }
         .foregroundStyle(.secondary)
         .padding(.horizontal, 14).padding(.vertical, 12)
-        // The prototype's width; at the accessibility sizes the whole row, as a message's bubble takes.
-        .frame(maxWidth: type.isAccessibilitySize ? .infinity : 284, alignment: .leading)
-        .background(BubbleShape(mine: false, tail: true).fill(.incomingBubble))
+        // One width while the list changes: as wide as any bubble of Otto's gets, stopping at the row's 89pt inset
+        // (Row.inset); at the accessibility sizes the whole row, as a message's bubble takes.
         .frame(maxWidth: .infinity, alignment: .leading)
+        .background(BubbleShape(mine: false, tail: true).fill(.incomingBubble))
+        .padding(.trailing, type.isAccessibilitySize ? 0 : 89)
         // Under Reduce Motion the rows change at once; this would otherwise override the thread's nil.
         .animation(still ? nil : ThreadScroller.follow, value: helpers)
         .onChange(of: todos, initial: true) { if !todos.isEmpty { last = todos } }
@@ -3446,7 +3460,7 @@ struct TodoList: View {
                     let ticked = item.status == .completed
                     Image(systemName: icon(item.status))
                         .font(size: 12, weight: .semibold, relativeTo: .caption)
-                        .foregroundStyle(item.status == .in_progress ? Color.accentColor : .secondary)
+                        .foregroundStyle(item.status == .in_progress ? Color.primary : Color.quietInk)
                         .symbolEffect(.pulse, isActive: working && item.status == .in_progress)
                         // The check is cut out of the disc and drawn in when the row is ticked off: the row persists,
                         // so this runs on the change and never for a list that arrives already done.
@@ -3461,9 +3475,8 @@ struct TodoList: View {
                         .frame(minWidth: 14)
                     Text(item.text)
                         .font(size: 13, weight: item.status == .in_progress ? .medium : .regular, relativeTo: .footnote)
-                        .foregroundStyle(item.status == .in_progress ? .primary : .secondary)
-                        .strikethrough(item.status == .completed, color: .secondary)
-                        .opacity(item.status == .completed ? 0.7 : 1)
+                        .foregroundStyle(item.status == .in_progress ? Color.primary : Color.quietInk)
+                        .strikethrough(item.status == .completed, color: Color.quietInk)
                         .lineLimit(row == nil ? nil : 1)
                         .fixedSize(horizontal: false, vertical: row == nil)
                 }

@@ -448,7 +448,7 @@ struct ApprovalSheet: View {
                 let expiry = TimelineView(.periodic(from: .now, by: 15)) { tl in
                     if let m = request.minutesLeft(at: tl.date) {
                         Text("Expires in \(m) min").monospacedDigit()
-                            .font(.footnote).foregroundStyle(.secondary)
+                            .font(.footnote).foregroundStyle(Color.quietInk)
                     }
                 }
                 if wider.isEmpty { expiry } else {
@@ -526,6 +526,7 @@ struct ApprovalSheet: View {
         Section {
             VStack(alignment: .leading, spacing: 4) {
                 Text(p.money(p.total)).font(size: 34, weight: .semibold, relativeTo: .largeTitle)   // proportional: a tabular 1 leaves a gap at this size
+                    .lineLimit(1).minimumScaleFactor(0.5).allowsTightening(true)
                 Text(p.merchant).font(.headline)
                 if let site = p.site { Text(site).font(.subheadline).foregroundStyle(Color.quietInk) }
                 // The card is part of what Face ID approves, so it's with the amount, never under the fade.
@@ -555,7 +556,7 @@ struct ApprovalSheet: View {
                         if let d = i.detail { Text(d).font(.footnote).foregroundStyle(Color.quietInk) }
                     }
                     Spacer(minLength: 8)
-                    Text(p.money(i.unit * Double(i.quantity))).monospacedDigit()
+                    Text(p.money(i.unit * Double(i.quantity))).monospacedDigit().lineLimit(1).layoutPriority(1)   // the name wraps first
                 }
                 .accessibilityElement(children: .combine)
             }
@@ -970,10 +971,13 @@ struct PrintedReceipt: View {
 /// from a view that isn't already presenting, so one raised while a cover was up waited behind it unseen (and two
 /// presentations asked for at once left neither on screen). Asked again every second by the store's tick, so a
 /// try that lands in the middle of another transition is simply made again.
-@MainActor final class ApprovalPresenter {
+@MainActor @Observable final class ApprovalPresenter {
     static let shared = ApprovalPresenter()
-    private weak var shown: UIViewController?
-    private var shownID: String?
+    /// A sheet is up, or on its way: the thread's header hides its face under it (its top showed over the sheet's
+    /// edge). The sheet itself, not the store's wish for one, which waits out a recording or a transition.
+    private(set) var covering = false
+    @ObservationIgnored private weak var shown: UIViewController? { didSet { covering = shown != nil } }
+    @ObservationIgnored private var shownID: String?
 
     func sync(_ store: OttoStore) {
         let want = store.shownApproval

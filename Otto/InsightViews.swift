@@ -167,33 +167,36 @@ private struct MoneyList: View {
             Section {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(money(m.byCurrency.first { $0.currency == cur }?.total ?? 0, cur))
-                        .monospacedDigit().font(size: 40, weight: .semibold, relativeTo: .largeTitle)
+                        .font(size: 40, weight: .semibold, relativeTo: .largeTitle)   // proportional: a tabular 1 leaves a gap at this size
+                        .lineLimit(1).minimumScaleFactor(0.5).allowsTightening(true)
                     Text("\(month.map(monthName) ?? "All time")\(category.map { " · \($0)" } ?? "")")
-                        .font(.subheadline).foregroundStyle(.secondary)
+                        .font(.subheadline).foregroundStyle(Color.quietInk)
                     let others = m.byCurrency.filter { $0.currency != cur }
                     if !others.isEmpty {
                         Text("plus " + others.map { money($0.total, $0.currency) }.joined(separator: ", "))
-                            .font(.footnote).foregroundStyle(.secondary)
+                            .font(.footnote).foregroundStyle(Color.quietInk)
                     }
                     if let r = rates, m.byCurrency.count > 1, m.byCurrency.first?.currency == r.base,
                        let all = ECB.combined(m.byCurrency, in: r) {
                         let on = dashDate(r.date)?.formatted(.dateTime.day().month(.abbreviated)) ?? r.date
                         Text("≈ \(money(all, r.base)) total · ECB \(on)")
-                            .monospacedDigit().font(.footnote).foregroundStyle(.secondary)
+                            .font(.footnote).foregroundStyle(Color.quietInk)
                             .accessibilityLabel("About \(money(all, r.base)) in all, at European Central Bank rates of \(on)")
                     }
                 }
                 .padding(.vertical, 4)
                 HStack {
-                    Menu(month.map(monthName) ?? "All months") {
+                    // A word and the up-down chevron, as the approval sheet draws its menu.
+                    Menu {
                         Button("All months") { month = nil }
                         ForEach(m.byMonth.map(\.month).sorted(by: >), id: \.self) { mo in Button(monthName(mo)) { month = mo } }
-                    }
+                    } label: { menuLabel(month.map(monthName) ?? String(localized: "All months")) }
                     Spacer()
-                    Menu(cur) {
+                    Menu {
                         ForEach(m.byCurrency, id: \.self) { c in Button("\(c.currency) · \(c.count)") { currency = c.currency } }
-                    }
+                    } label: { menuLabel(cur) }
                 }
+                .tint(Color.actionInk)
             }
 
             let series = m.byMonth.compactMap { mo in mo.totals.first { $0.currency == cur }.map { (mo.month, $0.total) } }
@@ -201,11 +204,12 @@ private struct MoneyList: View {
             if series.count > 1 {
                 Section("By month · \(cur)") {
                     Chart(Array(series), id: \.0) { mo, total in
-                        BarMark(x: .value("Month", String(monthName(mo).prefix(3))), y: .value("Spent", total), width: .ratio(0.45))
+                        BarMark(x: .value("Month", String(monthName(mo).prefix(3))), y: .value("Spent", total), width: .fixed(min(28, 135 / CGFloat(series.count))))
                             .foregroundStyle(month == nil || mo == month ? Color.primary : Color.primary.opacity(0.3))
                             .cornerRadius(5)
                     }
-                    .chartXAxis { AxisMarks { AxisValueLabel() } }   // month names, no vertical rules
+                    .chartXAxis { AxisMarks { AxisValueLabel().font(.caption).foregroundStyle(Color.quietInk) } }   // month names, no vertical rules
+                    .chartYAxis { AxisMarks { AxisGridLine(); AxisValueLabel().font(.caption).foregroundStyle(Color.quietInk) } }
                     .frame(height: 160)
                     .padding(.vertical, 6)
                 }
@@ -215,21 +219,23 @@ private struct MoneyList: View {
                 Section {
                     ForEach(m.byCategory, id: \.self) { c in
                         Button { category = category == c.category ? nil : c.category } label: {
-                            VStack(alignment: .leading, spacing: 6) {
+                            VStack(alignment: .leading, spacing: 8) {
                                 HStack {
                                     Text(c.category.prefix(1).uppercased() + c.category.dropFirst())   // sentence case, "Eating out"
                                     if category == c.category { Image(systemName: "checkmark").font(.footnote.weight(.semibold)).foregroundStyle(.primary) }
                                     Spacer()
-                                    Text(money(c.total, cur)).monospacedDigit().foregroundStyle(.secondary)
+                                    Text(money(c.total, cur)).monospacedDigit().foregroundStyle(Color.quietInk).lineLimit(1).layoutPriority(1)
                                 }
                                 GeometryReader { g in
                                     Capsule().fill(Color.primary.opacity(category == nil || category == c.category ? 1 : 0.25))
                                         .frame(width: top > 0 ? max(4, g.size.width * c.total / top) : 4)
                                 }
+                                .background(Color.primary.opacity(0.1), in: .capsule)   // a track: without it the fullest bar reads as a divider
                                 .frame(height: 4)
                             }
                         }
                         .buttonStyle(.plain)
+                        .listRowSeparator(.hidden)   // the bars divide the rows: a hairline under each was a second rule
                     }
                 } header: { Text("By category · \(cur)") } footer: { Text("Tap one to see only its charges.") }
             }
@@ -241,10 +247,10 @@ private struct MoneyList: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(r.merchant)
                             Text([day(r.date), r.category, r.method].compactMap { $0 }.joined(separator: " · "))
-                                .font(.footnote).foregroundStyle(.secondary)
+                                .font(.footnote).foregroundStyle(Color.quietInk)
                         }
-                        Spacer()
-                        Text(money(r.amount, r.currency)).monospacedDigit()
+                        Spacer(minLength: 8)
+                        Text(money(r.amount, r.currency)).monospacedDigit().lineLimit(1).layoutPriority(1)
                     }
                 }
             }
@@ -260,6 +266,13 @@ private struct MoneyList: View {
 
     private func monthName(_ ym: String) -> String {
         dashDate(ym + "-01")?.formatted(.dateTime.month(.wide).year()) ?? ym
+    }
+
+    private func menuLabel(_ text: String) -> some View {
+        HStack(spacing: 4) {
+            Text(text)
+            Image(systemName: "chevron.up.chevron.down").imageScale(.small).accessibilityHidden(true)
+        }
     }
 }
 
@@ -333,7 +346,7 @@ struct SleepScreen: View {
                 if let s {
                     VStack(alignment: .leading, spacing: 16) {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(hm(s.minutes)).monospacedDigit().font(size: 40, weight: .semibold, relativeTo: .largeTitle)
+                            Text(hm(s.minutes)).font(size: 40, weight: .semibold, relativeTo: .largeTitle)
                             Text(s.from.flatMap { f in s.to.map { "\(night) · \(f) to \($0)" } } ?? night).monospacedDigit().font(.subheadline).foregroundStyle(.secondary)
                             if let score = s.score {
                                 Text("Score \(score)\(s.qualifier.map { ", \($0)" } ?? "")").font(.footnote).foregroundStyle(.secondary)

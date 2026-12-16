@@ -4,6 +4,7 @@ import VisionKit
 
 /// The contact card: what Otto knows about today, and the few settings there are.
 struct DetailsView: View {
+    @Environment(\.dynamicTypeSize) private var type
     /// The header's face, so the one zooming in is the one that was there.
     var look: FaceLook? = nil
     @Environment(OttoStore.self) private var store
@@ -222,7 +223,7 @@ struct DetailsView: View {
                 .listRowInsets(.vertical, 10)
                 }
                 // Messages' rows are glass over the blurred thread, not solid grey.
-                .listRowBackground(Rectangle().fill(Color(UIColor { $0.userInterfaceStyle == .dark ? .white.withAlphaComponent(0.11) : .white })))
+                .listRowBackground(Rectangle().fill(Color(UIColor { $0.userInterfaceStyle == .dark ? .white.withAlphaComponent($0.accessibilityContrast == .high ? 0.18 : 0.11) : .white })))
             }
             .listSectionSpacing(24)
             .contentMargins(.top, 8, for: .scrollContent)   // the face a short way under the bar, not 66pt down
@@ -483,14 +484,14 @@ struct DetailsView: View {
                 LabeledContent(e.title) { Text(e.start.formatted(date: .omitted, time: .shortened)).foregroundStyle(Color.quietInk) }
             }
         } header: { Text("Today") } footer: {
-            Text("as of \(b.asOf.formatted(date: .omitted, time: .shortened))")
+            Text("As of \(b.asOf.formatted(date: .omitted, time: .shortened))")
         }
 
         if !b.inbox.isEmpty || b.bulk > 0 {
             Section {
                 ForEach(b.inbox) { m in
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(m.subject).lineLimit(2)
+                        Text(m.subject).lineLimit(type.isAccessibilitySize ? nil : 2)
                         Text(m.from).font(.footnote).foregroundStyle(Color.quietInk)
                     }
                 }
@@ -512,11 +513,11 @@ struct DetailsView: View {
                             Image(systemName: closed ? "checkmark.circle.fill" : "circle")   // Reminders' mark, bare
                                 .font(.title3.weight(.light)).foregroundStyle(.secondary).frame(width: 26)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(l.title).strikethrough(closed).lineLimit(2)
+                                Text(l.title).strikethrough(closed).lineLimit(type.isAccessibilitySize ? nil : 2)
                                     .foregroundStyle(closed ? .secondary : .primary)
                                 if let due = l.due, !closed {
                                     let late = due < Calendar.current.startOfDay(for: .now)
-                                    Text("\(late ? "was due" : "due") \(due.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()))")
+                                    Text("\(late ? "Was due" : "Due") \(due.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()))")
                                         .font(.footnote).foregroundStyle(late ? Color.redInk : Color.quietInk)
                                 }
                             }

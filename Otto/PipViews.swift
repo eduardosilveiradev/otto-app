@@ -356,19 +356,19 @@ struct ConversationsView: View {
     /// Otto's face and name over the list. Also the way to Otto's thread, should the server not list it.
     private var top: some View {
         Button { UISelectionFeedbackGenerator().selectionChanged(); pips.open("app") } label: {
-            HStack(spacing: 12) {
+            // On the rows' column: the 40pt face centred over their 48pt faces, the name where theirs start.
+            HStack(spacing: 16) {
                 FaceView(look: pips.row("app")?.otto?.look ?? .otto, size: 40, live: true).frame(width: 40, height: 40)
                 Text("Otto").font(size: 28, weight: .semibold, relativeTo: .title).lineLimit(1)
                 Spacer(minLength: 0)
             }
-            .padding(.leading, 20).padding(.trailing, 16)
+            .padding(.leading, 32).padding(.trailing, 16)
             .padding(.top, 6).padding(.bottom, 14)
             .contentShape(.rect)
         }
         .tint(.primary)
         .accessibilityLabel("Otto")
         .accessibilityAddTraits(.isHeader)
-        .overlay(alignment: .bottom) { Rectangle().fill(Color(.separator)).frame(height: 0.5) }
     }
 
     /// Below the list: a pip of your own, or a group of them.
@@ -409,8 +409,8 @@ struct ConversationsView: View {
                     .accessibilityLabel("Clear search")
                 }
             }
-            .padding(.horizontal, 16)
-            .frame(height: 48)
+            .padding(.horizontal, 16).padding(.vertical, 12)
+            .frame(minHeight: 48)
             .glassEffect(.regular.interactive(), in: .capsule)
             .padding(.horizontal, searching ? 15 : 28)
             // Closer only over a keyboard: focused with none (a hardware one), it stays where it was.
@@ -513,8 +513,8 @@ private struct ConversationCell: View {
                     let stacked = type.isAccessibilitySize
                     let line = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline))
                     line {
-                        Text(row.name).font(size: 17, weight: .semibold, relativeTo: .headline).lineLimit(1)
-                        if pinned { Image(systemName: "pin.fill").font(size: 11, relativeTo: .caption2).foregroundStyle(.tertiary).accessibilityLabel("Pinned") }
+                        Text(row.name).font(size: 17, weight: .semibold, relativeTo: .headline).lineLimit(stacked ? 2 : 1)
+                        if pinned { Image(systemName: "pin.fill").font(size: 11, relativeTo: .caption2).foregroundStyle(Color.quietInk).accessibilityLabel("Pinned") }
                         if !stacked { Spacer(minLength: 8) }
                         Text(row.lastMessage.flatMap { LiveBackend.date($0.ts) }.map(PipClock.listTime) ?? "")
                             .monospacedDigit().font(size: 15, relativeTo: .subheadline).foregroundStyle(.secondary)
@@ -525,14 +525,14 @@ private struct ConversationCell: View {
             }
             .padding(.leading, 28).padding(.trailing, 20)
             .padding(.vertical, type.isAccessibilitySize ? 8 : 0)   // off the next row once text outgrows 64pt
-            .frame(minHeight: 64)
+            .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)   // stacked, nothing in the row fills it: it shrank to its text and centred
             .contentShape(.rect)
         }
         .buttonStyle(CellPress(selected: selected))
         // Grows in when news comes, shrinks away once read (a fade under Reduce Motion).
         .overlay(alignment: .leading) {
             if row.unread > 0 {
-                Circle().fill(Color.ottoInk).frame(width: 8, height: 8).padding(.leading, 14)
+                Circle().fill(Color.otto).frame(width: 8, height: 8).padding(.leading, 14)
                     .transition(still ? .opacity : .scale(scale: 0.3).combined(with: .opacity))
             }
         }

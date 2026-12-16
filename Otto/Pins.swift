@@ -123,6 +123,8 @@ struct PinMark: View {
 
 /// Under the header, as the call and flight banners are: the newest pin, and how many there are.
 struct PinnedStrip: View {
+    /// Grows with the two lines beside it.
+    @ScaledMetric(relativeTo: .subheadline) private var disc: CGFloat = 28
     let pin: Pin
     let count: Int
     /// The thread's own copy, while it has it: newer than the Mac's (an edit), and your photo is only here.
@@ -136,14 +138,14 @@ struct PinnedStrip: View {
         HStack(spacing: 0) {
             Button(action: open) {
                 HStack(spacing: 10) {
-                    PinMark(message: m, size: 28)
+                    PinMark(message: m, size: disc)
                     VStack(alignment: .leading, spacing: 1) {
                         Text("Pinned").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                         Text(Pin.line(m)).font(.subheadline).lineLimit(1)
                     }
                     Spacer(minLength: 8)
                 }
-                .padding(.leading, 8).padding(.trailing, count > 1 ? 4 : 14).padding(.vertical, 8)
+                .padding(.leading, 10.5).padding(.trailing, count > 1 ? 4 : 14).padding(.vertical, 8)   // 10.5: what the disc has above and below it
                 .contentShape(.rect)
             }
             .accessibilityLabel("Pinned: \(Pin.line(m))")
