@@ -525,7 +525,7 @@ private struct ConversationCell: View {
             }
             .padding(.leading, 28).padding(.trailing, 20)
             .padding(.vertical, type.isAccessibilitySize ? 8 : 0)   // off the next row once text outgrows 64pt
-            .frame(minHeight: 64)
+            .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)   // stacked, nothing in the row fills it: it shrank to its text and centred
             .contentShape(.rect)
         }
         .buttonStyle(CellPress(selected: selected))
