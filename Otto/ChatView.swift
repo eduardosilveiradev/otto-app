@@ -876,7 +876,7 @@ struct ChatView: View {
             // Hidden while the contact card is up, so the header's face doesn't show through its glass as a
             // second, blurred Otto; it's back under the card as it closes, for the card's face to land on.
             // Hidden under an approval sheet too: its top and badge poked over the sheet's edge.
-            title.tint(.primary).opacity(cardUp || store.shownApproval != nil ? 0 : 1)
+            title.tint(.primary).opacity(cardUp || ApprovalPresenter.shared.covering ? 0 : 1)
                 // The pull-downs' way in for VoiceOver and Full Keyboard Access.
                 .accessibilityAction(named: "Search messages", openSearch)
                 // Touch and hold what Otto is doing to stop it: only with a Mac that can (its hello says so).

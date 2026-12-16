@@ -971,10 +971,13 @@ struct PrintedReceipt: View {
 /// from a view that isn't already presenting, so one raised while a cover was up waited behind it unseen (and two
 /// presentations asked for at once left neither on screen). Asked again every second by the store's tick, so a
 /// try that lands in the middle of another transition is simply made again.
-@MainActor final class ApprovalPresenter {
+@MainActor @Observable final class ApprovalPresenter {
     static let shared = ApprovalPresenter()
-    private weak var shown: UIViewController?
-    private var shownID: String?
+    /// A sheet is up, or on its way: the thread's header hides its face under it (its top showed over the sheet's
+    /// edge). The sheet itself, not the store's wish for one, which waits out a recording or a transition.
+    private(set) var covering = false
+    @ObservationIgnored private weak var shown: UIViewController? { didSet { covering = shown != nil } }
+    @ObservationIgnored private var shownID: String?
 
     func sync(_ store: OttoStore) {
         let want = store.shownApproval
