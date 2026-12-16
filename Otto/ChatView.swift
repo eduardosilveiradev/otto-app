@@ -696,8 +696,8 @@ struct ChatView: View {
         .animation(still ? .easeOut(duration: 0.2) : .snappy, value: store.pins.isEmpty)
         // The thread fades out under the bar, as in Messages: the soft scroll edge alone blurs only up by the
         // status bar, so bubbles read sharp behind the face and the banners. Solid behind the bar's buttons and face,
-        // then a fade that starts 12pt up, behind the name, and is gone 20pt below the bar, eased at both ends so a
-        // line dissolves into the bar instead of being cut (the bar's edge itself is about 90% covered). The 40pt straight ramp it replaces sat wholly below the
+        // then a fade that starts 24pt up, behind the name, and is gone 12pt below the bar, eased at both ends so a
+        // line dissolves into the bar instead of being cut. The 40pt straight ramp it replaces sat wholly below the
         // bar: it washed out a whole line of the thread and hid the top half of the line at its edge.
         // (A material under the fade, to blur the letters as they go, was tried: on black it shows as a grey band.)
         // A pull down on the bar's empty space opens search too: the top of a long thread is a long way up.
@@ -708,11 +708,11 @@ struct ChatView: View {
             ZStack {
                 VStack(spacing: 0) {
                     Color(.systemBackground)
-                    LinearGradient(stops: [(1.0, 0.0), (0.97, 0.2), (0.9, 0.375), (0.65, 0.55), (0.35, 0.72), (0.12, 0.88), (0.0, 1.0)].map { .init(color: Color(.systemBackground).opacity($0.0), location: $0.1) },
+                    LinearGradient(stops: [(1.0, 0.0), (0.97, 0.12), (0.85, 0.28), (0.6, 0.45), (0.32, 0.62), (0.1, 0.82), (0.0, 1.0)].map { .init(color: Color(.systemBackground).opacity($0.0), location: $0.1) },
                                    startPoint: .top, endPoint: .bottom)
-                        .frame(height: 32)
+                        .frame(height: 36)
                 }
-                .padding(.bottom, -20)
+                .padding(.bottom, -12)
                 .ignoresSafeArea(edges: .top)
                 .allowsHitTesting(false)
                 Color.clear.contentShape(.rect)
