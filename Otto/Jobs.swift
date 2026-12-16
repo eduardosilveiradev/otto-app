@@ -150,7 +150,7 @@ struct JobStateMark: View {
                     Text(job.stateLabel).font(size: 13, relativeTo: .footnote)
                         .contentTransition(.interpolate)
                 }
-                .foregroundStyle(job.state == "failed" ? Color.redInk : Color.secondary)
+                .foregroundStyle(job.state == "failed" ? Color.redInk : Color.quietInk)   // on a card: the reading grey, as the kind beside it
                 .accessibilityElement(children: .combine)
             }
         }

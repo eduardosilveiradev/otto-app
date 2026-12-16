@@ -178,7 +178,7 @@ struct CardHead<Trailing: View>: View {
             HStack(spacing: 6) { name; Spacer(minLength: 8); trailing }
             VStack(alignment: .leading, spacing: 4) { HStack(spacing: 6) { name }; trailing }
         }
-        .foregroundStyle(.secondary)
+        .foregroundStyle(Color.quietInk)   // 13pt on a card: the system grey is 3.3:1 there in light
     }
     @ViewBuilder private var name: some View {
         if let symbol { Image(systemName: symbol).font(size: 12, weight: .semibold, relativeTo: .footnote) }

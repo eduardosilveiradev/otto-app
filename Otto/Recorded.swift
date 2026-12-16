@@ -56,7 +56,7 @@ struct RecordedChip: View {
                         .font(size: 13, relativeTo: .footnote).foregroundStyle(Color.quietInk).lineLimit(type.isAccessibilitySize ? nil : 1)
                 }
                 Spacer(minLength: 4)
-                Image(systemName: "chevron.right").font(size: 12, weight: .semibold, relativeTo: .caption).foregroundStyle(.tertiary)
+                Image(systemName: "chevron.right").font(size: 12, weight: .semibold, relativeTo: .caption).foregroundStyle(.secondary)   // tertiary all but vanished on a light chip
             }
             .padding(10)
             .background(Color.chip, in: .rect(cornerRadius: 8, style: .continuous))   // concentric: 14pt in from the bubble's 19
