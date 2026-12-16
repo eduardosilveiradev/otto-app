@@ -262,8 +262,8 @@ struct JobSheet: View {
     /// Felt: an answer or a steer gone, an action the Mac refused. A merge's own success is felt on the thread (Beats).
     @State private var answered = 0
     @State private var refused = 0
-    /// The steps' time column: "12:25 PM" in the caption size, so a one-digit hour doesn't shift the steps beside it.
-    @ScaledMetric(relativeTo: .caption) private var stamp: CGFloat = 54
+    /// A time as wide as they come ("10:58 AM"), as this phone writes them: it sets the steps' time column.
+    private static let widest = Calendar.current.date(bySettingHour: 10, minute: 58, second: 0, of: .now)!
 
     private var job: CodeJob? { store.jobs.byID[id] }
 
@@ -387,8 +387,12 @@ struct JobSheet: View {
             // Newest first, the last twelve: the whole transcript lives on the Mac.
             ForEach(Array(steps.suffix(12).reversed().enumerated()), id: \.offset) { _, s in
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Text(LiveBackend.date(s.ts).map { $0.formatted(date: .omitted, time: .shortened) } ?? "")
-                        .font(.caption).monospacedDigit().foregroundStyle(.secondary).frame(width: stamp, alignment: .leading)
+                    // One column whatever the hour, so "1:43 PM" and "12:25 AM" start their steps at the same place.
+                    ZStack(alignment: .leading) {
+                        Text(Self.widest, format: .dateTime.hour().minute()).hidden()
+                        Text(LiveBackend.date(s.ts).map { $0.formatted(date: .omitted, time: .shortened) } ?? "")
+                    }
+                    .font(.caption).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).fixedSize()
                     VStack(alignment: .leading, spacing: 1) {
                         Text(s.text).font(.subheadline)
                         if let n = s.note, !n.isEmpty { Text(n).font(.footnote).foregroundStyle(.secondary) }

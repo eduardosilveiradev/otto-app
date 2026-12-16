@@ -170,7 +170,7 @@ private struct MoneyList: View {
                         .font(size: 40, weight: .semibold, relativeTo: .largeTitle)   // proportional: a tabular 1 leaves a gap at this size
                         .lineLimit(1).minimumScaleFactor(0.5).allowsTightening(true)
                     Text("\(month.map(monthName) ?? "All time")\(category.map { " · \($0)" } ?? "")")
-                        .font(.subheadline).foregroundStyle(.secondary)
+                        .font(.subheadline).foregroundStyle(Color.quietInk)
                     let others = m.byCurrency.filter { $0.currency != cur }
                     if !others.isEmpty {
                         Text("plus " + others.map { money($0.total, $0.currency) }.joined(separator: ", "))
@@ -230,6 +230,7 @@ private struct MoneyList: View {
                                     Capsule().fill(Color.primary.opacity(category == nil || category == c.category ? 1 : 0.25))
                                         .frame(width: top > 0 ? max(4, g.size.width * c.total / top) : 4)
                                 }
+                                .background(Color.primary.opacity(0.1), in: .capsule)   // a track: without it the fullest bar reads as a divider
                                 .frame(height: 4)
                             }
                         }

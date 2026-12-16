@@ -677,14 +677,17 @@ struct ChatView: View {
             if thread.isOtto, !ui.searching, let latest = store.pins.last {
                 PinnedStrip(pin: latest, count: store.pins.count, local: thread.messages.first { $0.wireID == latest.id },
                             open: { openPin(latest) }, list: { pinSheet = .all }, unpin: { store.unpin(latest.id) })
+                    .padding(.bottom, 6)   // clear of the thread, as the header is
                     .transition(still ? .opacity : .move(edge: .top).combined(with: .opacity))
             }
             if thread.isOtto, let live = calls.live {
                 CallBanner(call: live) { openCall = live }
+                    .padding(.bottom, 6)
                     .transition(still ? .opacity : .move(edge: .top).combined(with: .opacity))
             }
             if thread.isOtto, let card = gate.visible() {
                 GateBanner(card: card) { showGate = true }
+                    .padding(.bottom, 6)
                     .transition(still ? .opacity : .move(edge: .top).combined(with: .opacity))
             }
         }
@@ -1873,7 +1876,8 @@ private struct Row: View {
     }
 
     var body: some View {
-        VStack(alignment: mine ? .trailing : .leading, spacing: 6) {
+        // 4, as between two messages of one run (gap): at 6 a card sat closer to the next message than to its own.
+        VStack(alignment: mine ? .trailing : .leading, spacing: 4) {
             if quote != nil || quoteGone {
                 // Only Otto's messages get deleted, so a stub sits on its side.
                 let quoteMine = quote?.from == .me
@@ -2015,7 +2019,7 @@ private struct Row: View {
             if !mine, let ids = message.jobs, !ids.isEmpty {
                 // Each coding job this message started, as the Mac has it now. One it hasn't told us about
                 // yet is asked for; one it no longer lists draws nothing.
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 4) {
                     ForEach(ids, id: \.self) { id in
                         if let job = store.jobs.byID[id] { JobCard(job: job) }
                     }
@@ -2056,12 +2060,12 @@ private struct Row: View {
             if mine, message.isVoice, !message.text.isEmpty {
                 Text(message.text).font(size: 15, relativeTo: .subheadline).foregroundStyle(Color.quietInk)
                     .multilineTextAlignment(.trailing).padding(.trailing, 4)
-                    .padding(.top, -3)   // 3pt from its note, the row's 6pt to the next: it was 11pt under one and 13pt over the other
+                    .padding(.top, -1)   // 3pt from its note: halfway to the next bubble it read as neither's
             }
 
             // Otto's buttons, as pills under the bubble. A draft keeps its buttons inside its card.
             if !message.buttons.isEmpty, message.draft == nil {
-                ActionPills(buttons: message.buttons, press: press)
+                ActionPills(buttons: message.buttons, press: press).padding(.top, 2)   // 6 under the bubble, for their tap targets (hitSlop)
             }
 
             // The caption rises out of the field under a sent bubble, with it (it would show before the bubble otherwise:
@@ -2106,6 +2110,7 @@ private struct Row: View {
                 .animation(.snappy, value: receipt)
             }
             }
+            .padding(.top, 2)   // 6 under the bubble
             .modifier(SendMorph(progress: (fresh && textShown) || sent ? morph : 1, lift: sentLift ?? lift, still: still))
             // "Sending…" to "Delivered" to "Read": the same height, and a fade between them.
             .animation(.easeOut(duration: 0.2), value: message.pending)
@@ -2474,6 +2479,8 @@ enum VoiceStore {
 /// A voice note: play, a waveform that fills as it plays, the length.
 private struct VoiceRow: View {
     @Environment(OttoStore.self) private var store
+    /// The play button grows with the length beside it.
+    @ScaledMetric(relativeTo: .subheadline) private var disc: CGFloat = 26
     let message: Message
     let mine: Bool
     @State private var duration: TimeInterval?
@@ -2497,9 +2504,9 @@ private struct VoiceRow: View {
         HStack(spacing: 8) {
             Button { Task { await player.toggle(key, load: load) } } label: {
                 Image(systemName: playing ? "pause.fill" : "play.fill")
-                    .font(.system(size: 11, weight: .bold))
+                    .font(.system(size: disc * 11 / 26, weight: .bold))
                     .foregroundStyle(mine ? .outgoingBubble : .incomingBubble)
-                    .frame(width: 26, height: 26)
+                    .frame(width: disc, height: disc)
                     .background(ink, in: .circle)
                     .contentTransition(still ? .opacity : .symbolEffect(.replace))
                     .opacity(waiting ? 0.4 : 1)
