@@ -17,7 +17,7 @@ struct OTPChip: View {
         if let otp = message.otp {
             Button { store.otpDrawer = message } label: {
                 HStack(spacing: 10) {
-                    GlyphDisc(symbol: "key.fill")
+                    GlyphDisc(symbol: "key")   // outline, as the other chips' glyphs are
                     Text(String(repeating: "•", count: otp.code.count))
                         .font(size: 17, weight: .semibold, design: .rounded, relativeTo: .headline).foregroundStyle(.primary)
                     Spacer(minLength: 4)

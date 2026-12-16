@@ -143,9 +143,9 @@ struct PinnedStrip: View {
                         Text("Pinned").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                         Text(Pin.line(m)).font(.subheadline).lineLimit(1)
                     }
-                    Spacer(minLength: 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)   // the preview runs to the strip's end, not 40pt short of it
                 }
-                .padding(.leading, 10.5).padding(.trailing, count > 1 ? 4 : 14).padding(.vertical, 8)   // 10.5: what the disc has above and below it
+                .padding(.leading, 10.5).padding(.trailing, count > 1 ? 12 : 14).padding(.vertical, 8)   // 10.5: what the disc has above and below it
                 .contentShape(.rect)
             }
             .accessibilityLabel("Pinned: \(Pin.line(m))")

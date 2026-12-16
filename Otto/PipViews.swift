@@ -412,7 +412,7 @@ struct ConversationsView: View {
             .padding(.horizontal, 16).padding(.vertical, 12)
             .frame(minHeight: 48)
             .glassEffect(.regular.interactive(), in: .capsule)
-            .padding(.horizontal, searching ? 15 : 28)
+            .padding(.leading, searching ? 15 : 28).padding(.trailing, searching ? 15 : 20)   // on the rows' edges: faces at 28, times at 20
             // Closer only over a keyboard: focused with none (a hardware one), it stays where it was.
             .padding(.bottom, keyboard ? 8 : 28)
             .animation(.snappy, value: searching)

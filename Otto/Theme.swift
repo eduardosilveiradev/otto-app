@@ -192,14 +192,21 @@ extension CardHead where Trailing == EmptyView {
 
 extension View {
     /// One frame for what Otto sends as a card: a draft, a job, data, a study set.
-    func ottoCard(width: CGFloat? = 288) -> some View {
-        frame(maxWidth: width ?? .infinity, alignment: .leading)
-            .background(Color.card, in: .rect(cornerRadius: 20, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Color.cardEdge, lineWidth: 0.5))
-    }
+    func ottoCard(width: CGFloat? = 288) -> some View { modifier(OttoCard(width: width)) }
 
     /// A neutral capsule button beside the blue one: grey fill, the text colour (or `ink`) on it.
     func quietButton(ink: Color = .primary) -> some View { modifier(QuietButton(ink: ink)) }
+}
+
+/// At the accessibility sizes the whole row, as a bubble takes: at 288 a scaled title broke every word or two.
+private struct OttoCard: ViewModifier {
+    let width: CGFloat?
+    @Environment(\.dynamicTypeSize) private var type
+    func body(content: Content) -> some View {
+        content.frame(maxWidth: type.isAccessibilitySize ? .infinity : width ?? .infinity, alignment: .leading)
+            .background(Color.card, in: .rect(cornerRadius: 20, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Color.cardEdge, lineWidth: 0.5))
+    }
 }
 
 /// The ink is set by hand (a bordered button's own would be the tint), so it has to fade by hand too when the

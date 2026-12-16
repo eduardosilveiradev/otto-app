@@ -1949,8 +1949,9 @@ private struct Row: View {
                 .modifier(FromField(wide: sending, field: sentField))
                 .background {
                     if message.draft != nil {
-                        RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.card)
-                            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Color.cardEdge, lineWidth: 0.5))
+                        // The message's own bubble in the card's fill: it ends a run with the tail, as its long-press outline does.
+                        BubbleShape(mine: false, tail: tail).fill(Color.card)
+                            .overlay(BubbleShape(mine: false, tail: tail).stroke(Color.cardEdge, lineWidth: 0.5))
                     } else {
                         FieldWide(mine: mine, tail: tail, wide: sending, field: sentField).fill(mine ? Color.outgoingBubble : Color.incomingBubble)
                     }
