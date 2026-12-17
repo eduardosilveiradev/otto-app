@@ -11,10 +11,11 @@ trap 'rm -rf "$T"' EXIT
   sed -n '/^    static func date(_ s: String?)/,$p' Otto/LiveBackend.swift | sed '$d' | { echo 'enum LiveBackend {'; cat; echo '}'; }
   cat Otto/DesktopSync.swift
   cat <<'SWIFT'
-struct DashTrigger: Codable {}
-struct RecordedCard: Codable {}
-struct OTPCode: Codable {}
-struct GroupLink: Codable {}
+struct CallRecord: Codable, Equatable {}
+struct DashTrigger: Codable, Equatable {}
+struct RecordedCard: Codable, Equatable {}
+struct OTPCode: Codable, Equatable {}
+struct GroupLink: Codable, Equatable {}
 enum ImageStore { static func data(_ id: UUID) -> Data? { nil } }
 let key = "desktop-sync-check-" + UUID().uuidString
 UserDefaults.standard.removeObject(forKey: key)
@@ -72,6 +73,26 @@ let frame = DesktopSync.tapFrame(ActionButton(label: retried.text, data: retried
 assert(frame["id"] == source && frame["op"] == pending.wireID)
 assert(frame["label"] == "Chosen" && frame["data"] == "choose")
 assert(!restored.receive(Data(#"{"type":"read","ids":["other"]}"#.utf8)))
+// Typed answers dismiss actions without adding a user row, live or after restart/replay.
+let dismissedSource = "typed-question"
+let dismissedOp = UUID().uuidString
+let dismissed = try JSONSerialization.data(withJSONObject: ["type": "button_tapped", "id": dismissedSource, "op": dismissedOp, "data": "", "label": "", "dismissed": true, "ts": "2026-01-01T12:01:00.000Z"])
+let question = Message(from: .otto, text: "Question stays", buttons: [ActionButton(label: "Choose", data: "choose")], serverID: dismissedSource, card: Card(blocks: [.stat(.init(value: "42", label: "Kept", delta: nil, tone: nil))], actions: [ActionButton(label: "Choose", data: "choose")]))
+assert(sync.receive(dismissed))
+for journal in [sync, DesktopSync(key: key)] {
+    var rows = [question]
+    journal.snapshot.apply(to: &rows)
+    assert(rows.count == 2) // The earlier ordinary tap still adds its reply.
+    let kept = rows.first { $0.wireID == dismissedSource }!
+    assert(kept.text == question.text && kept.card?.blocks == question.card?.blocks)
+    assert(kept.buttons.isEmpty && kept.card?.actions?.isEmpty == true)
+    assert(!rows.contains { $0.wireID == dismissedOp })
+    assert(journal.receive(dismissed))
+    journal.snapshot.apply(to: &rows)
+    assert(rows.count == 2)
+}
+// The ordinary tap above has no dismissed field, including in its saved JSON.
+assert(restored.snapshot.taps[op]?.dismissed == nil)
 print("desktop sync checks passed")
 SWIFT
 } > "$T/check.swift"
