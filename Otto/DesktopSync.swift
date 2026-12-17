@@ -8,6 +8,7 @@ final class DesktopSync: @unchecked Sendable {
         let data: String
         let label: String
         let ts: String
+        let dismissed: Bool?
     }
     struct State: Codable {
         var read: Set<String> = []
@@ -23,7 +24,7 @@ final class DesktopSync: @unchecked Sendable {
                 messages[i].buttons = []
                 messages[i].card?.actions = []
             }
-            for tap in taps.values {
+            for tap in taps.values where tap.dismissed != true {
                 if let i = messages.firstIndex(where: { $0.wireID == tap.op }) {
                     messages[i].text = tap.label
                     messages[i].pending = nil
