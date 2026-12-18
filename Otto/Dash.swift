@@ -148,15 +148,21 @@ struct DashHealth: Decodable {
         let minutes: Int; let score: Int?; let qualifier: String?; let from: String?; let to: String?
         let stages: Stages; let awakeCount: Int?; let respiration: Double?; let spo2: Double?
     }
-    struct Battery: Decodable { let now: Int }
-    struct Today: Decodable { let sleep: Sleep?; let bodyBattery: Battery?; let steps: Int?; let stepGoal: Int; let restingHr: Int? }   // stepGoal 0: unknown
-    struct Day: Decodable { let date: String; let sleepHours: Double?; let steps: Int? }
+    struct Battery: Decodable { let now: Int; let high: Int?; let highAt: String?; let low: Int? }
+    struct Today: Decodable {
+        let sleep: Sleep?; let bodyBattery: Battery?; let steps: Int?; let stepGoal: Int   // stepGoal 0: unknown
+        let restingHr: Int?; let restingHr7d: Int?
+    }
+    /// `bodyBattery` is the day's lowest and highest.
+    struct Day: Decodable { let date: String; let sleepHours: Double?; let sleepScore: Int?; let steps: Int?; let bodyBattery: [Int]? }
     struct Activity: Decodable { let date: String; let label: String; let km: Double; let minutes: Int }
     /// Nil when the watch has never sent anything, or Garmin couldn't be reached and nothing was saved.
     let syncedAt: String?; let day: String; let stale: Bool
     let today: Today
     /// 14 days, oldest first; the last one is `day`.
     let days: [Day]
+    /// `day`'s heart rate as [minute of the day, bpm], ten-minute averages.
+    let heartRate: [[Double]]?
     /// Newest first; walks already rolled up per day.
     let activity: [Activity]
 }

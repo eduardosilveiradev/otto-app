@@ -1,6 +1,7 @@
 #!/bin/bash
 # The Health screens' wire model against the mock backend's sample and worst-case answers (from the mockup's
-# health.sample.json and health.worst.json): both decode, and a null reading stays nil, never a zero.
+# health.sample.json and health.worst.json): both decode, and a null reading stays nil, never a zero. Then what the
+# screen says about them (HealthWords.swift): the headlines, with and without each reading, stale and not.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 D=$(mktemp -d)
@@ -9,11 +10,14 @@ D=$(mktemp -d)
   echo 'enum DashChangelog { static func fixture(_ c: String) -> Data? { nil } }'
   sed -n '/^struct DashHealth/,/^}/p' Otto/Dash.swift
   sed '1d' Otto/MockDash.swift
+  echo 'enum Otto { static func day(_ s: String) -> String { s } }'
+  sed '1d' Otto/HealthWords.swift
   cat <<'SWIFT'
 // The contact card's probe: no watch, and show-off mode's veil, both mean no row.
 let off = try! JSONDecoder().decode(DashHealth.Probe.self, from: Data(#"{"connected":false}"#.utf8))
 let veiled = try! JSONDecoder().decode(DashHealth.Probe.self, from: Data(#"{"connected":false,"hidden":true}"#.utf8))
 assert(!off.connected && off.hidden == nil && veiled.hidden == true)
+func expect(_ n: HealthNote, _ title: String, _ text: String) { assert(n == HealthNote(title: title, text: text), "\(n)") }
 let worst = CommandLine.arguments.contains("-healthWorst")
 let h = try! JSONDecoder().decode(DashHealth.self, from: MockDash.data("health")!)
 assert(h.days.count == 14)
@@ -21,8 +25,22 @@ if worst {
     assert(h.stale && h.today.sleep == nil && h.today.bodyBattery == nil && h.today.restingHr == nil)
     assert(h.today.steps == 0, "no steps yet is a zero, not a gap")
     assert(h.days[1].sleepHours == nil && h.days[13].sleepHours == nil && h.days[13].steps == 0)
-    assert(h.activity[0].label.count > 40)
+    assert(h.activity[0].label.count > 40 && h.days.last!.date == h.day && h.beats.isEmpty)
+    expect(h.sleepNote, "No sleep recorded", "The watch may have been off your wrist. The last night it recorded was 2026-11-19.")
+    expect(h.batteryNote, "No body battery reading", "The watch hasn’t sent one.")
+    expect(h.stepsNote, "No steps recorded", "0 of 7,500 on 2026-11-20. Over two weeks you average 8,842 a day.")
+    expect(h.heartNote, "No resting heart rate", "The watch hasn’t sent one.")
+    assert(h.order(hour: 20)[0] == .sleep, "quiet since another day: not today's steps")
 } else {
+    expect(h.sleepNote, "A poor night’s sleep", "You slept about 1h 25m less than the night before. Your score was 52. Over two weeks you average 55.")
+    expect(h.batteryNote, "Body battery is low", "It peaked at 49 at 07:10 and is at 33 now.")
+    expect(h.stepsNote, "3,960 steps to go", "3,540 of 7,500 so far today. Over two weeks you average 7,813 a day.")
+    expect(h.heartNote, "Resting heart rate is steady", "58 bpm, 2 above your 7-day average of 56.")
+    assert(h.order(hour: 8)[0] == .sleep && h.order(hour: 14)[0] == .steps && h.order(hour: nil)[0] == .sleep)
+    assert(HealthPage.allCases.dropFirst().allSatisfy { h.order(hour: 14).contains($0) && h.order(hour: 8).contains($0) })
+    assert(h.beats.count == 30 && h.beats[0].minute == 0 && h.beats.allSatisfy { $0.low <= $0.high })
+    assert(h.goalDays == 6 && h.latestBeat! == (bpm: 77, at: "14:40"))
+    assert(hm(462) == "7h 42m" && hm(6) == "6m" && hm(60) == "1h 0m")
     let s = h.today.sleep!
     assert(!h.stale && s.minutes == s.stages.deep + s.stages.light + s.stages.rem)
     assert(h.days.allSatisfy { $0.sleepHours != nil && $0.steps != nil } && h.days.last!.date == h.day)
@@ -40,6 +58,14 @@ let live = #"""
 let l = try! JSONDecoder().decode(DashHealth.self, from: Data(live.utf8))
 assert(l.syncedAt == nil && l.today.sleep!.from == nil && l.today.sleep!.to == nil && l.today.sleep!.spo2 == 91.5)
 assert(l.today.stepGoal == 0 && l.days.count == 14 && l.days.allSatisfy { $0.sleepHours == nil && $0.steps == nil })
+expect(l.sleepNote, "6h 40m asleep", "There’s no earlier night to compare it with.")
+expect(l.batteryNote, "Body battery was very low", "It peaked at 40 and was at 20 when the watch last synced.")
+expect(l.stepsNote, "No steps recorded", "0 steps on 2026-11-22.")
+assert(l.stepShare == 0 && l.usualSteps == nil && l.nightAverage == nil && l.beats.isEmpty)
+// An older snapshot kept on the phone, without the heart rate or the battery's range: still a page.
+let old = live.replacingOccurrences(of: #""heartRate":[],"#, with: "").replacingOccurrences(of: #","high":40,"highAt":null,"low":12"#, with: "")
+let o = try! JSONDecoder().decode(DashHealth.self, from: Data(old.utf8))
+expect(o.batteryNote, "Body battery was very low", "It was at 20 when the watch last synced.")
 print("health ok\(worst ? " (worst)" : "")")
 SWIFT
 } > "$D/check.swift"

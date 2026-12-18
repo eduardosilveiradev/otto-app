@@ -82,7 +82,7 @@ extension View {
 /// The redesign's colour roles. Blue is for actions and nothing else: the system's own blue fills the one
 /// button that commits, and `actionInk` is blue as text. Tangerine is Otto and what is waiting on you,
 /// never a button's fill. Your side of the thread stays slate (`outgoingBubble`), and everything else is
-/// the system's greys, so charts and glyphs are drawn in the text colour.
+/// the system's greys, so charts and glyphs are drawn in the text colour (Health, below, is the one exception).
 extension Color {
     /// `step`: how far it moves from the background under Increase Contrast (lighter in dark, darker in light), as the bubbles do.
     private static func pair(dark: UInt32, light: UInt32, darkAlpha: CGFloat = 1, lightAlpha: CGFloat = 1, step: CGFloat = 0) -> Color {
@@ -123,11 +123,24 @@ extension Color {
     /// Status fills: a wrong and a right answer, a removed and an added line.
     static let redTint = pair(dark: 0xFF453A, light: 0xFF3B30, darkAlpha: 0.22, lightAlpha: 0.14)
     static let greenTint = pair(dark: 0x30D158, light: 0x34C759, darkAlpha: 0.2, lightAlpha: 0.16)
-    /// Sleep stages, the Health screens' only colours (every other mark there is the text colour).
-    static let sleepDeep = pair(dark: 0x3987E5, light: 0x2A78D6)
-    static let sleepLight = pair(dark: 0x199E70, light: 0x1BAF7A)
-    static let sleepREM = pair(dark: 0xC98500, light: 0xEDA100)
-    static let sleepAwake = pair(dark: 0xD55181, light: 0xE87BA4)
+    // The Health screen's colours, after Apple's Health app (iOS 27.3), and only there: one for each page, one for each
+    // sleep stage. Each is text as well as a mark, so it clears 4.5:1 on the page and on a card. Awake is a clear red:
+    // Apple's coral is a step from tangerine, which is Otto's.
+    static let healthSleep = pair(dark: 0x8391FF, light: 0x3F5CF5)
+    static let healthBattery = pair(dark: 0x4FA3FF, light: 0x1A6CD0)
+    static let healthSteps = pair(dark: 0x86E01E, light: 0x2A7F00)
+    static let healthHeart = pair(dark: 0xFF6C88, light: 0xD81041)
+    /// The big ring and the big heart, brighter than text can be.
+    static let healthStepsRing = pair(dark: 0x86E01E, light: 0x35A200)
+    static let healthHeartShape = pair(dark: 0xFF4A6B, light: 0xFF335A)
+    /// Where body battery has been today, between the dot and the grey track.
+    static let healthBatteryRange = pair(dark: 0x35699F, light: 0xA6C8F0)
+    /// The chip of the page you're on.
+    static let healthChip = pair(dark: 0x48484A, light: 0xFFFFFF)
+    static let sleepDeep = pair(dark: 0xA78BFF, light: 0x3735A3)
+    static let sleepLight = pair(dark: 0x4FA0FF, light: 0x0068E0)
+    static let sleepREM = pair(dark: 0x5CC6F2, light: 0x08749F)
+    static let sleepAwake = pair(dark: 0xFF7F86, light: 0xCF2436)
 }
 
 /// The tangerine mark for anything waiting on you: a dot and a word, never a filled capsule

@@ -296,9 +296,15 @@ done
 for s in Loops Schedules Calls Memory People Trips Packages Rules; do
   shot "$(echo $s | tr A-Z a-z)" empty 6 "$s with nothing in it" $O -details -screen $s -emptyDash
 done
+shot health battery 6 "Health, Body battery: the day's range on the dial with a dot for now, two weeks of lows and highs" $O -details -screen "Body battery"
+shot health steps 6 "Health, Steps: the ring against the goal, two weeks, the walks" $O -details -screen Steps
+shot health heart 6 "Health, Heart: resting heart rate, and the day's readings" $O -details -screen Heart
 shot health stale 6 "The watch hasn't synced: the numbers stay, named for their day, with the waiting mark" $O -details -screen Health -healthStale
 shot health worst 6 "Worst case: no sleep, no readings, a long activity name, not synced since Friday" $O -details -screen Health -healthWorst
 shot sleep worst 6 "No sleep recorded, and gaps in the two weeks" $O -details -screen Sleep -healthWorst
+shot health battery-worst 6 "No body battery reading, and a gap in the two weeks" $O -details -screen "Body battery" -healthWorst
+shot health steps-worst 6 "No steps, a goal tripled two weeks ago, a long activity name" $O -details -screen Steps -healthWorst
+shot health heart-worst 6 "No resting heart rate and no readings" $O -details -screen Heart -healthWorst
 shot rules worst 6 "Worst case: the longest rule, one used once, one used 1,284 times, one with no dates" $O -details -screen Rules -rulesWorst
 # What's new: the change log (WhatsNew.swift). The sample is a nightly copy, this week's changes on top.
 shot whatsnew list 6 "What's new on a nightly copy: this week's changes, not released yet, then the releases" $O -details -screen WhatsNew
