@@ -38,7 +38,15 @@ private struct HealthPages: View {
         .id(page)   // each page starts at its top
         .transition(.opacity)
         .animation(.easeOut(duration: 0.15), value: page)
-        .safeAreaBar(edge: .top, spacing: 0) { Chips(h: h, page: $page) }
+        .safeAreaBar(edge: .top, spacing: 0) {
+            // The soft edge alone leaves words readable behind the title: the page's own colour covers them up to the
+            // chips' middle and thins out below.
+            Chips(h: h, page: $page).background {
+                let ground = Color(.systemGroupedBackground)
+                LinearGradient(stops: [.init(color: ground.opacity(0.94), location: 0.6), .init(color: ground.opacity(0), location: 1)], startPoint: .top, endPoint: .bottom)
+                    .ignoresSafeArea(edges: .top).allowsHitTesting(false)
+            }
+        }
         .background(Color(.systemGroupedBackground))
     }
 }
