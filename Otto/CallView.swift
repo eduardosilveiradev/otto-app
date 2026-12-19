@@ -47,8 +47,6 @@ final class CallManager {
     /// What's been said, as the call service writes it down: the finished sentences, and the one still being spoken.
     private(set) var lines: [CallRecord.Line] = []
     private(set) var hearing: CallRecord.Line?
-    /// The thread the call was placed from; nil is Otto's own, where it leaves its line when it ends.
-    private var context: String?
 
     private var vapi: Vapi?
     private var bag = Set<AnyCancellable>()
@@ -84,7 +82,7 @@ final class CallManager {
     /// 0…1, whoever is louder, Otto or the user (unless muted); drives the screen glow.
     var anyLevel: Float { max(level, muted ? 0 : vapi?.localAudioLevel ?? 0) }
 
-    func start(context: String? = nil) {
+    func start() {
         let d = UserDefaults.standard
         guard let key = d.string(forKey: "vapiPublicKey"), let assistant = d.string(forKey: "vapiAssistantId") else { return }
         // A refused microphone is said as that, before anything dials: it isn't a connection problem.
@@ -99,7 +97,6 @@ final class CallManager {
         let vapi = Vapi(publicKey: key)
         #endif
         self.vapi = vapi
-        self.context = context
         Self.current = self
         error = nil; dropped = false
         // A new call starts unmuted and on the earpiece, and says so: the last call's marks were kept without
@@ -140,8 +137,6 @@ final class CallManager {
         var overrides: [String: Any] = [:]
         var values: [String: Any] = [:]
         if let owner = d.string(forKey: "ownerNumber"), !owner.isEmpty { values["customer"] = ["number": owner] }
-        // Which conversation the call came from; the assistant's prompt reads it as {{conversation}}.
-        if let context { values["conversation"] = context }
         if !values.isEmpty { overrides["variableValues"] = values }
         // A failure comes back as an `.error` event (Vapi sends one before it throws); the timeout covers the rest.
         // With this call's one-time pass, so the server knows it's you; it waits 2 seconds at most for it.
@@ -158,7 +153,7 @@ final class CallManager {
 
     /// Over. A call that was live leaves its line in Otto's thread: how long it ran, with what was said behind it.
     private func finish() {
-        if phase == .live, context == nil, let start = startedAt {
+        if phase == .live, let start = startedAt {
             if let hearing { lines.append(hearing) }   // cut off mid-sentence: what was heard of it still counts
             OttoStore.shared.logCall(CallRecord(seconds: max(1, Int(Date.now.timeIntervalSince(start).rounded())), lines: lines, dropped: dropped ? true : nil))
         }
@@ -185,8 +180,6 @@ final class CallManager {
 struct CallView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var call = CallManager()
-    /// The group or pip the call was placed from; nil from Otto's own thread.
-    var context: String? = nil
     @State private var transcript = false
     /// Reduce Motion: the face keeps its size and the glow its idle level; the caption and the timer say the call is live.
     @Environment(\.accessibilityReduceMotion) private var still
@@ -242,7 +235,7 @@ struct CallView: View {
                     if call.error != nil {
                         // A failed call keeps its screen with the two ways on, as FaceTime does.
                         RoundButton(symbol: "xmark", fill: .white.opacity(0.18), tint: .white, label: "Close") { dismiss() }
-                        RoundButton(symbol: "phone.fill", fill: .blue, tint: .white, label: "Try again") { call.start(context: context) }
+                        RoundButton(symbol: "phone.fill", fill: .blue, tint: .white, label: "Try again") { call.start() }
                     } else {
                         RoundButton(symbol: call.speaker ? "speaker.wave.3.fill" : "speaker.fill",
                                     fill: call.speaker ? .white : .white.opacity(0.18),
@@ -261,14 +254,14 @@ struct CallView: View {
                 .padding(.bottom, 50)
             }
         }
-        .onAppear { call.start(context: context) }
+        .onAppear { call.start() }
         .sheet(isPresented: $transcript) { CallTranscript(lines: call.lines + (call.hearing.map { [$0] } ?? []), title: "This call") }
         #if DEBUG
         .task(id: call.error) {
             guard call.error != nil, labTryAgain else { return }
             labTryAgain = false
             try? await Task.sleep(for: .seconds(3))
-            call.start(context: context)
+            call.start()
         }
         #endif
         .onChange(of: call.phase) { _, p in

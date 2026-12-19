@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Otto's mark beside what it's doing (the thinking bubble, the step line above the composer): its own face, the
-/// pip renderer's (Faces.swift), working while there's work and resting when there isn't. Small, so cached frames
+/// Otto's mark beside what it's doing (the thinking bubble, the step line above the composer): its own face
+/// (Faces.swift), working while there's work and resting when there isn't. Small, so cached frames
 /// that Core Animation moves: nothing is drawn per frame. The kind still names the work for VoiceOver.
 struct OttoThinkingSpinner: View {
     /// idle, think, look, away (waiting on the web, a helper or you), do, or done.
@@ -44,13 +44,13 @@ extension OttoThinkingSpinner.Kind {
         let words = s.split(separator: " ").map { $0.trimmingCharacters(in: .punctuationCharacters) }
         guard let first = words.first, !first.isEmpty else { self = .think; return }
         if s.hasSuffix("to-do") || s.hasSuffix("to-do list") { return nil }
-        // Waiting on the network, a subagent, a job or a pip, or on the owner.
+        // Waiting on the network, a subagent or a job, or on the owner.
         let away = ["searching the web", "searching a website", "reading a web", "opening ", "running a subagent",
                     "starting a subagent", "asking ", "waiting", "reconnecting", "checking the browser", "checking the website"]
         if away.contains(where: s.hasPrefix) { self = .away; return }
         if first == "reading", words.count == 2, Self.isHost(words[1]) { self = .away; return }
-        // A tool's own name before a better label lands: "Code job", "Pip handoff", "Delegate".
-        if !first.hasSuffix("ing"), words.prefix(4).contains(where: ["pip", "pips", "job", "jobs", "delegate", "relay"].contains) {
+        // A tool's own name before a better label lands: "Code job", "Delegate".
+        if !first.hasSuffix("ing"), words.prefix(4).contains(where: ["job", "jobs", "delegate", "relay"].contains) {
             self = .away; return
         }
         let look: Set = ["reading", "rereading", "searching", "looking", "checking", "remembering", "recalling", "finding",
@@ -82,7 +82,7 @@ enum OttoThinkingSpinnerCheck {
             ("Looking up Sam", .look), ("Checking your day", .look),
             ("Searching the web for tangerine", .away), ("Reading developer.apple.com", .away), ("Reading github.com", .away),
             ("Opening github.com", .away), ("Running a subagent: check the orb", .away), ("Reconnecting…", .away),
-            ("Asking for your approval", .away), ("Code job", .away), ("Pip handoff", .away), ("Delegate", .away),
+            ("Asking for your approval", .away), ("Code job", .away), ("Delegate", .away),
             ("Searching a website", .away), ("Opening a browser tab", .away),
             ("Editing thinking.jsx", .do), ("Writing notes.md", .do), ("Running tests", .do), ("Building the app", .do),
             ("Committing and pushing", .do), ("Running JavaScript on a website", .do), ("Filling in a form", .do),

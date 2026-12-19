@@ -144,17 +144,11 @@ struct Message: Identifiable, Codable, Equatable {
     /// Only from history: not a message but an "edit", "reaction" or "delete" for one older than the page,
     /// applied to the message it names and never shown on its own.
     var patch: String? = nil
-    /// Who wrote it, in a conversation: "otto" or a pip id. Nil in Otto's own transport.
-    var pip: String? = nil
-    /// A handoff line: tap for what was said.
-    var handoffID: String? = nil
-    /// A "made" or "added" line: tap for that pip.
-    var pipRef: String? = nil
-    /// Otto's link to a group it made.
-    var groupLink: GroupLink? = nil
 
     /// The id both ends use for this message.
     var wireID: String { serverID ?? id.uuidString }
+    /// A server id as `wireID` spells it: a UUID's case isn't significant, but string compares are.
+    static func wire(_ id: String) -> String { UUID(uuidString: id)?.uuidString ?? id }
 }
 
 extension [Message] {
@@ -315,6 +309,9 @@ protocol OttoBackend: AnyObject {
     /// The newest `limit` messages of the thread on the server, or with `since`, every one after it.
     /// Nil when the server couldn't be reached or answered with an error.
     func history(background: Bool, limit: Int, since: Date?) async -> [Message]?
+    /// The messages that hold `words`, from the whole thread on the server: newest first, ThreadSearch.most at most.
+    /// Nil when it couldn't be reached, or is too old to search.
+    func searchHistory(_ words: String) async -> [Message]?
     /// True once the server has the message; false means try again later.
     func send(_ text: String, id: String, replyTo: String?, shared: Bool) async -> Bool
     /// Same contract as `send`, for a button tap under its bubble's id.
@@ -348,10 +345,6 @@ protocol OttoBackend: AnyObject {
     func gate() async -> GateReply?
     /// The passport page (`/app/stamps`); nil when the Mac didn't answer.
     func stamps() async -> StampsReply?
-    /// Pips and groups: the new `conversation_*`, `pip_*`, `handoff_*` and `group_link` frames.
-    var conversationEvents: AsyncStream<ConversationEvent> { get }
-    /// One call to the pips API (docs/pips-api.md in otto-core): its status and body, or nil with no answer.
-    func pipRequest(_ method: String, _ path: String, query: [URLQueryItem], body: Data?) async -> PipResponse?
     /// Coding jobs, whole each time (the socket's "jobs" frame).
     var jobLists: AsyncStream<[CodeJob]> { get }
     /// GET /app/jobs; nil when the Mac didn't answer or has no such route.
@@ -398,8 +391,6 @@ enum PinOutcome {
     case failed
 }
 
-struct PipResponse { let status: Int; let data: Data }
-
 extension OttoBackend {
     var desktopSync: DesktopSync? { nil }
     var voices: AsyncStream<(String, RemoteFile?)> { AsyncStream { _ in } }
@@ -408,6 +399,7 @@ extension OttoBackend {
     var notifies: AsyncStream<(String, String)> { AsyncStream { _ in } }
     var openTodoLists: AsyncStream<[TodoItem]> { AsyncStream { _ in } }
     var browserTiles: AsyncStream<BrowserTile?> { AsyncStream { _ in } }
+    func searchHistory(_ words: String) async -> [Message]? { nil }
     func release() async -> Release? { nil }
     func snooze(_ change: SnoozeChange?) async -> Snooze? { nil }
     func setLoop(_ id: String, done: Bool) async -> Bool { !isLive }
@@ -433,7 +425,6 @@ extension OttoBackend {
     func holdBrowser(_ hold: Bool) async -> Bool { !isLive }   // sample data: there's no page to hold, so it just plays along
     func browserInput(_ input: BrowserInput) async -> Bool { !isLive }
     func wallet(_ fields: [String: String], id: String) async -> Bool { true }
-    var conversationEvents: AsyncStream<ConversationEvent> { AsyncStream { _ in } }
     var jobLists: AsyncStream<[CodeJob]> { AsyncStream { _ in } }
     func jobs() async -> [CodeJob]? { nil }
     var helperLists: AsyncStream<[Helper]> { AsyncStream { _ in } }
@@ -443,7 +434,6 @@ extension OttoBackend {
     var ringPhones: AsyncStream<RingPhone?> { AsyncStream { _ in } }
     func ringPhone(_ on: Bool) async -> RingOutcome { .unknown }
     func jobAction(_ verb: JobVerb, id: String, text: String?) async -> JobOutcome { .failed(String(localized: "This is sample data: there’s no Mac to tell.")) }
-    func pipRequest(_ method: String, _ path: String, query: [URLQueryItem], body: Data?) async -> PipResponse? { nil }
 }
 
 /// One switch on the Mac's settings page; `section` is otto, recurring or connectors.
@@ -548,11 +538,6 @@ final class MockBackend: OttoBackend {
         return d
     }
     #endif
-    #if DEBUG
-    func pipRequest(_ method: String, _ path: String, query: [URLQueryItem], body: Data?) async -> PipResponse? {
-        PipFixture.respond(method, path, query: query, body: body)
-    }
-    #endif
 
     static let triggers: [DashTrigger] = {
         let h: Double = 3_600_000, now = Date().timeIntervalSince1970 * 1000
@@ -584,6 +569,17 @@ final class MockBackend: OttoBackend {
     func history(background: Bool, limit: Int, since: Date?) async -> [Message]? {
         return []
     }
+    #if DEBUG
+    /// `-olderMatches <n>`: the Mac found that many further back, a week apart, a few months ago.
+    func searchHistory(_ words: String) async -> [Message]? {
+        let n = UserDefaults.standard.integer(forKey: "olderMatches")
+        guard n > 0 else { return nil }
+        return (0..<n).map { i in
+            Message(from: i % 2 == 0 ? .otto : .me, text: i % 2 == 0 ? "The \(words) is booked for the week after. I’ve put it in your calendar." : "Can you move the \(words) again?",
+                    date: .now.addingTimeInterval(-86_400 * Double(120 + 7 * i)), serverID: "older-\(i)")
+        }
+    }
+    #endif
 
     func send(_ text: String, id: String, replyTo: String?, shared: Bool) async -> Bool {
         Task {

@@ -79,6 +79,11 @@ const rows: Record<string, unknown>[] = [   // the thread since start, as /app/h
   { dir: 'out', text: 'Morning. Two things today: the dentist at 16:00 and the boiler man between 9 and 11.', ts: new Date(Date.now() - 3600_000).toISOString(), id: 'h1' },
   { dir: 'out', text: '', ts: new Date(Date.now() - 3500_000).toISOString(), id: 'h2', card: { title: 'This week', blocks: [{ type: 'progress', value: 0.6, label: '3 of 5 workouts' }], actions: [{ label: 'Log a workout', data: 'log a workout' }] } },
 ]
+// Further back than /app/history goes: only a search finds these.
+const ancient = [
+  { dir: 'in', text: 'Who was the C++ tutor Marta liked?', ts: '2026-03-02T09:00:00.000Z', id: '5F0B3C1E-8C56-4A52-9B7B-0F4E1C2D3A4B' },
+  { dir: 'out', text: 'Paolo, the C++ tutor near the Duomo. Marta had six lessons with him.', ts: '2026-03-02T09:00:20.000Z', id: 'a1' },
+]
 let ringUntil = 0
 const ringFrame = () => JSON.stringify(Date.now() < ringUntil ? { type: 'ring.phone', on: true, until: new Date(ringUntil).toISOString() } : { type: 'ring.phone', on: false })
 function setRing(on: boolean, why: string) {
@@ -245,6 +250,12 @@ Bun.serve({
     }
     if (p === '/test/settle') { const id = u.searchParams.get('id')!; approvals.delete(id); if (u.searchParams.get('quiet') !== '1') for (const ws of sockets) ws.send(JSON.stringify({ type: 'approval_done', id })); return Response.json({ ok: true }) }
     if (p === '/app/history') return Response.json(rows)
+    if (p === '/app/history/search' && !old) {
+      const q = (u.searchParams.get('q') ?? '').toLowerCase()
+      const matches = [...ancient, ...rows].filter(r => q && String(r.text).toLowerCase().includes(q)).reverse().slice(0, 20)
+      log('search', JSON.stringify(q), '->', matches.length)
+      return Response.json({ matches })
+    }
     if (p === '/app/pins' && req.method === 'GET') return Response.json({ pins: visiblePins() })
     if ((p === '/app/pins' || p === '/app/pins/unpin') && req.method === 'POST') {
       const r = setPin(((await req.json().catch(() => ({}))) as { id?: unknown }).id, p === '/app/pins')

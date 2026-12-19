@@ -15,7 +15,6 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     static let refreshTask = "dev.otto.app.refresh"
     static let category = "OTTO_MESSAGE"
     private static let approvalCategory = "OTTO_APPROVAL"
-    private static let pipCategory = "OTTO_PIP_MESSAGE"
     private static let replyAction = "OTTO_REPLY"
 
     /// Before launch finishes: notification delegate + reply action, background task handler.
@@ -25,11 +24,8 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         // Unlock first: a "yes" typed on a locked phone can approve a draft or an install.
         let reply = UNTextInputNotificationAction(identifier: Self.replyAction, title: "Reply", options: [.authenticationRequired],
                                                   textInputButtonTitle: "Send", textInputPlaceholder: "Message Otto")
-        let pipReply = UNTextInputNotificationAction(identifier: Self.replyAction, title: "Reply", options: [.authenticationRequired],
-                                                     textInputButtonTitle: "Send", textInputPlaceholder: "Message")
         center.setNotificationCategories([
             UNNotificationCategory(identifier: Self.category, actions: [reply], intentIdentifiers: [], options: []),
-            UNNotificationCategory(identifier: Self.pipCategory, actions: [pipReply], intentIdentifiers: [], options: []),
             // No actions: a yes is Face ID's, in the app, and the banner's tap goes there.
             UNNotificationCategory(identifier: Self.approvalCategory, actions: [], intentIdentifiers: [], options: []),
         ])
@@ -98,17 +94,16 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         // Time Sensitive needs an entitlement a free team can't have, so urgency rides on the
         // relevance score instead: it orders the scheduled summary, and may inform Priority Notifications.
         // One subject per stack, so an Apple Intelligence summary of the stack is about one thing.
-        post(title: "Otto", body: m.text, thread: m.thread ?? "otto", id: m.wireID,
+        post(m.text, thread: m.thread ?? "otto", id: m.wireID,
              relevance: m.level == "timeSensitive" ? 1 : m.thread == "chat" ? 0.8 : 0.5)
     }
 
-    func post(title: String, body: String, thread: String, id: String, relevance: Double = 0.7, conversation: String? = nil) {
+    func post(_ body: String, thread: String, id: String, relevance: Double = 0.7) {
         let content = UNMutableNotificationContent()
-        content.title = title
+        content.title = "Otto"
         content.body = body
         content.sound = .default
-        content.categoryIdentifier = conversation == nil ? Self.category : Self.pipCategory
-        if let conversation { content.userInfo["conversation"] = conversation }
+        content.categoryIdentifier = Self.category
         content.threadIdentifier = thread
         content.relevanceScore = relevance
         // The icon counts what came in while the app was away; opening it clears both (see clearAll).
@@ -183,17 +178,16 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             Task { @MainActor in Doors.open("approval"); done() }
             return
         }
-        let conversation = info["conversation"] as? String
-        // A reminder (Reminders.swift) opens Otto's own thread, where its message lands once the Mac is up.
-        if let open = conversation ?? (info["reminder"] != nil ? "app" : nil), response.actionIdentifier == UNNotificationDefaultActionIdentifier {
-            // A conversation's message: its thread opens on it (Pips.notify posts under the message's id).
-            let id = conversation == nil ? nil : response.notification.request.identifier
-            Task { @MainActor in LaunchMorph.skip(); if let id { OttoStore.shared.landOn = id }; OttoStore.shared.pips.open(open); done() }
+        // A reminder (Reminders.swift) opens the thread, where its message lands once the Mac is up. So does a banner left
+        // from before pips and groups went, whose own thread is gone. Words typed into that one's Reply aren't sent:
+        // they answered someone else, and a "yes" reaching Otto can approve something.
+        if info["conversation"] != nil || (info["reminder"] != nil && response.actionIdentifier == UNNotificationDefaultActionIdentifier) {
+            Task { @MainActor in Doors.open("chat"); done() }
             return
         }
-        // One of Otto's own messages: its thread, wherever the app was left (a pip's thread, the drawer, a card page).
-        if conversation == nil, response.actionIdentifier == UNNotificationDefaultActionIdentifier {
-            let id = response.notification.request.identifier   // the message's wire id (Notifier.post)
+        // One of Otto's own messages: its thread, wherever the app was left (a card page).
+        if response.actionIdentifier == UNNotificationDefaultActionIdentifier {
+            let id = response.notification.request.identifier   // the message's wire id (post)
             Task { @MainActor in OttoStore.shared.landOn = id; Doors.open("chat"); done() }
             return
         }
@@ -202,14 +196,12 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
            !text.isEmpty {
             // On disk before iOS is told we're done: it may suspend the app the moment it hears that.
             Task { @MainActor in
-                if let conversation { await OttoStore.shared.pips.thread(conversation).sendNow(text) } else {
-                    let id = UUID()
-                    OttoStore.shared.send(text, id: id); OttoStore.shared.saveNow()
-                    // A launch for a banner's Reply has no loop to send it once the socket is up (as Siri's has none):
-                    // it's delivered here, before iOS is told we're done, or left pending for the next time the app runs.
-                    _ = await OttoStore.shared.sendAndConfirm(id)
-                    OttoStore.shared.saveNow()
-                }
+                let id = UUID()
+                OttoStore.shared.send(text, id: id); OttoStore.shared.saveNow()
+                // A launch for a banner's Reply has no loop to send it once the socket is up (as Siri's has none):
+                // it's delivered here, before iOS is told we're done, or left pending for the next time the app runs.
+                _ = await OttoStore.shared.sendAndConfirm(id)
+                OttoStore.shared.saveNow()
                 done()
             }
             return

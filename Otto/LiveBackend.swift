@@ -77,6 +77,7 @@ import Foundation
 ///                   (a talk turn's, saved over the stream) is answered and not taken in twice
 ///   POST <server>/app/ask     {"id","text","via":"siri"|"here","place"?} -> {"reply"?:{"id","text","buttons"}}  (Siri; waits for Otto's first reply)
 ///   POST <server>/app/photo?snap=1&id=<uuid>  JPEG body -> the same answer, for the Snap intent
+///   GET  <server>/app/history/search?q=  {"matches":[rows as above]}, from the whole thread, newest first, 20 at most; 404 on an older server
 ///   POST <server>/app/health  JSON {notifications, backgroundRefresh, keepAwake, shareConfigured, lastRefresh?, build, version, ios, reason} -> 204
 ///   GET  <server>/app/pins      {"pins":[…]} as the frame; POST /app/pins {"id"} pins a message (404: history has no such id),
 ///                   POST /app/pins/unpin {"id"} unpins it; both answer {"pins"} and send every app the frame
@@ -108,7 +109,6 @@ final class LiveBackend: OttoBackend {
     let edits: AsyncStream<(String, String)>
     let deletes: AsyncStream<String>
     let notifies: AsyncStream<(String, String)>
-    let conversationEvents: AsyncStream<ConversationEvent>
 
     /// The pair in use: http(s)://host:port and its token. Replaced only once the Mac has refused the token
     /// and setup has saved a new pair (setup runs in this same process, and the store keeps this backend).
@@ -138,7 +138,6 @@ final class LiveBackend: OttoBackend {
     private let edited: AsyncStream<(String, String)>.Continuation
     private let deleted: AsyncStream<String>.Continuation
     private let notifyOut: AsyncStream<(String, String)>.Continuation
-    private let conversationOut: AsyncStream<ConversationEvent>.Continuation
     private let session = URLSession(configuration: .default)
     /// The socket's own session, replaced on every drop. After iOS suspends the app a
     /// session can be left where every new websocket handshake fails while plain HTTP on
@@ -198,7 +197,6 @@ final class LiveBackend: OttoBackend {
         (edits, edited) = AsyncStream.makeStream()
         (deletes, deleted) = AsyncStream.makeStream()
         (notifies, notifyOut) = AsyncStream.makeStream()
-        (conversationEvents, conversationOut) = AsyncStream.makeStream()
         loop = Task { [weak self] in await self?.run() }
     }
 
@@ -245,6 +243,12 @@ final class LiveBackend: OttoBackend {
         return rows.filter { $0.dir != "in" || $0.id != nil || $0.kind == "terminal" }.map(Self.message) + gone
     }
 
+    func searchHistory(_ words: String) async -> [Message]? {
+        struct Found: Decodable { let matches: [WireHistory] }
+        guard let (data, _) = await fetch("app/history/search", query: [URLQueryItem(name: "q", value: words)]),
+              let found = try? JSONDecoder().decode(Found.self, from: data) else { return nil }
+        return found.matches.map(Self.message).filter { $0.patch == nil }
+    }
     /// One /app/history row as a message; a pin's copy is one of these too.
     private static func message(_ r: WireHistory) -> Message {
         var m = r.kind == "terminal" ? terminal(r.text, ts: r.ts)
@@ -669,7 +673,6 @@ final class LiveBackend: OttoBackend {
                 return
             }
             if k.type == "ack", let id = k.id { lock.withLock { acked.insert(id); if k.gone == true { gone.insert(id) } }; return }
-            if let e = ConversationEvent.decode(type: k.type, data) { conversationOut.yield(e); return }
         }
         guard let f = try? JSONDecoder().decode(WireMessage.self, from: data) else { return }
         if f.type == "react", let id = f.id, let emoji = f.emoji { reacted.yield((id, emoji)); return }
@@ -872,23 +875,6 @@ final class LiveBackend: OttoBackend {
         }
     }
 
-    func pipRequest(_ method: String, _ path: String, query: [URLQueryItem], body: Data?) async -> PipResponse? {
-        #if DEBUG
-        // `-pipsFixture` against a dead server: the list a returning user has saved, for screenshots.
-        if let r = PipFixture.respond(method, path, query: query, body: body) { return r }
-        #endif
-        var c = URLComponents(url: base, resolvingAgainstBaseURL: false)!
-        c.percentEncodedPath = "/" + path   // ids are already escaped: they're opaque and may hold a slash
-        if !query.isEmpty { c.queryItems = query }
-        var req = URLRequest(url: c.url!)
-        req.httpMethod = method
-        req.timeoutInterval = 20
-        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        if method != "GET" { req.httpBody = body ?? Data("{}".utf8); req.setValue("application/json", forHTTPHeaderField: "Content-Type") }
-        guard let (data, resp) = try? await session.data(for: req), let code = (resp as? HTTPURLResponse)?.statusCode else { return nil }
-        return PipResponse(status: code, data: data)
-    }
-
     func jobs() async -> [CodeJob]? {
         guard let w: CodeJobs = await get("app/jobs") else { return nil }
         return w.jobs
@@ -921,7 +907,8 @@ final class LiveBackend: OttoBackend {
     /// A 200's body and response, for the one read that needs a header (history's X-Otto-Deleted).
     private func fetch(_ path: String, background: Bool = false, query: [URLQueryItem] = []) async -> (Data, HTTPURLResponse)? {
         var c = URLComponents(url: base.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
-        if !query.isEmpty { c.queryItems = query }
+        // A plus goes as %2B: URLComponents leaves it, and the server reads it as a space ("C++").
+        if !query.isEmpty { c.queryItems = query; c.percentEncodedQuery = c.percentEncodedQuery?.replacing("+", with: "%2B") }
         var req = URLRequest(url: c.url!, timeoutInterval: 15)   // history and the brief at launch wait on this: not the default minute
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         if background { req.setValue("1", forHTTPHeaderField: "X-Otto-Background") }

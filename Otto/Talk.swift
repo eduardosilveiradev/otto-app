@@ -29,7 +29,7 @@ struct OpenWalkie: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        Doors.open("walkie")   // through the door that brings Otto's thread up first: talk's cover lives there, not on the drawer
+        Doors.open("walkie")   // through the door, as from anywhere else outside the app
         return .result()
     }
 }

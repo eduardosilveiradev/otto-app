@@ -15,7 +15,6 @@ struct CallRecord: Codable, Equatable {}
 struct DashTrigger: Codable, Equatable {}
 struct RecordedCard: Codable, Equatable {}
 struct OTPCode: Codable, Equatable {}
-struct GroupLink: Codable, Equatable {}
 enum ImageStore { static func data(_ id: UUID) -> Data? { nil } }
 let key = "desktop-sync-check-" + UUID().uuidString
 UserDefaults.standard.removeObject(forKey: key)

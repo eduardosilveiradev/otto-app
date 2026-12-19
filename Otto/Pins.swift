@@ -269,7 +269,7 @@ struct PinsSheet: View {
             .navigationDestination(for: String.self) { id in
                 // "" is `-pinsOpen one`: the newest.
                 if let p = id.isEmpty ? store.pins.last : store.pins.first(where: { $0.id == id }) {
-                    PinDetail(pin: p) { store.unpin(id); path.removeAll { $0 == id } }
+                    MessagePage(message: p.message) { store.unpin(id); path.removeAll { $0 == id } }
                 } else {
                     ContentUnavailableView("Unpinned", systemImage: "pin.slash", description: Text("This message isn’t pinned anymore."))
                 }
@@ -278,14 +278,15 @@ struct PinsSheet: View {
     }
 }
 
-/// A pin the thread no longer has, from the Mac's copy: its words, files and card as they read when it was pinned.
-/// The card's buttons are left off: they belonged to that moment.
-struct PinDetail: View {
-    let pin: Pin
-    let unpin: () -> Void
+/// A message the thread doesn't have, from the Mac's copy: a pin's, as it read when it was pinned, or one that search
+/// found further back. Its card's buttons are left off: they belonged to that moment.
+struct MessagePage: View {
+    let message: Message
+    /// For a pin.
+    var unpin: (() -> Void)? = nil
 
     var body: some View {
-        let m = pin.message
+        let m = message
         let card: Card? = m.card.flatMap { c in
             guard !c.shown.isEmpty else { return nil }
             var c = c
@@ -309,7 +310,7 @@ struct PinDetail: View {
         }
         .navigationTitle(m.from == .me ? String(localized: "You") : "Otto")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .primaryAction) { Button("Unpin", systemImage: "pin.slash", action: unpin) } }
+        .toolbar { if let unpin { ToolbarItem(placement: .primaryAction) { Button("Unpin", systemImage: "pin.slash", action: unpin) } } }
     }
 }
 
@@ -322,7 +323,7 @@ extension OttoStore {
         let args = ProcessInfo.processInfo.arguments
         guard let i = args.firstIndex(of: "-pins"), i + 1 < args.count else { return }
         let kind = args[i + 1]
-        let shown = messages.filter { $0.call == nil && $0.from != .terminal && !$0.isConversation && $0.pending != true }
+        let shown = messages.filter { $0.call == nil && $0.from != .terminal && $0.pending != true }
         func pin(_ m: Message, _ minutesAgo: Double) -> Pin { Pin(id: m.wireID, pinnedAt: .now.addingTimeInterval(-minutesAgo * 60), message: m) }
         func gone(_ m: Message, _ id: String) -> Message { var m = m; m.serverID = id; m.date = .now.addingTimeInterval(-9 * 86_400); return m }
         switch kind {

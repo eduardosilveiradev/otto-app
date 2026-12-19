@@ -11,10 +11,10 @@ trap 'rm -rf "$T"' EXIT
   sed -n '/^enum Sender:/,/^struct CalEvent:/p' Otto/Backend.swift | sed '$d'
   sed -n '/^struct Card: Codable/,/MARK: - Views/p' Otto/Cards.swift
   cat <<'SWIFT'
-struct DashTrigger: Codable {}
-struct RecordedCard: Codable {}
-struct OTPCode: Codable {}
-struct GroupLink: Codable {}
+struct CallRecord: Codable, Equatable {}
+struct DashTrigger: Codable, Equatable {}
+struct RecordedCard: Codable, Equatable {}
+struct OTPCode: Codable, Equatable {}
 enum ImageStore { static func data(_ id: UUID) -> Data? { nil } }
 let buttons = [ActionButton(label: "Send", data: "send")]
 var thread = [

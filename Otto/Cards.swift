@@ -141,7 +141,7 @@ extension ActionButton {
     var tapHint: Text { data == Self.openChangelog ? Text("Opens What’s new") : url != nil ? Text("Opens in your browser") : copy != nil ? Text("Copies it") : Text(verbatim: "") }
 }
 
-/// The buttons under a bubble (Otto's or a pip's): each its own pill on the grey one step off the page, with a
+/// The buttons under one of Otto's bubbles: each its own pill on the grey one step off the page, with a
 /// hairline, wrapping to a new row when the next doesn't fit, left edge on the bubble's. Text colour, not blue:
 /// the mark says what a tap does. 44pt tall and 8pt apart, so the targets don't overlap.
 struct ActionPills: View {

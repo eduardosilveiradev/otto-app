@@ -8,43 +8,13 @@ import LinkPresentation
 import ThinkingOrbsKit
 import VoiceGlowKit
 
-/// What ChatView, Composer and Row need from a conversation (OttoStore).
-@MainActor protocol ChatThread: AnyObject {
-    /// Who's on the other end, for the composer's placeholder and its reply bar.
-    var name: String { get }
-    /// Otto's own thread: calls, the gate card, approvals, details, photos and voice notes.
-    var isOtto: Bool { get }
-    var messages: [Message] { get }
+extension OttoStore {
     /// Otto is working on a reply, and the step it's on.
-    var typing: Bool { get }
-    var typingStatus: String? { get }
-    /// Otto's to-do list for the reply: the bubble in the thread while it works (TodoBubble).
-    var typingTodos: [TodoItem] { get }
-    /// Otto is writing the message itself (its send-message tool, not the work before it): the dots.
-    var composing: Bool { get }
-    var connected: Bool { get }
-    /// Off while the first history lands, so it appears at once instead of popping in.
-    var animated: Bool { get }
-    /// The message a swipe picked to answer; the composer shows it until you send or cancel.
-    var replyingTo: Message.ID? { get set }
-    func send(_ text: String)
-    func react(_ emoji: String, on id: Message.ID)
-    func tap(_ button: ActionButton, on id: Message.ID)
-    /// One of yours marked "Not delivered", sent again now.
-    func retry(_ id: Message.ID)
-    /// The server's id for this conversation; Otto's own is "app".
-    var conversationID: String { get }
-}
-
-extension OttoStore: ChatThread {
-    var name: String { "Otto" }
-    var isOtto: Bool { true }
     var typing: Bool { ottoTyping }
-    var typingStatus: String? { stopping ? String(localized: "Stopping…") : ottoStatus }
+    /// Otto's to-do list for the reply: the bubble in the thread while it works (TodoBubble).
     var typingTodos: [TodoItem] { ottoTodos }
+    /// Otto is writing the message itself (its send-message tool, not the work before it): the dots.
     var composing: Bool { ottoComposing }
-    var conversationID: String { "app" }
-    func send(_ text: String) { send(text, shared: false) }
 }
 
 /// The whole app is one Messages-style conversation. Tapping Otto's name opens details.
@@ -55,10 +25,10 @@ struct ChatView: View {
     @State private var cardUp = false
     /// The live browser tile, opened full screen.
     @State private var browserOpen = ProcessInfo.processInfo.arguments.contains("-browserOpen")
-    /// Otto's Chrome tile, in its own thread and only while the server can be heard (a stale one would mislead).
-    private var browser: LiveBrowser? { thread.isOtto && thread.connected ? store.browser : nil }
+    /// Otto's Chrome tile, only while the server can be heard (a stale one would mislead).
+    private var browser: LiveBrowser? { store.connected ? store.browser : nil }
     /// Otto's helpers, for the rows in its thinking bubble (Helpers.swift).
-    private var helpers: [Helper] { thread.isOtto ? store.helpers : [] }
+    private var helpers: [Helper] { store.helpers }
     /// `-call` (with `-vapiPublicKey`, `-vapiAssistantId` and, in DEBUG, `-vapiHost`): open straight into a web call.
     private var webCall: Binding<Bool> { Binding(get: { CallLauncher.shared.open }, set: { CallLauncher.shared.open = $0 }) }
     /// Calls Otto is placing for you; a live one shows as a banner under the header.
@@ -78,7 +48,7 @@ struct ChatView: View {
     /// The header's to-do pill opened into its list (`-todosOpen`: once the thread is up, for screenshots).
     @State private var todosOpen = false
     /// Your open to-dos, in the header while Otto isn't working: at work, its bubble has the list and the bar the step.
-    private var todos: [TodoItem] { thread.isOtto && !thread.typing ? store.openTodos : [] }
+    private var todos: [TodoItem] { store.typing ? [] : store.openTodos }
     /// Height for the open list: what's between the bar and the box, so it never covers the field.
     private var todoRoom: CGFloat {
         let v = scroller.view
@@ -89,14 +59,7 @@ struct ChatView: View {
     @Environment(\.openURL) private var openURL
     /// Shared with the composer, which lives in its own hosting controller (see KeyboardDock).
     let ui: ComposerUI
-    let thread: any ChatThread
-    /// Slides the conversations out; nil when Otto's is the only thread there is.
-    var onDrawer: (() -> Void)? = nil
     private var focused: Bool { ui.focused }
-    private var pipsOn: Bool { store.pips.active }
-    private var row: ConversationRow? { store.pips.row(thread.conversationID) }
-    private var isGroup: Bool { row?.isGroup == true }
-    private var callContext: String? { thread.isOtto ? nil : thread.name }
     /// The thread's scroll view and the only thing that moves it (ThreadScroller.swift). Made by the dock, which
     /// hands it what the composer and keyboard cover from inside their own animations.
     let scroller: ThreadScroller
@@ -110,13 +73,9 @@ struct ChatView: View {
         /// Your last message sent from this screen: a long answer to it stops the thread with it at the top.
         var asked: Message.ID?
     }
-    /// Group members' names by author id, for VoiceOver's "who" on each bubble.
-    private var authorNames: [String: String] {
-        Dictionary((row?.memberStates ?? []).map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
-    }
-    private var newestOtto: Message? { thread.messages.last(where: { $0.from == .otto }) }
+    private var newestOtto: Message? { store.messages.last(where: { $0.from == .otto }) }
     private var seenDate: Date? {
-        thread.isOtto && store.foreground && scroller.watchedVisible ? newestOtto?.date : nil
+        store.foreground && scroller.watchedVisible ? newestOtto?.date : nil
     }
     /// The first message laid out. The thread isn't lazy (see below), so a long one laid out whole made every
     /// change cost a pass over all of it; reaching the top lays out another page, and back at the end the pages
@@ -129,10 +88,10 @@ struct ChatView: View {
     private static let page = 60
     @ScaledMetric(relativeTo: .subheadline) private var chevron: CGFloat = 16
 
-    private var lastMine: Message.ID? { thread.messages.last(where: { $0.from == .me })?.id }
+    private var lastMine: Message.ID? { store.messages.last(where: { $0.from == .me })?.id }
     /// A message sent from this screen starts out pending; one of yours that came in from elsewhere doesn't.
     /// (A function, not a closure on the modifier: that chain is at the type-checker's limit.)
-    private func sentFromHere(_ old: Message.ID?, _ new: Message.ID?) -> Bool { thread.messages.last { $0.id == new }?.pending == true }
+    private func sentFromHere(_ old: Message.ID?, _ new: Message.ID?) -> Bool { store.messages.last { $0.id == new }?.pending == true }
     /// The message a tapped quote jumped to, lit up for a moment.
     @State private var flashed: Message.ID?
     /// Beats for the header's face: a reply landed, a job merged, a send that didn't go (see Beats).
@@ -153,18 +112,33 @@ struct ChatView: View {
     @State private var query = ""
     @FocusState private var searchFocused: Bool
     /// The server's newest 500 that are older than anything in this thread: fetched once a search,
-    /// kept until it closes. Nil until they land. `/app/history` has no query, so this is as far back as search reaches.
+    /// kept until it closes. Nil until they land.
     @State private var older: [Message]?
     @State private var olderFailed = false
     /// The Mac sent as many as were asked for, so there may be older ones search can't see: the results say so.
     @State private var olderCapped = false
     private static let searchReach = 500
+    /// What the Mac found in the whole thread for `words`; `rows` nil when it can't search (an older one, or out of
+    /// reach), and then the newest 500 are as far back as search goes.
+    @State private var found: (words: String, rows: [Message]?)?
+    /// A match from further back than the thread goes, on a page of its own.
+    @State private var olderHit: Message?
     @State private var fetching: Task<Void, Never>?
     private var searchWords: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var showingResults: Bool { ui.searching && !searchWords.isEmpty }
     private var hits: [Message] {
         let words = searchWords
-        return ((older ?? []) + thread.messages).filter { $0.patch == nil && ThreadSearch.matches($0.text, words) }
+        let here = ((older ?? []) + store.messages).filter { $0.patch == nil && ThreadSearch.matches($0.text, words) }
+        return ThreadSearch.merged(here, mac?.rows ?? [])
+    }
+    /// The Mac's answer to the words in the field now; nil while it's still looking.
+    private var mac: (words: String, rows: [Message]?)? { found?.words == searchWords ? found : nil }
+    private func searchMac() async {
+        let words = searchWords
+        guard !words.isEmpty else { return }
+        do { try await Task.sleep(for: .milliseconds(250)) } catch { return }   // not on every keystroke
+        let rows = await store.backend.searchHistory(words)
+        if !Task.isCancelled { found = (words, rows) }
     }
 
     private func openSearch() {
@@ -174,7 +148,7 @@ struct ChatView: View {
     }
     private func closeSearch(animated: Bool = true) {
         fetching?.cancel()
-        fetching = nil; older = nil; olderFailed = false; olderCapped = false; query = ""
+        fetching = nil; older = nil; olderFailed = false; olderCapped = false; found = nil; query = ""
         let motion: Animation? = still ? .easeOut(duration: 0.2) : .snappy
         withAnimation(animated ? motion : nil) { ui.searching = false }
     }
@@ -185,16 +159,17 @@ struct ChatView: View {
             guard !Task.isCancelled else { return }
             guard let rows else { olderFailed = true; return }
             olderCapped = rows.count >= Self.searchReach
-            let oldest = thread.messages.first?.date ?? .distantFuture
+            let oldest = store.messages.first?.date ?? .distantFuture
             older = rows.filter { $0.patch == nil && $0.date < oldest }
         }
     }
     /// A tapped result, in the thread. One from the server's history goes in first, with everything
     /// after it so the thread stays whole, and the ten before it, for context and so it can sit mid-screen.
+    /// One from further back than that opens by itself, over the results: the thread would have a hole under it.
     private func show(_ m: Message) {
-        if thread.isOtto, let older, let i = older.firstIndex(where: { $0.id == m.id }) {
+        if let older, let i = older.firstIndex(where: { $0.id == m.id }) {
             store.messages.insert(contentsOf: older[max(0, i - 10)...], at: 0)
-        }
+        } else if !store.messages.contains(where: { $0.id == m.id }) { olderHit = m; return }
         closeSearch(animated: false)
         jump(to: m.id)
     }
@@ -202,7 +177,7 @@ struct ChatView: View {
     /// A tapped quote: scroll its original into the middle (laying out older pages if it's up
     /// there) and light it up, so the eye lands on it. ThreadScroller waits for the row to be laid out.
     private func jump(to id: Message.ID) {
-        let messages = thread.messages
+        let messages = store.messages
         guard let i = messages.firstIndex(where: { $0.id == id }) else { return }
         // A page above it, so the jump never ends near the top, where the next page going in would move it.
         if i - Self.page < windowStart(messages) { windowTop = messages[max(0, i - Self.page)].id }
@@ -224,51 +199,22 @@ struct ChatView: View {
 
     /// The strip's pin: to it in the thread, lit up as a quote's is; one the thread no longer has opens on its own page.
     private func openPin(_ p: Pin) {
-        if let m = thread.messages.first(where: { $0.wireID == p.id }) { jump(to: m.id) } else { pinSheet = .one(p.id) }
+        if let m = store.messages.first(where: { $0.wireID == p.id }) { jump(to: m.id) } else { pinSheet = .one(p.id) }
     }
 
     /// A catch-up: many messages in one update, which land in one step rather than sliding the thread through all of
     /// them. Two or three at once (live replies close together) still glide, as one motion.
-    private var burst: Bool { thread.messages.count - counted.rows > 4 }
+    private var burst: Bool { store.messages.count - counted.rows > 4 }
 
-    /// The space above a bubble. A group's always clears the name above it.
+    /// The space above a bubble.
     /// `captioned`: the bubble above has a line under it ("Not delivered", "Sending…"). The next one keeps its
     /// distance, or the line reads as the next bubble's.
-    private func gap(group: Bool, runStarts: Bool, stamped: Bool, sameAuthor: Bool, captioned: Bool = false) -> CGFloat {
-        if group { return runStarts ? 10 : 4 }
-        return stamped ? 0 : sameAuthor && !captioned ? 4 : 10
-    }
-
-    /// "Read" once the server says Otto has taken the message in; until then it may be sitting
-    /// in the queue behind a long turn, which is "Delivered". Not guessed from a later message of
-    /// Otto's: that can be a proactive one, or an answer to something else.
-    /// None in a group, and none once a handoff after your message has finished: the work has answered it.
-    private func receipt(for i: Int, in messages: [Message]) -> Bool? {
-        let finished = messages[(i + 1)...].contains { m in
-            m.handoffID.flatMap { store.pips.handoffs[$0]?.status }.map { $0 == "answered" || $0 == "failed" } ?? false
-        }
-        return isGroup || finished ? nil : messages[i].read == true
-    }
-
-    /// A tapped search result, once the thread has loaded: scroll to it and light it up.
-    private func jumpToMatch() async {
-        guard let w = store.pips.match else { return }
-        store.pips.match = nil
-        let hit = Message(w)
-        // Old-transport rows in Otto's thread carry other ids, so those match on their words and time.
-        func found() -> Message.ID? {
-            thread.messages.first { $0.wireID == hit.wireID }?.id
-                ?? thread.messages.filter { $0.text == hit.text }
-                    .min { abs($0.date.timeIntervalSince(hit.date)) < abs($1.date.timeIntervalSince(hit.date)) }?.id
-        }
-        // ponytail: older than the 200 a thread loads, it lands alone in date order; history has no `before` to page with.
-        if found() == nil { (thread as? PipThread)?.upsert(w) }
-        guard let id = found() else { return }
-        jump(to: id)   // the scroller waits for the row, and just after opening it lands there without travel
+    private func gap(stamped: Bool, sameAuthor: Bool, captioned: Bool = false) -> CGFloat {
+        stamped ? 0 : sameAuthor && !captioned ? 4 : 10
     }
 
     var body: some View {
-        let messages = thread.messages
+        let messages = store.messages
         threadList
         // Hidden, not removed, under the results: closing the search comes back to the same place.
         .opacity(showingResults ? 0 : 1)
@@ -278,18 +224,21 @@ struct ChatView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .overlay {
             if showingResults {
-                SearchResults(hits: hits, query: searchWords, loading: thread.isOtto && older == nil && !olderFailed, failed: olderFailed,
-                              reach: olderCapped ? (older?.count ?? 0) + thread.messages.count : nil,
+                SearchResults(hits: hits, query: searchWords, loading: mac == nil || (older == nil && !olderFailed),
+                              failed: olderFailed && mac?.rows == nil,
+                              reach: olderCapped && mac?.rows == nil ? (older?.count ?? 0) + store.messages.count : nil,
+                              full: (mac?.rows?.count ?? 0) >= ThreadSearch.most,
                               bottomInset: ui.bottomInset,
-                              who: { m in m.from == .me || m.from == .terminal ? "You" : row?.memberStates.first { $0.id == m.author }?.name ?? thread.name },
+                              who: { $0.from == .otto ? "Otto" : "You" },
                               retry: fetchOlder, open: show, close: { closeSearch() })
-            } else if thread.isOtto && messages.isEmpty && !store.ottoTyping {
+            } else if messages.isEmpty && !store.ottoTyping {
                 EmptyChat(asleep: store.asleep, loading: !store.animated)
             }
         }
         .onChange(of: searchWords) {
-            if !searchWords.isEmpty, thread.isOtto, fetching == nil { fetchOlder() }
+            if !searchWords.isEmpty, fetching == nil { fetchOlder() }
         }
+        .modifier(OlderMatch(message: $olderHit, words: searchWords, search: searchMac))
         .background(Color(.systemBackground))
         .safeAreaBar(edge: .top, spacing: 0) {
             ottoTop
@@ -307,10 +256,9 @@ struct ChatView: View {
             do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
             await live.seen(date)
         }
-        .modifier(ThreadSeen(pips: store.pips, thread: thread) { await jumpToMatch() })
-        .modifier(Beats(thread: thread, jobs: store.jobs, hops: $hops, joys: $joys, fails: $fails))
-        .modifier(PinsPresenter(sheet: $pinSheet, messages: thread.isOtto ? messages : [], jump: jump))
-        .task(id: store.connected) { if thread.isOtto { await gate.run(store.backend) } }
+        .modifier(Beats(store: store, hops: $hops, joys: $joys, fails: $fails))
+        .modifier(PinsPresenter(sheet: $pinSheet, messages: messages, jump: jump))
+        .task(id: store.connected) { await gate.run(store.backend) }
         .sheet(isPresented: $showGate) { GateSheet(watch: gate) }
         // `-openGate`: open the boarding pass as soon as there is one, for screenshots.
         .onChange(of: gate.card?.key, initial: true) {
@@ -321,7 +269,7 @@ struct ChatView: View {
             if ProcessInfo.processInfo.arguments.contains("-openCall"), let live = calls.live { openCall = live }
         }
         .sheet(item: $openCall) { CallSheet(call: $0) }
-        .sheet(item: Binding(get: { thread.isOtto ? store.otpDrawer : nil }, set: { store.otpDrawer = $0 })) {
+        .sheet(item: Binding(get: { store.otpDrawer }, set: { store.otpDrawer = $0 })) {
             if let otp = $0.otp { OTPDrawer(otp: otp) }
         }
         // The header's fade, mirrored behind the composer: bubbles dissolve over the 16pt above it
@@ -372,16 +320,16 @@ struct ChatView: View {
         // Something elsewhere put words in the composer (a memory's Correct): the card steps aside for them.
         .onChange(of: store.prefill) { _, words in if words != nil { showDetails = false } }
         // A door asked for one of the card's pages (the Arriving today widget's Packages): the card opens, and goes there.
-        .onChange(of: store.openPage, initial: true) { _, page in if page != nil && thread.isOtto { showDetails = true } }
-        // A person tapped in iPhone Search: the card opens on them. Otto's thread only, so one card answers.
-        .onChange(of: store.openPerson, initial: true) { _, name in if name != nil && thread.isOtto { showDetails = true } }
-        .fullScreenCover(isPresented: webCall) { CallView(context: callContext) }
+        .onChange(of: store.openPage, initial: true) { _, page in if page != nil { showDetails = true } }
+        // A person tapped in iPhone Search: the card opens on them.
+        .onChange(of: store.openPerson, initial: true) { _, name in if name != nil { showDetails = true } }
+        .fullScreenCover(isPresented: webCall) { CallView() }
         .fullScreenCover(isPresented: Binding(get: { MediaViewer.shared.start != nil }, set: { if !$0 { MediaViewer.shared.start = nil } })) {
             MediaViewerView(store: store).presentationBackground(.clear)
         }
         .fullScreenCover(isPresented: $browserOpen) { BrowserFullScreen() }
         // On the thread, not on the bubble: hung there, it could wait for a bubble that had gone and come up on Otto's next turn.
-        .alert("Couldn’t confirm Stop", isPresented: Binding(get: { thread.isOtto && store.stopUnconfirmed }, set: { store.stopUnconfirmed = $0 })) {
+        .alert("Couldn’t confirm Stop", isPresented: Binding(get: { store.stopUnconfirmed }, set: { store.stopUnconfirmed = $0 })) {
             Button("Try Again") { Task { await store.stopTurn() } }
             Button("OK", role: .cancel) {}
         } message: { Text("Your Mac didn’t answer, so Otto may still be working.") }
@@ -390,16 +338,16 @@ struct ChatView: View {
         } message: { Text("Add Otto’s phone number in details (tap Otto’s name).") }
     }
 
-    /// Stop, for the header while it says what Otto is doing. Empty (so no menu at all) unless Otto is working in its
-    /// own thread and the Mac's hello said it can stop a turn.
+    /// Stop, for the header while it says what Otto is doing. Empty (so no menu at all) unless Otto is working
+    /// and the Mac's hello said it can stop a turn.
     @ViewBuilder private var stopMenu: some View {
-        if thread.isOtto, thread.typing, store.backend.canStop {
+        if store.typing, store.backend.canStop {
             Button("Stop", systemImage: "stop.circle", role: .destructive) { Task { await store.stopTurn() } }
         }
     }
 
     @ViewBuilder private var threadList: some View {
-        let messages = thread.messages
+        let messages = store.messages
         // Only the rows laid out, and only what they quote: a whole long thread copied on every message was a
         // hitch that grew with the thread.
         let window = windowStart(messages)..<messages.count
@@ -407,10 +355,9 @@ struct ChatView: View {
         let quoted = Set(rows.compactMap(\.element.replyTo))
         let byWire = quoted.isEmpty ? [:] : Dictionary(messages.lazy.filter { quoted.contains($0.wireID) }.map { ($0.wireID, $0) },
                                                        uniquingKeysWith: { a, _ in a })
-        let names = authorNames, lastMine = self.lastMine
-        let composing = thread.composing
+        let lastMine = self.lastMine, composing = store.composing
         // Only while there's a to-do list: what Otto is doing is in the header (`step`).
-        let showTyping = bubble.visible(typing: thread.typing && !thread.typingTodos.isEmpty, composing: composing, newest: newestOtto, last: messages.last?.id,
+        let showTyping = bubble.visible(typing: store.typing && !store.typingTodos.isEmpty, composing: composing, newest: newestOtto, last: messages.last?.id,
                                         height: scroller.height(of: "typing"), dotsHeight: scroller.height(of: "composing"), fits: fits)
         // Under the message that was newest when it came up (at the end when that's gone from the window): replies
         // and the dots land below it, and it stays where it is.
@@ -421,7 +368,7 @@ struct ChatView: View {
         // then held to the point.
         let follows = scroller.pinned
         let springy: Animation? = follows && !still ? ThreadScroller.follow : nil
-        let _ = scroller.instant = burst || !thread.animated
+        let _ = scroller.instant = burst || !store.animated
         ThreadScrollContainer(scroller: scroller, store: store, scrollEnabled: !swiping) {
             // Not lazy: rows materialised lazily went blank while UIKit animated the
             // thread's frame with the keyboard. A chat is short enough to lay out whole.
@@ -433,24 +380,21 @@ struct ChatView: View {
                     // Under Reduce Motion the rows don't animate, so these carry their own fade.
                     let fade: AnyTransition = still ? .opacity.animation(.easeOut(duration: 0.2)) : .opacity
                     if newBlock { Stamp(date: m.date).transition(fade) }
-                    if m.isPipLine {
-                        PipLine(message: m, afterLine: !newBlock && prev?.isPipLine == true, highlighted: flashed == m.id).id(m.id)
-                            .threadRow(m.id.uuidString, scroller).transition(fade)
-                    } else if let record = m.call {
+                    if let record = m.call {
                         CallLine(record: record, date: m.date, afterStamp: newBlock).id(m.id).threadRow(m.id.uuidString, scroller).transition(fade)
                     } else if m.from == .terminal {
                         TerminalLine(message: m, afterStamp: newBlock).id(m.id).threadRow(m.id.uuidString, scroller).transition(fade)
                     } else {
                         let quote = m.replyTo.flatMap { byWire[$0] }
-                        let runEnds = next?.author != m.author || next.map { $0.date.timeIntervalSince(m.date) > 3600 } ?? true
-                        let runStarts = newBlock || prev?.author != m.author
-                        GroupChrome(on: isGroup && m.from != .me, author: m.author, member: row?.memberStates.first { $0.id == m.author }, showName: runStarts, showFace: runEnds) {
-                        Row(thread: thread, message: m,
+                        let runEnds = next?.from != m.from || next.map { $0.date.timeIntervalSince(m.date) > 3600 } ?? true
+                        Row(message: m,
                             quote: quote, quoteGone: quote == nil && m.replyGone == true,
-                            names: names,
                             // A card or a job under Otto's bubble ends the run, as a draft card does: no tail mid-stack.
                             tail: runEnds && (m.from == .me || ((m.jobs ?? []).isEmpty && (m.card?.shown.isEmpty ?? true))),
-                            receipt: m.id == lastMine && m.pending != true && m.failed != true ? receipt(for: i, in: messages) : nil,
+                            // "Read" once the server says Otto has taken the message in; until then it may be sitting in the
+                            // queue behind a long turn, which is "Delivered". Not guessed from a later message of Otto's:
+                            // that can be a proactive one, or an answer to something else.
+                            receipt: m.id == lastMine && m.pending != true && m.failed != true ? m.read == true : nil,
                             fresh: m.from == .me && m.pending == true && Date.now.timeIntervalSince(m.date) < 1,
                             grow: !still && bubble.morph?.id == m.id,
                             field: m.from == .me && m.pending == true ? ui.fieldWidth : 0,
@@ -459,14 +403,11 @@ struct ChatView: View {
                             onQuote: { if let quote { jump(to: quote.id) } },
                             // The thread holds still under a reply swipe (a finger on it, as far as ThreadScroller knows).
                             onSwiping: { swiping = $0 },
-                            onTap: { thread.tap($0, on: m.id) },
-                            plainReceipt: pipsOn,
-                            inset: isGroup && m.from != .me ? 41 : 89)
+                            onTap: { store.tap($0, on: m.id) })
                             // Only the rows whose message or place changed run again when one lands.
                             .equatable()
-                        }
-                            .padding(.top, gap(group: isGroup && m.from != .me, runStarts: runStarts, stamped: newBlock || prev?.from == .terminal, sameAuthor: prev?.author == m.author,
-                                          captioned: prev?.failed == true || prev?.pending == true))
+                            .padding(.top, gap(stamped: newBlock || prev?.from == .terminal, sameAuthor: prev?.from == m.from,
+                                               captioned: prev?.failed == true || prev?.pending == true))
                             .id(m.id)
                             .threadRow(m.id.uuidString, scroller)
                             .transition(.asymmetric(
@@ -478,7 +419,7 @@ struct ChatView: View {
                                     : !still && bubble.morph?.id == m.id
                                         ? .modifier(active: HoldsBottom(height: bubble.morph?.from ?? 0, progress: 0),
                                                     identity: HoldsBottom(height: bubble.morph?.from ?? 0, progress: 1))
-                                        // Without the dots before it (history, a pip): a fade, a little blurred.
+                                        // Without the dots before it (history): a fade, a little blurred.
                                         : still ? .opacity.animation(.easeOut(duration: 0.2))
                                         : .opacity.combined(with: .modifier(active: Blurred(radius: 4), identity: Blurred(radius: 0))),
                                 removal: still ? .opacity.animation(.easeOut(duration: 0.2)) : .opacity))
@@ -503,21 +444,13 @@ struct ChatView: View {
                 if composing {
                     // With the gap the message will have, so one a line long takes its place without moving the thread.
                     let last = messages.last
-                    ComposingDots().padding(.top, gap(group: false, runStarts: last?.from != .otto, stamped: false,
-                                                                        sameAuthor: last?.from == .otto,
-                                                                        captioned: last?.failed == true || last?.pending == true))
+                    ComposingDots().padding(.top, gap(stamped: false, sameAuthor: last?.from == .otto,
+                                                       captioned: last?.failed == true || last?.pending == true))
                         .id("composing")
                         .labProbe("newest", .bottom)
                         .threadRow("composing", scroller)
                         // Gone at once when the message takes its place (drawn there at the dots' size); otherwise a quick fade.
                         .transition(.asymmetric(insertion: .identity, removal: .opacity.animation(.easeOut(duration: 0.1))))
-                }
-                if !thread.isOtto {
-                    ForEach(row?.activity ?? []) { a in
-                        ActivityLine(member: a, withFace: isGroup) { store.pips.press($0, in: thread.conversationID) }
-                            .id("activity-\(a.id)")
-                            .transition(still ? .opacity : .scale(scale: 0.5, anchor: .bottomLeading).combined(with: .opacity))
-                    }
                 }
             }
             .padding(.horizontal, 16)
@@ -529,12 +462,11 @@ struct ChatView: View {
             // A burst (a catch-up) lands in one step rather than sliding the whole thread by all of it.
             // A row going (Otto deleted it) fades and the rest close up. Under Reduce Motion the rows land in one step,
             // as the scroller does, and only the rows' own fades play (they carry their animation).
-            .animation(follows && thread.animated && !burst && !still ? ThreadScroller.follow : nil, value: messages.count)
+            .animation(follows && store.animated && !burst && !still ? ThreadScroller.follow : nil, value: messages.count)
             // Under Reduce Motion these heights change in one step; the rows' own fades still play.
             .animation(springy, value: showTyping)
-            .animation(springy, value: row?.activity.map(\.id))
             // The to-do bubble's helpers and a tapback's room above a bubble change heights too.
-            .animation(springy, value: thread.typingTodos)
+            .animation(springy, value: store.typingTodos)
             // The browser tile comes and goes; under Reduce Motion it still fades rather than pops.
             .animation(follows ? (still ? .easeOut(duration: 0.2) : ThreadScroller.follow) : nil, value: browser != nil)
             .animation(springy, value: rows.map(\.element.reaction))
@@ -548,8 +480,8 @@ struct ChatView: View {
         .ignoresSafeArea(.container, edges: .vertical)
         // After this update's other handlers have run, so they all still see a burst as one.
         .onChange(of: messages.count, initial: true) { _, n in
-            if windowTop.flatMap({ id in thread.messages.contains { $0.id == id } }) != true {
-                windowTop = thread.messages.isEmpty ? nil : thread.messages[windowStart(thread.messages)].id
+            if windowTop.flatMap({ id in store.messages.contains { $0.id == id } }) != true {
+                windowTop = store.messages.isEmpty ? nil : store.messages[windowStart(store.messages)].id
             }
             Task { counted.rows = n }
         }
@@ -566,8 +498,8 @@ struct ChatView: View {
             // And now and then while following, once a follow has landed, so a long session stays a page or so.
             scroller.onRest = { trim(over: 20) }
             scroller.onNearTop = {
-                let start = windowStart(thread.messages)
-                if start > 0 { windowTop = thread.messages[max(0, start - Self.page)].id }
+                let start = windowStart(store.messages)
+                if start > 0 { windowTop = store.messages[max(0, start - Self.page)].id }
             }
             scroller.onPullDown = openSearch
             scroller.onLanded = { id in if let m = UUID(uuidString: id), m == lightUp { lightUp = nil; flash(m) } }
@@ -597,16 +529,16 @@ struct ChatView: View {
 
     /// The message a tapped notification was for. The newest one is just the end of the thread.
     private func land() {
-        guard let w = store.landOn, let m = thread.messages.last(where: { $0.wireID == w || $0.wireID == Message.wire(w) }) else { return }
+        guard let w = store.landOn, let m = store.messages.last(where: { $0.wireID == w || $0.wireID == Message.wire(w) }) else { return }
         store.landOn = nil
         // Otto's newest message is the end of the thread: there, pinned, and lit up.
-        if m.id == thread.messages.last?.id { scroller.endTapped(); flash(m.id) } else { jump(to: m.id) }
+        if m.id == store.messages.last?.id { scroller.endTapped(); flash(m.id) } else { jump(to: m.id) }
     }
 
     /// Drops the laid-out rows above the newest page once there are more than `over` extra. Only while pinned: the
     /// scroller keeps the end exactly where it is on screen through it.
     private func trim(over extra: Int) {
-        let messages = thread.messages
+        let messages = store.messages
         // At rest only: mid-follow (your send from far up) the rows still on screen would go.
         guard scroller.following, !scroller.springing, messages.count - windowStart(messages) > Self.page + extra else { return }
         scroller.trimming = true
@@ -615,7 +547,7 @@ struct ChatView: View {
 
     /// The to-do bubble as a row of the thread. `newest`: it's the thread's last row (for the lab's probe).
     private func typingRow(newest: Bool) -> some View {
-        TodoBubble(todos: thread.typingTodos, helpers: helpers).padding(.top, 10).id("typing")
+        TodoBubble(todos: store.typingTodos, helpers: helpers).padding(.top, 10).id("typing")
             .labProbe(newest ? "newest" : nil, .bottom)
             .threadRow("typing", scroller)
             // Out quickly when Otto stops: a slower fade would drift with the thread as it closes up.
@@ -632,7 +564,7 @@ struct ChatView: View {
         // Not a reply with pills under it, a quote over it, a picture or a card, or one starting a new block under a
         // day divider: their bubble doesn't start where the dots were. They fade in.
         guard m.files == nil, m.buttons.isEmpty, m.replyTo == nil, m.draft == nil, Thumbs.image(for: m) == nil, Row.previewURL(m) == nil,
-              let prev = thread.messages.dropLast().last, m.date.timeIntervalSince(prev.date) <= 3600 else { return false }
+              let prev = store.messages.dropLast().last, m.date.timeIntervalSince(prev.date) <= 3600 else { return false }
         let body = UIFont.preferredFont(forTextStyle: .body)
         let room = UIScreen.main.bounds.width - 32 - 89 - 28
         let lines = m.text.split(separator: "\n", omittingEmptySubsequences: false).reduce(0) { n, line in
@@ -645,7 +577,7 @@ struct ChatView: View {
 
     /// New rows at the end of the thread, told to ThreadScroller: yours sent from here go to the end from anywhere.
     private func reportAppended() {
-        let ms = thread.messages
+        let ms = store.messages
         let from = counted.last.flatMap { id in ms.lastIndex { $0.id == id } }.map { $0 + 1 } ?? ms.count
         counted.last = ms.last?.id
         guard from < ms.count else { return }
@@ -674,18 +606,18 @@ struct ChatView: View {
                 SearchBar(query: $query, focused: $searchFocused, close: { closeSearch() })
                     .transition(still ? .opacity : .move(edge: .top).combined(with: .opacity))
             }
-            if thread.isOtto, !ui.searching, let latest = store.pins.last {
-                PinnedStrip(pin: latest, count: store.pins.count, local: thread.messages.first { $0.wireID == latest.id },
+            if !ui.searching, let latest = store.pins.last {
+                PinnedStrip(pin: latest, count: store.pins.count, local: store.messages.first { $0.wireID == latest.id },
                             open: { openPin(latest) }, list: { pinSheet = .all }, unpin: { store.unpin(latest.id) })
                     .padding(.bottom, 6)   // clear of the thread, as the header is
                     .transition(still ? .opacity : .move(edge: .top).combined(with: .opacity))
             }
-            if thread.isOtto, let live = calls.live {
+            if let live = calls.live {
                 CallBanner(call: live) { openCall = live }
                     .padding(.bottom, 6)
                     .transition(still ? .opacity : .move(edge: .top).combined(with: .opacity))
             }
-            if thread.isOtto, let card = gate.visible() {
+            if let card = gate.visible() {
                 GateBanner(card: card) { showGate = true }
                     .padding(.bottom, 6)
                     .transition(still ? .opacity : .move(edge: .top).combined(with: .opacity))
@@ -721,38 +653,20 @@ struct ChatView: View {
         }
     }
 
-    /// With only Otto, today's picture. With pips, everyone is a solid, Otto included.
     /// The face and name give a little under the finger before the card opens (Press).
-    @ViewBuilder private var title: some View {
-        if let row, row.isGroup {
-            Button { store.pips.sheet = .group(row.id) } label: {
-                HeaderTitle(name: row.name, status: offline) { GroupFace(id: row.id, members: row.pips.map(\.look), otto: row.otto?.look, size: 68) }
+    private var title: some View {
+        Button { showDetails = true } label: {
+            HeaderTitle(status: offline, step: step) {
+                OttoAvatar(size: 68, listening: listening, hops: hops, joys: joys, fails: fails, roomAbove: false, look: ottoLook).launchSeat().background(cardZoom)
             }
-            .buttonStyle(.press)
-            .liftedTitle()
-        } else if let row, row.kind == "pip", let pip = row.pips.first {
-            Button { store.pips.sheet = .pip(pip.id) } label: {
-                HeaderTitle(name: row.name, status: offline) { FaceView(look: pip.look, size: 68, live: true, joys: joys).frame(width: 68, height: 68).hop(hops: hops, joys: joys, size: 68, roomAbove: false) }
-            }
-            .buttonStyle(.press)
-            .liftedTitle()
-        } else if pipsOn {
-            Button { showDetails = true } label: {
-                HeaderTitle(name: "Otto", status: offline, step: step) { FaceView(look: ottoLook, size: 68, live: true, joys: hops + joys, listening: listening, fails: fails).frame(width: 68, height: 68).hop(hops: hops, joys: joys, size: 68, roomAbove: false).launchSeat().background(cardZoom) }
-            }
-            .buttonStyle(.press)
-            .liftedTitle()
-        } else {
-            Button { showDetails = true } label: {
-                HeaderTitle(name: "Otto", status: offline, step: step) { OttoAvatar(size: 60, listening: listening, hops: hops, joys: joys, fails: fails, roomAbove: false, look: .otto.with(store.ottoFace)).launchSeat().background(cardZoom) }
-            }
-            .buttonStyle(.press)
         }
+        .buttonStyle(.press)
+        .liftedTitle()
     }
 
     /// The contact card, zoomed out of the face it sits behind, wearing the face the header shows.
     private var cardZoom: CardZoom {
-        CardZoom(open: showDetails, look: pipsOn ? ottoLook : .otto.with(store.ottoFace), store: store) { on in
+        CardZoom(open: showDetails, look: ottoLook, store: store) { on in
             // Out quickly as the card's face comes in over it; back in under the closing card, arriving as its face lands.
             withAnimation(on ? .easeIn(duration: 0.3) : .easeOut(duration: 0.12)) { cardUp = !on }
         } closed: {
@@ -761,11 +675,11 @@ struct ChatView: View {
         }
     }
 
-    /// What Otto is doing, in a few words, in the name's place while it works (its own thread only): the server's short
+    /// What Otto is doing, in a few words, in the name's place while it works: the server's short
     /// form of the step, or the step itself cut to the line.
     private var step: String? {
-        guard thread.isOtto, thread.typing else { return nil }
-        if !thread.connected { return String(localized: "Reconnecting…") }
+        guard store.typing else { return nil }
+        if !store.connected { return String(localized: "Reconnecting…") }
         if store.stopping { return String(localized: "Stopping…") }
         return store.ottoShort ?? store.ottoStatus
     }
@@ -774,16 +688,10 @@ struct ChatView: View {
     /// reads as resting, and says nothing to VoiceOver. Tapping it opens the card with the server's fields.
     private var offline: String? { unreachable ? (store.noNetwork ? String(localized: "You’re offline") : String(localized: "Can’t reach your Mac")) : nil }
 
-    private var ottoLook: FaceLook {
-        let base = row?.otto?.look ?? .otto
-        return store.ottoFace == .rest ? base : base.with(store.ottoFace)
-    }
+    private var ottoLook: FaceLook { .otto.with(store.ottoFace) }
 
     /// You're talking to Otto: a voice note recording, a talk or a call open. A resting face listens.
     private var listening: Bool { ui.recording || TalkLauncher.shared.open || CallLauncher.shared.open }
-
-    /// Another conversation than the one on screen has messages not read yet.
-    private var unreadElsewhere: Bool { store.pips.rows.contains { $0.id != store.pips.current && $0.unread > 0 } }
 
     /// A pick from the phone button's menu: opens it now, and is what a tap opens from then on.
     private func pickPhone(_ pick: String) {
@@ -795,25 +703,6 @@ struct ChatView: View {
     private var header: some View {
         ZStack(alignment: Alignment(horizontal: .center, vertical: .headerRow)) {
             HStack {
-                if let onDrawer {
-                    Button(action: onDrawer) {
-                        MenuGlyph()
-                            .frame(width: 44, height: 44)
-                            .glassEffect(.regular.interactive(), in: .circle)
-                    }
-                    .tint(.primary)
-                    // Unread somewhere other than here: the drawer rows' own dot, on the way to them.
-                    // It grows out of the button's corner when news comes in elsewhere, and shrinks back when read.
-                    .overlay(alignment: .topTrailing) {
-                        if unreadElsewhere {
-                            Circle().fill(Color.otto).frame(width: 8, height: 8).offset(x: -3, y: 3).allowsHitTesting(false)
-                                .transition(still ? .opacity : .scale(scale: 0.3, anchor: .topTrailing).combined(with: .opacity))
-                        }
-                    }
-                    .animation(.spring(duration: 0.3, bounce: 0), value: unreadElsewhere)
-                    .accessibilityLabel("Conversations")
-                    .accessibilityValue(unreadElsewhere ? "Unread messages" : "")
-                }
                 if let u = store.update, let link = Self.sideStoreInstall(u.ipa) {
                     // SideStore downloads, re-signs and installs; it asks before replacing the app.
                     // A glass circle like the bar's others, so it never crowds the face.
@@ -890,8 +779,8 @@ struct ChatView: View {
                         .padding(.horizontal, 14).padding(.vertical, 10)
                         .presentationCompactAdaptation(.popover)
                 }
-                .task(id: thread.typing) {
-                    guard thread.typing, thread.isOtto, store.backend.canStop, !stopHintShown else { return }
+                .task(id: store.typing) {
+                    guard store.typing, store.backend.canStop, !stopHintShown else { return }
                     do { try await Task.sleep(for: .seconds(2)) } catch { return }
                     // Not under talk: a popover from the thread takes talk's full-screen cover down with it.
                     guard !TalkLauncher.shared.open else { return }
@@ -936,11 +825,10 @@ struct Composer: View {
     /// Reduce Motion: the buttons cross-fade instead of scaling in.
     @Environment(\.accessibilityReduceMotion) private var still
     let ui: ComposerUI
-    let thread: any ChatThread
     @State private var draft = ""
     @State private var focused = false
     @State private var attachments: [Attachment] = []
-    private var draftKey: String { "otto.draft.\(thread.conversationID)" }
+    static let draftKey = "otto.draft.app"
     @State private var showCamera = false
     @State private var pickingPDF = false
     /// A PDF that couldn't be read (locked, or not one): said once, in an alert.
@@ -953,21 +841,21 @@ struct Composer: View {
     @State private var picked: [PhotosPickerItem] = []
     @State private var recorder = VoiceRecorder()
     /// Otto's helpers still at it after the reply: the capsule over the box.
-    private var helpers: [Helper] { thread.isOtto && recorder.started == nil ? store.helpers : [] }
+    private var helpers: [Helper] { recorder.started == nil ? store.helpers : [] }
     /// Otto at work on a to-do list: its bubble has the helpers, so the capsule steps out of the composer, room and
     /// all (kept unseen, its room was an empty band under the bubble). A reply clears the list until Otto next updates
     /// it, so it waits `grace` for it before coming back (`atWork`): out and back with every reply, it bobbed the
     /// composer and the thread with it. Otto done: back at once. Without a list it stays, and takes taps.
     /// (Your open to-dos are in the header (TodoPill), where coming and going moves nothing.)
-    private var working: Bool { thread.typing && !thread.typingTodos.isEmpty }
+    private var working: Bool { store.typing && !store.typingTodos.isEmpty }
     @State private var atWork = false
     private static let grace: Duration = .seconds(3)
     private var capsule: Bool { Helper.summary(helpers) != nil }
     @State private var helpersOpen = false
     /// An approval put off with Later. It needs you, so it takes the helpers' place until it's answered.
-    private var waiting: ApprovalRequest? { thread.isOtto && recorder.started == nil ? store.waitingApproval : nil }
+    private var waiting: ApprovalRequest? { recorder.started == nil ? store.waitingApproval : nil }
     /// One the Mac let lapse before an answer: said once, in the same place, until tapped away.
-    private var lapsed: ApprovalRequest? { thread.isOtto && recorder.started == nil ? store.lapsedApproval : nil }
+    private var lapsed: ApprovalRequest? { recorder.started == nil ? store.lapsedApproval : nil }
 
     struct Attachment: Identifiable { let id = UUID(); let image: UIImage }
 
@@ -981,31 +869,9 @@ struct Composer: View {
 
     private var canSend: Bool { !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty }
 
-    /// Who a group's composer can @mention.
-    private var members: [PipMember] {
-        guard let row = store.pips.row(thread.conversationID), row.isGroup else { return [] }
-        return row.memberStates
-    }
-    /// The `@Fa` being typed at the end of the draft.
-    private var mentioning: Substring? {
-        guard let word = draft.split(separator: " ", omittingEmptySubsequences: false).last, word.first == "@" else { return nil }
-        return word.dropFirst()
-    }
-    private var mentionMatches: [PipMember] {
-        guard let q = mentioning else { return [] }
-        return members.filter { q.isEmpty || $0.name.localizedCaseInsensitiveContains(q) }
-    }
-    private func mention(_ m: PipMember) {
-        guard let q = mentioning else { return }
-        draft = draft.dropLast(q.count + 1) + "@\(m.name) "
-    }
-
     var body: some View {
         GlassEffectContainer(spacing: 8) {
         VStack(alignment: .leading, spacing: 8) {
-        if !mentionMatches.isEmpty {
-            MentionBar(members: mentionMatches, pick: mention).transition(.opacity)
-        }
         if let waiting {
             ApprovalPill(request: waiting, waiting: store.approvals.count { store.hiddenApprovals.contains($0.id) }) { store.reopenApproval(waiting.id) }.transition(.opacity)
         } else if let lapsed {
@@ -1014,7 +880,6 @@ struct Composer: View {
             HelperCapsule(helpers: helpers) { helpersOpen = true }.transition(.opacity)
         }
         HStack(alignment: .bottom, spacing: 12) {
-            if thread.isOtto {
             Menu {
                 Button("Camera", systemImage: "camera") { showCamera = true }
                     .disabled(!UIImagePickerController.isSourceTypeAvailable(.camera))   // none (a restriction, the simulator): UIKit raises on presenting it
@@ -1029,7 +894,6 @@ struct Composer: View {
             }
             .tint(.secondary)
             .accessibilityLabel("Add photo")
-            }
 
             VStack(alignment: .leading, spacing: 0) {
                 if let m = replying, recorder.started == nil { replyBar(m) }
@@ -1062,10 +926,7 @@ struct Composer: View {
                         }
                         .accessibilityLabel("Send voice message")
                     } else {
-                        ComposerTextView(text: $draft, focused: $focused, placeholder: "Message", mentions: members.map(\.name),
-                                         onHold: thread.isOtto ? holdToRecord : nil) { images in
-                            // Group and pip threads have no photos on the server.
-                            guard thread.isOtto else { return }
+                        ComposerTextView(text: $draft, focused: $focused, placeholder: "Message", onHold: holdToRecord) { images in
                             withAnimation(.snappy) { attachments += images.map { Attachment(image: $0) } }
                         }
                         // One line (38pt) centred in the 40pt row whatever sits beside it: without this the bottom-aligned
@@ -1073,7 +934,6 @@ struct Composer: View {
                         .frame(minHeight: 40)
                         .transition(.opacity)
                         if !canSend {
-                            if thread.isOtto {
                             Button { Task { await recorder.start() } } label: {
                                 // 38 tall: a one-line field's height, so it sits where it did beside one before the field took 40.
                                 Image(systemName: "waveform").frame(width: 36, height: 38)
@@ -1082,7 +942,6 @@ struct Composer: View {
                             .tint(.secondary)
                             .accessibilityLabel("Record voice message")
                             .transition(still ? .opacity.animation(.easeOut(duration: 0.15)) : .scale(scale: 0.6).combined(with: .opacity))
-                            }
                         } else {
                             // A 32pt circle 4pt in from the field's right and bottom edges: concentric with its
                             // 20pt corner (16 + 4), centred on a one-line field, pinned to the bottom as it grows.
@@ -1111,7 +970,6 @@ struct Composer: View {
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { ui.fieldWidth = $0 }
         }
         }
-        .animation(still ? nil : .snappy(duration: 0.22), value: mentionMatches.map(\.id))
         .animation(still ? nil : .snappy(duration: 0.22), value: capsule)
         .animation(still ? nil : .snappy(duration: 0.22), value: atWork)
         }
@@ -1139,10 +997,10 @@ struct Composer: View {
         .onChange(of: focused) { ui.focused = focused; ui.relayout() }
         .task(id: working) {
             if working { atWork = true; return }
-            if thread.typing { try? await Task.sleep(for: Self.grace) }
+            if store.typing { try? await Task.sleep(for: Self.grace) }
             if !Task.isCancelled { atWork = false }
         }
-        .onChange(of: thread.typing) { if !thread.typing { atWork = false } }
+        .onChange(of: store.typing) { if !store.typing { atWork = false } }
         .onChange(of: atWork) { ui.relayout() }
         .onChange(of: capsule) { ui.relayout() }
         // On the composer, not the capsule: the capsule goes when the last one finishes.
@@ -1156,15 +1014,15 @@ struct Composer: View {
         .onChange(of: attachments.count) { ui.relayout() }
         .onChange(of: recorder.started != nil) { ui.recording = recorder.started != nil; ui.relayout() }
         .onAppear { [recorder] in ui.level = { recorder.level() } }
-        .onChange(of: thread.replyingTo) { if thread.replyingTo != nil { focused = true }; ui.relayout() }
-        // Unsent words survive the app being closed or killed: kept per conversation as they're typed, gone
+        .onChange(of: store.replyingTo) { if store.replyingTo != nil { focused = true }; ui.relayout() }
+        // Unsent words survive the app being closed or killed: kept as they're typed, gone
         // once sent or cleared. ponytail: the words only; photos waiting in the strip aren't kept.
-        .onAppear { if draft.isEmpty, let kept = UserDefaults.standard.string(forKey: draftKey) { draft = kept } }
+        .onAppear { if draft.isEmpty, let kept = UserDefaults.standard.string(forKey: Self.draftKey) { draft = kept } }
         .onChange(of: draft) {
             if draft.isEmpty, let own = setAside { setAside = nil; draft = own; return }   // the prefilled words went: yours come back
             // While yours are set aside they stay the saved draft: a relaunch brings back what you wrote, not the prefill.
             // Nor with pictures or a PDF attached: those can't be kept, and their caption alone ("Ticket.pdf, 2 pages") would come back as a lie.
-            if setAside == nil, attachments.isEmpty { UserDefaults.standard.set(draft.isEmpty ? nil : draft, forKey: draftKey) }
+            if setAside == nil, attachments.isEmpty { UserDefaults.standard.set(draft.isEmpty ? nil : draft, forKey: Self.draftKey) }
         }
         #if DEBUG
         // Layout checks without a keyboard or a server: `-growDraft` types, `-seedDraft`
@@ -1225,7 +1083,7 @@ struct Composer: View {
         }
         // Words put in the box from elsewhere in the app (a memory's Correct): there to finish and send.
         .onChange(of: store.prefill, initial: true) { _, words in
-            guard thread.isOtto, let words else { return }
+            guard let words else { return }
             store.prefill = nil
             // What was already in the box isn't lost to it: set aside, and back once these words are sent or cleared.
             if !draft.isEmpty, setAside == nil { setAside = draft }
@@ -1246,18 +1104,18 @@ struct Composer: View {
         }
     }
 
-    private var replying: Message? { thread.replyingTo.flatMap { id in thread.messages.first { $0.id == id } } }
+    private var replying: Message? { store.replyingTo.flatMap { id in store.messages.first { $0.id == id } } }
 
     /// What a swipe picked to answer, with an ✕ to drop it.
     private func replyBar(_ m: Message) -> some View {
         HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 1) {
-                Text(m.from == .me ? "Replying to yourself" : "Replying to \(thread.name)").font(size: 12, weight: .semibold, relativeTo: .caption)
+                Text(m.from == .me ? "Replying to yourself" : "Replying to Otto").font(size: 12, weight: .semibold, relativeTo: .caption)
                 Text(Row.summary(m))
                     .font(size: 13, relativeTo: .footnote).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 0)
-            Button { withAnimation(.snappy) { thread.replyingTo = nil } } label: {
+            Button { withAnimation(.snappy) { store.replyingTo = nil } } label: {
                 Image(systemName: "xmark.circle.fill").font(size: 18, relativeTo: .body).foregroundStyle(.secondary)
                     // A 44pt-wide target without growing the bar; not so tall it takes taps meant for the field below.
                     .padding(.horizontal, 13).padding(.vertical, 6).contentShape(.rect).padding(.horizontal, -13).padding(.vertical, -6)
@@ -1306,7 +1164,7 @@ struct Composer: View {
         for (i, a) in photos.enumerated() {
             store.sendPhoto(a.image, caption: i == photos.count - 1 ? text : "", replyTo: i == 0 ? reply : nil)
         }
-        if photos.isEmpty { thread.send(text) }
+        if photos.isEmpty { store.send(text) }
         withAnimation(still ? nil : .snappy) { attachments = [] }
         // Empty at once, its placeholder back: the message is already a bubble on the field (Row's SendMorph).
         draft = ""
@@ -1319,8 +1177,6 @@ struct ComposerTextView: UIViewRepresentable {
     @Binding var text: String
     @Binding var focused: Bool
     let placeholder: String
-    /// Names to set in bold after an @; empty everywhere but a group.
-    var mentions: [String] = []
     /// A long press while the field is down; nil where there are no voice notes. Focused, a long press stays the system's.
     var onHold: (() -> Void)? = nil
     let onImages: ([UIImage]) -> Void
@@ -1348,7 +1204,7 @@ struct ComposerTextView: UIViewRepresentable {
         v.onImages = onImages
         v.onHold = onHold
         v.accessibilityCustomActions = onHold == nil ? nil : [UIAccessibilityCustomAction(name: "Record voice note") { [weak v] _ in v?.onHold?(); return true }]
-        if v.text != text { v.text = text; Self.boldMentions(v, mentions) }
+        if v.text != text { v.text = text }
         v.placeholder.isHidden = !text.isEmpty
         if focused && !v.isFirstResponder { DispatchQueue.main.async { v.becomeFirstResponder() } }
         if !focused && v.isFirstResponder { DispatchQueue.main.async { v.resignFirstResponder() } }
@@ -1365,27 +1221,11 @@ struct ComposerTextView: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
-    /// Attributes only, so the caret stays put; nothing mid-composition, where they'd break the input method.
-    static func boldMentions(_ v: UITextView, _ names: [String]) {
-        guard !names.isEmpty, v.markedTextRange == nil,
-              let re = try? NSRegularExpression(pattern: "(?<![\\w@])@(" + names.map(NSRegularExpression.escapedPattern(for:)).joined(separator: "|") + ")\\b", options: .caseInsensitive) else { return }
-        let body = UIFont.preferredFont(forTextStyle: .body)
-        let whole = NSRange(location: 0, length: v.textStorage.length)
-        v.textStorage.beginEditing()
-        v.textStorage.addAttribute(.font, value: body, range: whole)
-        for m in re.matches(in: v.text, range: whole) {
-            v.textStorage.addAttribute(.font, value: UIFont.systemFont(ofSize: body.pointSize, weight: .semibold), range: m.range)
-        }
-        v.textStorage.endEditing()
-        v.typingAttributes[.font] = body
-    }
-
     final class Coordinator: NSObject, UITextViewDelegate, UIGestureRecognizerDelegate {
         var parent: ComposerTextView
         init(_ p: ComposerTextView) { parent = p }
         func textViewDidChange(_ v: UITextView) {
             parent.text = v.text
-            ComposerTextView.boldMentions(v, parent.mentions)
             (v as? PastingTextView)?.placeholder.isHidden = !v.text.isEmpty
             if v.isScrollEnabled { v.scrollRangeToVisible(v.selectedRange) }   // past six lines, follow the caret
         }
@@ -1541,21 +1381,18 @@ private struct TerminalLine: View {
 /// same however often they're made).
 extension Row: Equatable {
     static func == (a: Row, b: Row) -> Bool {
-        a.thread === b.thread && a.message == b.message && a.quote == b.quote && a.quoteGone == b.quoteGone
-            && a.names == b.names && a.tail == b.tail && a.receipt == b.receipt && a.fresh == b.fresh && a.grow == b.grow && a.field == b.field && a.lift == b.lift
-            && a.highlighted == b.highlighted && a.still == b.still && a.plainReceipt == b.plainReceipt && a.inset == b.inset
+        a.message == b.message && a.quote == b.quote && a.quoteGone == b.quoteGone
+            && a.tail == b.tail && a.receipt == b.receipt && a.fresh == b.fresh && a.grow == b.grow && a.field == b.field && a.lift == b.lift
+            && a.highlighted == b.highlighted && a.still == b.still
     }
 }
 
 private struct Row: View {
-    let thread: any ChatThread
     let message: Message
     /// The message this one answers, shown small above the bubble.
     let quote: Message?
     /// It answers a message Otto has since deleted: the quote is a stub, with nothing to jump to.
     var quoteGone = false
-    /// In a group, who wrote a message, by author id, so VoiceOver says "Planner:", not the group's name.
-    var names: [String: String] = [:]
     let tail: Bool
     /// Under your newest message: true is "Read", false "Delivered", nil nothing.
     let receipt: Bool?
@@ -1577,13 +1414,11 @@ private struct Row: View {
     var onSwiping: (Bool) -> Void = { _ in }
     let onTap: (ActionButton) -> Void
     @Environment(OttoStore.self) private var store
-    /// The mockup's plain "Read", once there are pips; today's "Read 8:06" with only Otto.
-    var plainReceipt = false
-    /// The empty space beside the bubble. A group's bubble starts further in, past the face.
-    var inset: CGFloat = 89
+    /// The empty space beside the bubble.
+    private static let inset: CGFloat = 89
     /// At the accessibility sizes the bubble takes the whole row: huge words in a column 89pt short of it wrap every one or two.
     @Environment(\.dynamicTypeSize) private var type
-    private var beside: CGFloat { type.isAccessibilitySize ? 0 : inset }
+    private var beside: CGFloat { type.isAccessibilitySize ? 0 : Self.inset }
     @GestureState private var dragging = false
     // Where a fresh or growing bubble is on its way in. They start at the start, so the first frame drawn is there:
     // set to it on appear and animated back in the same turn, SwiftUI saw no change and drew none of the way.
@@ -1739,10 +1574,9 @@ private struct Row: View {
         return t == url.absoluteString || URL(string: t)?.absoluteString == url.absoluteString
     }
     /// A photo or file with no words is only itself: no empty bubble under it. A voice note is its bubble.
-    /// A group link is only itself even with words: the server's "I started…" says what the card says.
     private var textShown: Bool {
         let attached = message.isPhoto || !(message.files ?? []).isEmpty || !(message.card?.shown.isEmpty ?? true)
-        return (!attached || !message.text.isEmpty || message.isVoice || message.audio != nil) && !hidesText && message.groupLink == nil
+        return (!attached || !message.text.isEmpty || message.isVoice || message.audio != nil) && !hidesText
     }
     private var hidesText: Bool { preview != nil && Self.previewURL(message).map { Self.isOnlyLink(message, $0) } == true }
 
@@ -1758,7 +1592,7 @@ private struct Row: View {
     @ViewBuilder static func palette(_ m: Message, react: @escaping (String) -> Void) -> some View {
         // Palette: one row of emoji, like Messages. A plain ControlGroup caps at three
         // across and stacks the rest down the menu.
-        if m.from == .otto && !m.isConversation { ControlGroup {
+        if m.from == .otto { ControlGroup {
             ForEach(tapbacks, id: \.self) { e in
                 Toggle(isOn: Binding(get: { m.reaction == e }, set: { _ in react(e) })) { Text(e) }
                     .accessibilityLabel(tapbackNames[e] ?? e)
@@ -1790,19 +1624,17 @@ private struct Row: View {
         guard swipe != 0 else { return }
         withAnimation(still ? .easeOut(duration: 0.15) : .spring(response: 0.35, dampingFraction: 0.8)) { swipe = 0 }
     }
-    /// Otto's transport has tapbacks and quoted replies; the conversation API has neither.
-    private var canAnswer: Bool { thread.isOtto && !message.isConversation }
-    /// Pin or Unpin: Otto's thread only, and only once the Mac has the message (it pins from its history).
+    /// Pin or Unpin, only once the Mac has the message (it pins from its history).
     private var pinChoice: PinChoice? {
-        guard canAnswer, message.pending != true, message.failed != true, message.call == nil, message.from != .terminal else { return nil }
+        guard message.pending != true, message.failed != true, message.call == nil, message.from != .terminal else { return nil }
         let id = message.wireID, pinned = store.pins.contains { $0.id == id }
         return PinChoice(pinned: pinned) { [store, message] in if pinned { store.unpin(id) } else { store.pin(message) } }
     }
     private func react(_ e: String) {
-        guard !mine, canAnswer else { return }
-        thread.react(e, on: message.id); reacted += 1
+        guard !mine else { return }
+        store.react(e, on: message.id); reacted += 1
     }
-    private func reply() { guard canAnswer else { return }; withAnimation(.snappy) { thread.replyingTo = message.id } }
+    private func reply() { withAnimation(.snappy) { store.replyingTo = message.id } }
     /// A button under the bubble or on its card: copy, open, or go back to Otto as a tap.
     private func press(_ b: ActionButton) {
         if let c = b.copy { UIPasteboard.general.string = c; UINotificationFeedbackGenerator().notificationOccurred(.success) }
@@ -1817,12 +1649,10 @@ private struct Row: View {
     private func copyText() { UIPasteboard.general.string = message.draft?.body ?? message.text }
     private var firstLink: URL? { Self.linked(message.text).runs.lazy.compactMap(\.link).first }
     /// Who put the tapback there: on yours it's Otto's, on Otto's it's yours.
-    private var reactor: String { mine ? thread.name : "you" }
-    /// The writer's name: a group member's own, or the thread's.
-    private func name(of m: Message) -> String { names[m.author] ?? thread.name }
+    private var reactor: String { mine ? "Otto" : "you" }
     /// What VoiceOver reads for the bubble: who, then what.
     private var spoken: String {
-        let who = mine ? "You" : name(of: message)
+        let who = mine ? "You" : "Otto"
         if message.isVoice || message.audio != nil { return "\(who): voice message. \(message.text), \(sentAt)" }
         if let d = message.draft { return "\(who): \(d.head) \(d.body), \(sentAt)" }
         return "\(who): \(message.text), \(sentAt)"
@@ -1846,7 +1676,7 @@ private struct Row: View {
 
     @ViewBuilder private var bubbleMenu: some View {
         Self.palette(message, react: react)
-        if canAnswer { Button("Reply", systemImage: "arrowshape.turn.up.left", action: reply) }
+        Button("Reply", systemImage: "arrowshape.turn.up.left", action: reply)
         if let p = pinChoice { p.button }
         Button("Copy", systemImage: "doc.on.doc", action: copyText)
         Button("Select Text", systemImage: "selection.pin.in.out") { selecting = true }
@@ -1901,7 +1731,7 @@ private struct Row: View {
                 .frame(maxWidth: .infinity, alignment: quoteMine ? .trailing : .leading)
                 // Out past the row's inset when it's the other side's, so it lines up with their bubbles.
                 .padding(mine ? .leading : .trailing, quoteMine == mine || type.isAccessibilitySize ? 0 : -89)
-                .accessibilityLabel(quote.map { "In reply to \($0.from == .me ? "you" : name(of: $0)): \(Self.summary($0))" } ?? String(localized: "In reply to a deleted message"))
+                .accessibilityLabel(quote.map { "In reply to \($0.from == .me ? "you" : "Otto"): \(Self.summary($0))" } ?? String(localized: "In reply to a deleted message"))
                 .accessibilityHint(quote == nil ? "" : "Shows the original message")
             }
             if let img = Thumbs.image(for: message) {
@@ -1910,7 +1740,7 @@ private struct Row: View {
                     .clipShape(.rect(cornerRadius: 18, style: .continuous))
                     .bubbleMid()
                     .onTapGesture { MediaViewer.shared.start = message.id.uuidString }
-                    .accessibilityLabel(mine ? "You: photo" : "\(name(of: message)): photo")
+                    .accessibilityLabel(mine ? "You: photo" : "Otto: photo")
                     .accessibilityAddTraits([.isImage, .isButton])
                     .modifier(Reactable(message: message, badge: !textShown, reactor: reactor, react: react, reply: reply, pin: pinChoice, copy: { UIPasteboard.general.image = img }))
             }
@@ -2010,7 +1840,6 @@ private struct Row: View {
                 // Under Reduce Motion the bubble steps aside at once and only the mark fades in.
                 .animation(still ? nil : .spring(duration: 0.35, bounce: 0), value: message.failed)
             }
-            if let g = message.groupLink { GroupLinkBubble(group: g) { store.pips.open(g.id) } }
             if !mine, let card = message.card, !card.shown.isEmpty {
                 // A card with no bubble over it carries the message's menu (Pin, and the rest a bubble has).
                 if textShown || Thumbs.image(for: message) != nil || !(message.files ?? []).isEmpty { CardView(card: card, press: press) }
@@ -2071,13 +1900,13 @@ private struct Row: View {
             // The caption rises out of the field under a sent bubble, with it (it would show before the bubble otherwise:
             // the bubble starts behind the composer).
             Group {
-            if message.pending == true && !thread.connected {
+            if message.pending == true && !store.connected {
                 // Offline: it waits in the outbox and goes out on the next connection, as on the Mac.
                 Text("Will send when back online").font(size: 11, relativeTo: .caption2).foregroundStyle(.secondary)
                     .padding(.trailing, 4)
             } else if message.failed == true && message.pending == true {
                 // Still retried on its own at the next connection; the tap just doesn't wait for one.
-                Button { thread.retry(message.id) } label: {
+                Button { store.retry(message.id) } label: {
                     (Text("Not delivered · ").foregroundStyle(Color.redInk) + Text("Try again").foregroundStyle(Color.actionInk)).hitSlop()
                 }
                 .font(size: 11, relativeTo: .caption2).buttonStyle(.plain)
@@ -2089,25 +1918,13 @@ private struct Row: View {
                     .padding(.trailing, 4)
             } else if message.pending == true {
                 // As tall as the receipt that takes its place, so the thread doesn't move by the difference.
-                ZStack(alignment: .trailing) {
-                    if !plainReceipt { Text("Delivered").font(size: 12, relativeTo: .caption).fontWeight(.semibold).hidden() }
-                    Text("Sending…").font(size: 11, relativeTo: .caption2).foregroundStyle(.secondary)
-                }
-                .padding(.trailing, 4).padding(.top, plainReceipt ? -2 : 0)
-            } else if let receipt, plainReceipt {
+                Text("Sending…").font(size: 11, relativeTo: .caption2).foregroundStyle(.secondary)
+                    .padding(.trailing, 4).padding(.top, -2)
+            } else if let receipt {
                 Text(receipt ? "Read" : "Delivered").font(size: 11, relativeTo: .caption2).foregroundStyle(.secondary)
                     .padding(.trailing, 4).padding(.top, -2)   // 4: the same right edge as "Not delivered" and "Sending…"
                     .contentTransition(.opacity)
                     .animation(.snappy, value: receipt)
-            } else if let receipt {
-                Group {
-                    if receipt { Text("Read ").fontWeight(.semibold) + Text(message.date.formatted(date: .omitted, time: .shortened)) }
-                    else { Text("Delivered").fontWeight(.semibold) }
-                }
-                .font(size: 12, relativeTo: .caption).foregroundStyle(.secondary)
-                .padding(.trailing, 4)
-                .contentTransition(.opacity)
-                .animation(.snappy, value: receipt)
             }
             }
             .padding(.top, 2)   // 6 under the bubble
@@ -2153,19 +1970,16 @@ private struct Row: View {
         // Behind the row rather than its contentShape, which would cut off the replies' hitSlop below it.
         .background { Color.clear.contentShape(.rect) }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { rowWidth = $0 }
-        .background { if !mine { LeftRowMarker() } }
         .simultaneousGesture(
-            canAnswer ? DragGesture(minimumDistance: 20)
+            DragGesture(minimumDistance: 20)
                 .updating($dragging) { _, d, _ in d = true }
                 .onChanged { g in
                     let t = g.translation
                     // Locked on the first move, so a drag that drifts diagonally keeps doing one thing.
                     if sideways == nil {
-                        // The left fifth of a left-aligned row is the drawer swipe's (see LeftRowMarker).
-                        // And only on the message: the empty side of the row is the thread's, not a reply.
-                        let x0 = g.startLocation.x
-                        let onBubble = !mine || x0 >= rowWidth - bubbleWidth - 8   // Otto's side keeps the whole row: a short bubble sits inside the drawer swipe's fifth
-                        sideways = t.width > 0 && t.width > abs(t.height) * 1.5 && onBubble && (mine || x0 >= rowWidth / 5)
+                        // Only on the message: the empty side of one of yours is the thread's, not a reply.
+                        let onBubble = !mine || g.startLocation.x >= rowWidth - bubbleWidth - 8
+                        sideways = t.width > 0 && t.width > abs(t.height) * 1.5 && onBubble
                         if sideways == true { onSwiping(true) }
                     }
                     guard sideways == true else { return }
@@ -2180,7 +1994,7 @@ private struct Row: View {
                         reply()
                     }
                     settle()
-                } : nil
+                }
         )
         // A drag the system took away (the menu opening, a call) never ends: put the row back anyway.
         .onChange(of: dragging) { _, on in if !on { settle() } }
@@ -2237,12 +2051,31 @@ private struct SendTime: ViewModifier {
     }
 }
 
+/// Asks the Mac for what's been typed in search, and shows a match from further back than the thread goes. (Its own
+/// modifier: ChatView's chain is at the type-checker's limit.)
+private struct OlderMatch: ViewModifier {
+    @Binding var message: Message?
+    let words: String
+    let search: () async -> Void
+    func body(content: Content) -> some View {
+        content
+            .task(id: words) { await search() }
+            .sheet(item: $message) { m in
+                NavigationStack {
+                    MessagePage(message: m)
+                        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { message = nil } } }
+                }
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+            }
+    }
+}
+
 /// A reply landing and a job merging, as beats for the header's face and a tap you feel. A reply buzzes once,
 /// softly; a catch-up that lands several at once, the first history, or a second bubble right behind the
 /// first are no news. A send of yours that doesn't go through is a moment's failed look, no hop and no buzz.
 private struct Beats: ViewModifier {
-    let thread: any ChatThread
-    let jobs: JobStore
+    let store: OttoStore
     @Binding var hops: Int
     @Binding var joys: Int
     @Binding var fails: Int
@@ -2253,75 +2086,22 @@ private struct Beats: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .onChange(of: thread.messages.count) { old, new in
-                guard thread.animated, new == old + 1, thread.messages.last?.from == .otto,
+            .onChange(of: store.messages.count) { old, new in
+                guard store.animated, new == old + 1, store.messages.last?.from == .otto,
                       Date.now.timeIntervalSince(lastHop) > 0.8 else { return }
                 lastHop = .now
                 hops += 1
             }
             // Only a job seen before as something else: the first list, full of old merges, is no news either.
-            .onChange(of: jobs.byID) { old, new in
+            .onChange(of: store.jobs.byID) { old, new in
                 if new.contains(where: { id, job in job.state == "merged" && old[id].map { $0.state != "merged" } == true }) { joys += 1 }
             }
-            .onChange(of: thread.messages.count { $0.from == .me && $0.failed == true }) { old, new in
+            .onChange(of: store.messages.count { $0.from == .me && $0.failed == true }) { old, new in
                 if settled, new > old { fails += 1 }
             }
             .task { try? await Task.sleep(for: .seconds(1)); settled = true }
             .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.6), trigger: hops)
             .sensoryFeedback(.success, trigger: joys)
-    }
-}
-
-/// Clears a conversation's unread dot on every device, and fetches a pip thread's history.
-private struct ThreadSeen: ViewModifier {
-    let pips: PipStore
-    let thread: any ChatThread
-    let loaded: @MainActor () async -> Void
-    func body(content: Content) -> some View {
-        content
-            .task {
-                guard pips.active else { return }
-                pips.visible = thread.conversationID
-                pips.markRead(thread.conversationID)
-                await (thread as? PipThread)?.load()
-                await loaded()
-            }
-            .onDisappear { if pips.visible == thread.conversationID { pips.visible = nil } }
-    }
-}
-
-/// A group's bubble: the sender's name above it and a small face beside its run's last one.
-private struct GroupChrome<Content: View>: View {
-    let on: Bool
-    let author: String
-    let member: PipMember?
-    let showName: Bool
-    let showFace: Bool
-    @ViewBuilder let content: () -> Content
-
-    var body: some View {
-        if on {
-            let otto = author == "otto"
-            HStack(alignment: .bottom, spacing: 8) {
-                Group {
-                    if showFace, let member {
-                        FaceView(look: member.look.with(.rest), size: 34).frame(width: 34, height: 34)
-                    } else {
-                        Color.clear.frame(height: 1)
-                    }
-                }
-                .frame(width: 40)
-                .padding(.bottom, -2)
-                VStack(alignment: .leading, spacing: 3) {
-                    if showName, let member {
-                        Text(member.name).font(size: 11, relativeTo: .caption2).foregroundStyle(.secondary).padding(.leading, 14)
-                    }
-                    content()
-                }
-            }
-        } else {
-            content()
-        }
     }
 }
 
@@ -2909,7 +2689,7 @@ private struct SpokenActions: ViewModifier {
                     .compactMap { $0 }.joined(separator: ", "))
                 .accessibilityAction(named: "Reply", reply)
                 .accessibilityActions {
-                    if message.from == .otto && !message.isConversation {
+                    if message.from == .otto {
                         ForEach(Row.tapbacks, id: \.self) { e in
                             let name = Row.tapbackNames[e] ?? e
                             Button(message.reaction == e ? "Remove \(name)" : name) { react(e) }
@@ -3841,19 +3621,13 @@ private struct ScreenGlow: View {
 /// drag-to-dismiss — SwiftUI's keyboard safe area jumps there instead.
 struct ChatScreen: UIViewControllerRepresentable {
     let store: OttoStore
-    /// Otto's own when nil.
-    var thread: (any ChatThread)? = nil
-    var onDrawer: (() -> Void)? = nil
-    /// The swipe that pulls the drawer out, from the left edge (or a left-aligned message's left fifth).
-    /// Read once, when the dock is made: reach changing state through what it captures, not by value.
-    var onPan: ((UIPanGestureRecognizer) -> Void)? = nil
     func makeUIViewController(context: Context) -> KeyboardDock {
-        KeyboardDock(store: store, thread: thread ?? store, onDrawer: onDrawer, onPan: onPan)
+        KeyboardDock(store: store)
     }
     func updateUIViewController(_ vc: KeyboardDock, context: Context) {}
 }
 
-final class KeyboardDock: UIViewController, UIGestureRecognizerDelegate {
+final class KeyboardDock: UIViewController {
     private let thread: UIHostingController<AnyView>
     private let composer: UIHostingController<AnyView>
     private let glow: UIHostingController<AnyView>
@@ -3866,16 +3640,14 @@ final class KeyboardDock: UIViewController, UIGestureRecognizerDelegate {
     private var lastSink: CGFloat = 12
     /// The composer's height changed since the last layout: told to the scroller with the cover it makes.
     private var resized = false
-    private let onPan: ((UIPanGestureRecognizer) -> Void)?
 
-    init(store: OttoStore, thread chat: any ChatThread, onDrawer: (() -> Void)? = nil, onPan: ((UIPanGestureRecognizer) -> Void)? = nil) {
+    init(store: OttoStore) {
         let ui = ComposerUI()
         self.ui = ui
-        self.onPan = onPan
         let scroller = ThreadScroller()
         self.scroller = scroller
-        thread = UIHostingController(rootView: AnyView(ChatView(ui: ui, thread: chat, onDrawer: onDrawer, scroller: scroller).environment(store)))
-        composer = UIHostingController(rootView: AnyView(Composer(ui: ui, thread: chat).environment(store)))
+        thread = UIHostingController(rootView: AnyView(ChatView(ui: ui, scroller: scroller).environment(store)))
+        composer = UIHostingController(rootView: AnyView(Composer(ui: ui).environment(store)))
         glow = UIHostingController(rootView: AnyView(ScreenGlow(ui: ui)))
         super.init(nibName: nil, bundle: nil)
     }
@@ -3903,11 +3675,6 @@ final class KeyboardDock: UIViewController, UIGestureRecognizerDelegate {
             host.didMove(toParent: self)
         }
         glow.view.isUserInteractionEnabled = false   // touches go through to the thread
-        if onPan != nil {
-            let pan = UIPanGestureRecognizer(target: self, action: #selector(panned))
-            pan.delegate = self
-            view.addGestureRecognizer(pan)
-        }
         glow.safeAreaRegions = []                    // down to the real screen edge
         // Measured at the real width (intrinsic size measures unconstrained, so a long
         // draft never wrapped and the box stayed one line tall).
@@ -3930,23 +3697,6 @@ final class KeyboardDock: UIViewController, UIGestureRecognizerDelegate {
             composer.view.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
             composerHeight,
         ])
-    }
-
-    @objc private func panned(_ g: UIPanGestureRecognizer) { onPan?(g) }
-
-    /// Rightward, and from the screen's left edge or the left fifth of a left-aligned message: anywhere
-    /// else a swipe across a row means "reply" (see LeftRowMarker).
-    func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
-        guard let pan = g as? UIPanGestureRecognizer else { return true }
-        let v = pan.velocity(in: nil), start = pan.location(in: nil).x - pan.translation(in: nil).x
-        guard v.x > abs(v.y) else { return false }
-        return start < 24 || LeftRowMarkerView.startsBack(at: CGPoint(x: start, y: pan.location(in: nil).y))
-    }
-
-    /// The thread's scrolling waits the moment it takes this to decide. Only scrolling: long presses
-    /// (a message's menu) must not wait on a pan that never moves.
-    func gestureRecognizer(_ g: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
-        other.view is UIScrollView && other is UIPanGestureRecognizer
     }
 
     /// The thread scrolls under the composer (the glass needs something behind it), so

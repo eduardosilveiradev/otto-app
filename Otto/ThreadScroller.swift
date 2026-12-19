@@ -742,7 +742,7 @@ private final class TouchWatcher: UIGestureRecognizer {
     }
     #endif
 
-    /// Leftward and mostly sideways, decided on the first move (the drawer's swipe and a reply swipe go right).
+    /// Leftward and mostly sideways, decided on the first move (a reply swipe goes right).
     func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
         guard let pan = g as? UIPanGestureRecognizer else { return false }
         let v = pan.velocity(in: pan.view)
@@ -883,7 +883,7 @@ struct ThreadScrollContainer<Content: View>: UIViewControllerRepresentable {
         }
         required init?(coder: NSCoder) { fatalError() }
         /// A view of its own with the scroller's inside it, not the scroller's as its view: SwiftUI can make a second
-        /// container for the same thread before it lets go of the first (opening a pip's or a group's thread did), and
+        /// container for the same thread before it lets go of the first, and
         /// a view belongs to one controller at most (UIKit raised, and the app went down).
         override func loadView() { view = UIView() }
         override func viewDidLoad() {

@@ -18,7 +18,7 @@ enum ReminderPlan {
     static func identifier(_ id: String) -> String { prefix + id }
 
     /// Everything still to come gets (re)scheduled, which also replaces a moved time or new text; ours that
-    /// left the set are removed. Other notifications (Otto's messages, pips) are never touched.
+    /// left the set are removed. Other notifications (Otto's messages) are never touched.
     static func plan(_ items: [ReminderItem], pending: [String: Date], now: Date, date: (String) -> Date?)
         -> (add: [(id: String, date: Date, text: String)], remove: [String]) {
         let add = items.compactMap { i -> (id: String, date: Date, text: String)? in
