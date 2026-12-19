@@ -17,7 +17,7 @@ extension DashHealth {
 
     private static func mean(_ v: [Double]) -> Int? { v.isEmpty ? nil : Int((v.reduce(0, +) / Double(v.count)).rounded()) }
     var usualSteps: Int? { Self.mean(earlier.compactMap { $0.steps.map(Double.init) }) }
-    var usualScore: Int? { Self.mean(earlier.compactMap { $0.sleepScore.map(Double.init) }) }
+    var usualScore: Int? { Self.mean(earlier.compactMap(\.sleepScore)) }
 
     var nightAverage: Int? { Self.mean(days.compactMap { $0.sleepHours.map { $0 * 60 } }) }
     /// Today's steps over the goal: past 1 once it's reached, 0 when there's no goal.
@@ -68,7 +68,7 @@ extension DashHealth {
         }
         let title = stale ? "Body battery was \(word.lowercased())" : "Body battery is \(word.lowercased())"
         let now = stale ? "was at \(b.now) when the watch last synced" : "is at \(b.now) now"
-        guard let high = b.high, high > b.now else { return HealthNote(title: title, text: "It \(now).") }
+        guard let high = b.high.map({ Int($0.rounded()) }), high > b.now else { return HealthNote(title: title, text: "It \(now).") }
         return HealthNote(title: title, text: "It peaked at \(high)\(b.highAt.map { " at \($0)" } ?? "") and \(now).")
     }
 
@@ -92,7 +92,7 @@ extension DashHealth {
         guard let r = today.restingHr else {
             return HealthNote(title: "No resting heart rate", text: "The watch hasn’t sent one.")
         }
-        guard let usual = today.restingHr7d else { return HealthNote(title: "Resting heart rate", text: "\(r) bpm. There’s no 7-day average yet.") }
+        guard let usual = today.restingHr7d.map({ Int($0.rounded()) }) else { return HealthNote(title: "Resting heart rate", text: "\(r) bpm. There’s no 7-day average yet.") }
         let d = r - usual
         // A beat or two either way is how it always moves.
         return HealthNote(title: "Resting heart rate is \(abs(d) <= 2 ? "steady" : d > 0 ? "up" : "down")",

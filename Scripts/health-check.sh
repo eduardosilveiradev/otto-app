@@ -66,6 +66,19 @@ assert(l.stepShare == 0 && l.usualSteps == nil && l.nightAverage == nil && l.bea
 let old = live.replacingOccurrences(of: #""heartRate":[],"#, with: "").replacingOccurrences(of: #","high":40,"highAt":null,"low":12"#, with: "")
 let o = try! JSONDecoder().decode(DashHealth.self, from: Data(old.utf8))
 expect(o.batteryNote, "Body battery was very low", "It was at 20 when the watch last synced.")
+// Garmin's own averages and ranges aren't rounded on the way: still a page, rounded where they're shown.
+let frac = live.replacingOccurrences(of: #""high":40,"highAt":null,"low":12"#, with: #""high":40.6,"highAt":null,"low":11.5"#)
+    .replacingOccurrences(of: #""restingHr":null,"restingHr7d":null"#, with: #""restingHr":60,"restingHr7d":56.4"#)
+    .replacingOccurrences(of: #""date":"2026-11-21","sleepHours":null,"sleepScore":null,"steps":null,"bodyBattery":null"#, with: #""date":"2026-11-21","sleepHours":7.5,"sleepScore":61.5,"steps":9000,"bodyBattery":[8.5,71.2]"#)
+let f = try! JSONDecoder().decode(DashHealth.self, from: Data(frac.utf8))
+expect(f.heartNote, "Resting heart rate is up", "60 bpm, 4 above your 7-day average of 56.")
+expect(f.batteryNote, "Body battery was very low", "It peaked at 41 and was at 20 when the watch last synced.")
+expect(f.sleepNote, "6h 40m asleep", "You slept about 50m less than the night before.")
+assert(f.usualScore == 62 && f.days[12].bodyBattery! == [8.5, 71.2])
+// The goal reached, and passed.
+let past = String(decoding: MockDash.data("health")!, as: UTF8.self).replacingOccurrences(of: #""steps":3540,"stepGoal""#, with: #""steps":9540,"stepGoal""#)
+let g = try! JSONDecoder().decode(DashHealth.self, from: Data(past.utf8))
+if !worst { assert(g.stepsNote.title == "Step goal reached" && g.stepShare > 1.27 && g.stepShare < 1.28) }
 print("health ok\(worst ? " (worst)" : "")")
 SWIFT
 } > "$D/check.swift"

@@ -169,7 +169,7 @@ private struct SummaryPage: View {
                     }
                 default:
                     top("Resting heart rate", t.restingHr.map { "\($0) bpm" } ?? "No reading", nil) {
-                        Image(systemName: "heart.fill").font(.system(size: 60)).foregroundStyle(Color.healthHeartShape.opacity(t.restingHr == nil ? 0.25 : 1))
+                        Image(systemName: "heart.fill").font(.system(size: 44)).foregroundStyle(Color.healthHeartShape.opacity(t.restingHr == nil ? 0.25 : 1))
                     }
                 }
                 if words {
@@ -245,14 +245,14 @@ private struct BatteryPage: View {
         Hero(note: h.batteryNote) { ArcDial(battery: b, width: 43, number: 78).frame(maxWidth: 336) }
         if let b, b.high != nil || b.low != nil {
             Stats(color: .healthBattery, stats: [
-                b.high.map { Stat("Highest", "\($0)", b.highAt.map { "at \($0)" }) },
-                b.low.map { Stat("Lowest", "\($0)") },
+                b.high.map { Stat("Highest", "\(Int($0.rounded()))", b.highAt.map { "at \($0)" }) },
+                b.low.map { Stat("Lowest", "\(Int($0.rounded()))") },
             ])
         }
         DayBars(title: "Last 14 days", color: .healthBattery, days: h.days,
-                value: { d in d.bodyBattery.flatMap { $0.count == 2 && $0[0] <= $0[1] ? Double($0[0])...Double($0[1]) : nil } },
+                value: { d in d.bodyBattery.flatMap { $0.count == 2 && $0[0] <= $0[1] ? $0[0]...$0[1] : nil } },
                 resting: ("Each day", "Lowest to highest"), top: 100,
-                format: { "\(Int($0.lowerBound)) to \(Int($0.upperBound))" }, tick: { "\(Int($0))" })
+                format: { "\(Int($0.lowerBound.rounded())) to \(Int($0.upperBound.rounded()))" }, tick: { "\(Int($0))" })
     }
 }
 
@@ -420,10 +420,10 @@ private struct ArcDial: View {
 
     var body: some View {
         ZStack {
-            Arc(from: 0, to: 1, width: width).stroke(Color(.systemGray4), style: line)
+            Arc(from: 0, to: 1, width: width).stroke(Color.primary.opacity(0.16), style: line)
             if let b = battery {
-                Arc(from: share(b.low ?? b.now), to: share(b.high ?? b.now), width: width).stroke(Color.healthBatteryRange, style: line)
-                Arc(from: share(b.now), to: share(b.now) + 0.0001, width: width)
+                Arc(from: share(b.low ?? Double(b.now)), to: share(b.high ?? Double(b.now)), width: width).stroke(Color.healthBatteryRange, style: line)
+                Arc(from: share(Double(b.now)), to: share(Double(b.now)) + 0.0001, width: width)
                     .stroke(Color.healthBattery, style: StrokeStyle(lineWidth: width * 0.62, lineCap: .round))
             }
         }
@@ -437,7 +437,7 @@ private struct ArcDial: View {
     }
 
     private var line: StrokeStyle { StrokeStyle(lineWidth: width, lineCap: .round) }
-    private func share(_ v: Int) -> Double { Double(min(max(v, 0), 100)) / 100 }
+    private func share(_ v: Double) -> Double { min(max(v, 0), 100) / 100 }
 
     /// Part of an arc that stops 12° short of level at each end, as Apple's does.
     struct Arc: Shape {

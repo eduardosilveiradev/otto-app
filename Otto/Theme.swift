@@ -131,12 +131,12 @@ extension Color {
     static let healthSteps = pair(dark: 0x86E01E, light: 0x2A7F00)
     static let healthHeart = pair(dark: 0xFF6C88, light: 0xD81041)
     /// The big ring and the big heart, brighter than text can be.
-    static let healthStepsRing = pair(dark: 0x86E01E, light: 0x35A200)
+    static let healthStepsRing = pair(dark: 0x86E01E, light: 0x339D00)
     static let healthHeartShape = pair(dark: 0xFF4A6B, light: 0xFF335A)
     /// Where body battery has been today, between the dot and the grey track.
     static let healthBatteryRange = pair(dark: 0x35699F, light: 0xA6C8F0)
     /// The chip of the page you're on.
-    static let healthChip = pair(dark: 0x48484A, light: 0xFFFFFF)
+    static let healthChip = pair(dark: 0x3A3A3C, light: 0xFFFFFF)
     static let sleepDeep = pair(dark: 0xA78BFF, light: 0x3735A3)
     static let sleepLight = pair(dark: 0x4FA0FF, light: 0x0068E0)
     static let sleepREM = pair(dark: 0x5CC6F2, light: 0x08749F)
