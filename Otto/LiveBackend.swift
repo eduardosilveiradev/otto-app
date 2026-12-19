@@ -77,6 +77,7 @@ import Foundation
 ///                   (a talk turn's, saved over the stream) is answered and not taken in twice
 ///   POST <server>/app/ask     {"id","text","via":"siri"|"here","place"?} -> {"reply"?:{"id","text","buttons"}}  (Siri; waits for Otto's first reply)
 ///   POST <server>/app/photo?snap=1&id=<uuid>  JPEG body -> the same answer, for the Snap intent
+///   GET  <server>/app/history/search?q=  {"matches":[rows as above]}, from the whole thread, newest first, 20 at most; 404 on an older server
 ///   POST <server>/app/health  JSON {notifications, backgroundRefresh, keepAwake, shareConfigured, lastRefresh?, build, version, ios, reason} -> 204
 ///   GET  <server>/app/pins      {"pins":[…]} as the frame; POST /app/pins {"id"} pins a message (404: history has no such id),
 ///                   POST /app/pins/unpin {"id"} unpins it; both answer {"pins"} and send every app the frame
@@ -242,6 +243,12 @@ final class LiveBackend: OttoBackend {
         return rows.filter { $0.dir != "in" || $0.id != nil || $0.kind == "terminal" }.map(Self.message) + gone
     }
 
+    func searchHistory(_ words: String) async -> [Message]? {
+        struct Found: Decodable { let matches: [WireHistory] }
+        guard let (data, _) = await fetch("app/history/search", query: [URLQueryItem(name: "q", value: words)]),
+              let found = try? JSONDecoder().decode(Found.self, from: data) else { return nil }
+        return found.matches.map(Self.message).filter { $0.patch == nil }
+    }
     /// One /app/history row as a message; a pin's copy is one of these too.
     private static func message(_ r: WireHistory) -> Message {
         var m = r.kind == "terminal" ? terminal(r.text, ts: r.ts)
@@ -900,7 +907,8 @@ final class LiveBackend: OttoBackend {
     /// A 200's body and response, for the one read that needs a header (history's X-Otto-Deleted).
     private func fetch(_ path: String, background: Bool = false, query: [URLQueryItem] = []) async -> (Data, HTTPURLResponse)? {
         var c = URLComponents(url: base.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
-        if !query.isEmpty { c.queryItems = query }
+        // A plus goes as %2B: URLComponents leaves it, and the server reads it as a space ("C++").
+        if !query.isEmpty { c.queryItems = query; c.percentEncodedQuery = c.percentEncodedQuery?.replacing("+", with: "%2B") }
         var req = URLRequest(url: c.url!, timeoutInterval: 15)   // history and the brief at launch wait on this: not the default minute
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         if background { req.setValue("1", forHTTPHeaderField: "X-Otto-Background") }

@@ -112,18 +112,33 @@ struct ChatView: View {
     @State private var query = ""
     @FocusState private var searchFocused: Bool
     /// The server's newest 500 that are older than anything in this thread: fetched once a search,
-    /// kept until it closes. Nil until they land. `/app/history` has no query, so this is as far back as search reaches.
+    /// kept until it closes. Nil until they land.
     @State private var older: [Message]?
     @State private var olderFailed = false
     /// The Mac sent as many as were asked for, so there may be older ones search can't see: the results say so.
     @State private var olderCapped = false
     private static let searchReach = 500
+    /// What the Mac found in the whole thread for `words`; `rows` nil when it can't search (an older one, or out of
+    /// reach), and then the newest 500 are as far back as search goes.
+    @State private var found: (words: String, rows: [Message]?)?
+    /// A match from further back than the thread goes, on a page of its own.
+    @State private var olderHit: Message?
     @State private var fetching: Task<Void, Never>?
     private var searchWords: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var showingResults: Bool { ui.searching && !searchWords.isEmpty }
     private var hits: [Message] {
         let words = searchWords
-        return ((older ?? []) + store.messages).filter { $0.patch == nil && ThreadSearch.matches($0.text, words) }
+        let here = ((older ?? []) + store.messages).filter { $0.patch == nil && ThreadSearch.matches($0.text, words) }
+        return ThreadSearch.merged(here, mac?.rows ?? [])
+    }
+    /// The Mac's answer to the words in the field now; nil while it's still looking.
+    private var mac: (words: String, rows: [Message]?)? { found?.words == searchWords ? found : nil }
+    private func searchMac() async {
+        let words = searchWords
+        guard !words.isEmpty else { return }
+        do { try await Task.sleep(for: .milliseconds(250)) } catch { return }   // not on every keystroke
+        let rows = await store.backend.searchHistory(words)
+        if !Task.isCancelled { found = (words, rows) }
     }
 
     private func openSearch() {
@@ -133,7 +148,7 @@ struct ChatView: View {
     }
     private func closeSearch(animated: Bool = true) {
         fetching?.cancel()
-        fetching = nil; older = nil; olderFailed = false; olderCapped = false; query = ""
+        fetching = nil; older = nil; olderFailed = false; olderCapped = false; found = nil; query = ""
         let motion: Animation? = still ? .easeOut(duration: 0.2) : .snappy
         withAnimation(animated ? motion : nil) { ui.searching = false }
     }
@@ -150,10 +165,11 @@ struct ChatView: View {
     }
     /// A tapped result, in the thread. One from the server's history goes in first, with everything
     /// after it so the thread stays whole, and the ten before it, for context and so it can sit mid-screen.
+    /// One from further back than that opens by itself, over the results: the thread would have a hole under it.
     private func show(_ m: Message) {
         if let older, let i = older.firstIndex(where: { $0.id == m.id }) {
             store.messages.insert(contentsOf: older[max(0, i - 10)...], at: 0)
-        }
+        } else if !store.messages.contains(where: { $0.id == m.id }) { olderHit = m; return }
         closeSearch(animated: false)
         jump(to: m.id)
     }
@@ -208,8 +224,10 @@ struct ChatView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .overlay {
             if showingResults {
-                SearchResults(hits: hits, query: searchWords, loading: older == nil && !olderFailed, failed: olderFailed,
-                              reach: olderCapped ? (older?.count ?? 0) + store.messages.count : nil,
+                SearchResults(hits: hits, query: searchWords, loading: mac == nil || (older == nil && !olderFailed),
+                              failed: olderFailed && mac?.rows == nil,
+                              reach: olderCapped && mac?.rows == nil ? (older?.count ?? 0) + store.messages.count : nil,
+                              full: (mac?.rows?.count ?? 0) >= ThreadSearch.most,
                               bottomInset: ui.bottomInset,
                               who: { $0.from == .otto ? "Otto" : "You" },
                               retry: fetchOlder, open: show, close: { closeSearch() })
@@ -220,6 +238,7 @@ struct ChatView: View {
         .onChange(of: searchWords) {
             if !searchWords.isEmpty, fetching == nil { fetchOlder() }
         }
+        .modifier(OlderMatch(message: $olderHit, words: searchWords, search: searchMac))
         .background(Color(.systemBackground))
         .safeAreaBar(edge: .top, spacing: 0) {
             ottoTop
@@ -2028,6 +2047,26 @@ private struct SendTime: ViewModifier {
                         .offset(x: reveal.width - x)
                         .accessibilityHidden(true)   // the bubble's label says it
                 }
+            }
+    }
+}
+
+/// Asks the Mac for what's been typed in search, and shows a match from further back than the thread goes. (Its own
+/// modifier: ChatView's chain is at the type-checker's limit.)
+private struct OlderMatch: ViewModifier {
+    @Binding var message: Message?
+    let words: String
+    let search: () async -> Void
+    func body(content: Content) -> some View {
+        content
+            .task(id: words) { await search() }
+            .sheet(item: $message) { m in
+                NavigationStack {
+                    MessagePage(message: m)
+                        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { message = nil } } }
+                }
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
             }
     }
 }

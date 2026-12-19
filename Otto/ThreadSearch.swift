@@ -68,6 +68,21 @@ struct SearchBar: View {
     }
 }
 
+extension ThreadSearch {
+    /// How many matches the Mac hands over at most: with that many, there may be older ones it left out.
+    static let most = 20
+
+    /// `here`, with what the Mac found besides, in date order. A row is the same message when its id is, or, for one
+    /// kept from before ids came with it, when its words and its time are.
+    static func merged(_ here: [Message], _ found: [Message]) -> [Message] {
+        let ids = Set(here.map(\.wireID))
+        let more = found.filter { f in
+            !ids.contains(f.wireID) && !here.contains { $0.from == f.from && $0.text == f.text && abs($0.date.timeIntervalSince(f.date)) < 2 }
+        }
+        return more.isEmpty ? here : (here + more).sorted { $0.date < $1.date }
+    }
+}
+
 /// The messages that match, in thread order with the newest at the bottom, each under its date.
 /// A tap goes to it in the thread.
 struct SearchResults: View {
@@ -76,9 +91,11 @@ struct SearchResults: View {
     /// The older history is still on its way, or didn't come.
     let loading: Bool
     let failed: Bool
-    /// How many messages were searched, when that isn't all of them (the Mac hands over its newest 500 at
-    /// most): "no results" then says how far back it looked instead of sounding final.
+    /// How many messages were searched, when that isn't all of them (a Mac that can't search its history hands
+    /// over the newest 500): "no results" then says how far back it looked instead of sounding final.
     var reach: Int? = nil
+    /// The Mac searched everything, and stopped at its newest matches.
+    var full = false
     /// What the composer and keyboard cover.
     let bottomInset: CGFloat
     /// Who wrote it, for VoiceOver.
@@ -106,6 +123,9 @@ struct SearchResults: View {
                         if loading { searchingOlder } else if failed { couldntLoad }
                         else if let reach {
                             Text("From your newest \(reach) messages. Search doesn’t reach further back yet.")
+                                .font(size: 13, relativeTo: .footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                        } else if full {
+                            Text("These are the newest matches. Add a word to find older ones.")
                                 .font(size: 13, relativeTo: .footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
                         }
                         ForEach(hits) { m in

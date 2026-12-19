@@ -309,6 +309,9 @@ protocol OttoBackend: AnyObject {
     /// The newest `limit` messages of the thread on the server, or with `since`, every one after it.
     /// Nil when the server couldn't be reached or answered with an error.
     func history(background: Bool, limit: Int, since: Date?) async -> [Message]?
+    /// The messages that hold `words`, from the whole thread on the server: newest first, ThreadSearch.most at most.
+    /// Nil when it couldn't be reached, or is too old to search.
+    func searchHistory(_ words: String) async -> [Message]?
     /// True once the server has the message; false means try again later.
     func send(_ text: String, id: String, replyTo: String?, shared: Bool) async -> Bool
     /// Same contract as `send`, for a button tap under its bubble's id.
@@ -396,6 +399,7 @@ extension OttoBackend {
     var notifies: AsyncStream<(String, String)> { AsyncStream { _ in } }
     var openTodoLists: AsyncStream<[TodoItem]> { AsyncStream { _ in } }
     var browserTiles: AsyncStream<BrowserTile?> { AsyncStream { _ in } }
+    func searchHistory(_ words: String) async -> [Message]? { nil }
     func release() async -> Release? { nil }
     func snooze(_ change: SnoozeChange?) async -> Snooze? { nil }
     func setLoop(_ id: String, done: Bool) async -> Bool { !isLive }
@@ -565,6 +569,17 @@ final class MockBackend: OttoBackend {
     func history(background: Bool, limit: Int, since: Date?) async -> [Message]? {
         return []
     }
+    #if DEBUG
+    /// `-olderMatches <n>`: the Mac found that many further back, a week apart, a few months ago.
+    func searchHistory(_ words: String) async -> [Message]? {
+        let n = UserDefaults.standard.integer(forKey: "olderMatches")
+        guard n > 0 else { return nil }
+        return (0..<n).map { i in
+            Message(from: i % 2 == 0 ? .otto : .me, text: i % 2 == 0 ? "The \(words) is booked for the week after. I’ve put it in your calendar." : "Can you move the \(words) again?",
+                    date: .now.addingTimeInterval(-86_400 * Double(120 + 7 * i)), serverID: "older-\(i)")
+        }
+    }
+    #endif
 
     func send(_ text: String, id: String, replyTo: String?, shared: Bool) async -> Bool {
         Task {

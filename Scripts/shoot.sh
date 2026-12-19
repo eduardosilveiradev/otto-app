@@ -267,6 +267,9 @@ shot call web-call-failed 25 "Web call that couldn't connect" $B -demoThread -ca
 shot search pulled-open 6 "Search bar pulled down, keyboard up" $B -demoThread -searchFocus -search ""
 shot search results 6 "Matches for a word" $B -demoThread -search tuesday
 shot search results-typing 6 "Matches while typing" $B -demoThread -searchFocus -search boiler
+shot search older 7 "Matches from further back than the thread, found by the Mac, above the thread's own" $B -demoThread -search boiler -olderMatches 3
+shot search older-full 7 "The Mac's newest 20 matches: a line over the oldest says to add a word" $B -demoThread -search boiler -olderMatches 20
+shot search older-page 9 "One from further back tapped: the whole message on its own page" $B -demoThread -search boiler -olderMatches 3 -searchJump
 shot search no-results 6 "Nothing matches" $B -demoThread -search unicorno
 shot search jumped 9 "Tapped a match: thread scrolled to it, lit up" $B -actionsLab -farQuote -search boiler -searchJump
 
