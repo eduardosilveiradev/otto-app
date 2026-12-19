@@ -144,17 +144,11 @@ struct Message: Identifiable, Codable, Equatable {
     /// Only from history: not a message but an "edit", "reaction" or "delete" for one older than the page,
     /// applied to the message it names and never shown on its own.
     var patch: String? = nil
-    /// Who wrote it, in a conversation: "otto" or a pip id. Nil in Otto's own transport.
-    var pip: String? = nil
-    /// A handoff line: tap for what was said.
-    var handoffID: String? = nil
-    /// A "made" or "added" line: tap for that pip.
-    var pipRef: String? = nil
-    /// Otto's link to a group it made.
-    var groupLink: GroupLink? = nil
 
     /// The id both ends use for this message.
     var wireID: String { serverID ?? id.uuidString }
+    /// A server id as `wireID` spells it: a UUID's case isn't significant, but string compares are.
+    static func wire(_ id: String) -> String { UUID(uuidString: id)?.uuidString ?? id }
 }
 
 extension [Message] {
@@ -348,10 +342,6 @@ protocol OttoBackend: AnyObject {
     func gate() async -> GateReply?
     /// The passport page (`/app/stamps`); nil when the Mac didn't answer.
     func stamps() async -> StampsReply?
-    /// Pips and groups: the new `conversation_*`, `pip_*`, `handoff_*` and `group_link` frames.
-    var conversationEvents: AsyncStream<ConversationEvent> { get }
-    /// One call to the pips API (docs/pips-api.md in otto-core): its status and body, or nil with no answer.
-    func pipRequest(_ method: String, _ path: String, query: [URLQueryItem], body: Data?) async -> PipResponse?
     /// Coding jobs, whole each time (the socket's "jobs" frame).
     var jobLists: AsyncStream<[CodeJob]> { get }
     /// GET /app/jobs; nil when the Mac didn't answer or has no such route.
@@ -398,8 +388,6 @@ enum PinOutcome {
     case failed
 }
 
-struct PipResponse { let status: Int; let data: Data }
-
 extension OttoBackend {
     var desktopSync: DesktopSync? { nil }
     var voices: AsyncStream<(String, RemoteFile?)> { AsyncStream { _ in } }
@@ -433,7 +421,6 @@ extension OttoBackend {
     func holdBrowser(_ hold: Bool) async -> Bool { !isLive }   // sample data: there's no page to hold, so it just plays along
     func browserInput(_ input: BrowserInput) async -> Bool { !isLive }
     func wallet(_ fields: [String: String], id: String) async -> Bool { true }
-    var conversationEvents: AsyncStream<ConversationEvent> { AsyncStream { _ in } }
     var jobLists: AsyncStream<[CodeJob]> { AsyncStream { _ in } }
     func jobs() async -> [CodeJob]? { nil }
     var helperLists: AsyncStream<[Helper]> { AsyncStream { _ in } }
@@ -443,7 +430,6 @@ extension OttoBackend {
     var ringPhones: AsyncStream<RingPhone?> { AsyncStream { _ in } }
     func ringPhone(_ on: Bool) async -> RingOutcome { .unknown }
     func jobAction(_ verb: JobVerb, id: String, text: String?) async -> JobOutcome { .failed(String(localized: "This is sample data: there’s no Mac to tell.")) }
-    func pipRequest(_ method: String, _ path: String, query: [URLQueryItem], body: Data?) async -> PipResponse? { nil }
 }
 
 /// One switch on the Mac's settings page; `section` is otto, recurring or connectors.
@@ -546,11 +532,6 @@ final class MockBackend: OttoBackend {
             put(Int16(200 * (0.2 + 0.8 * abs(sin(t * 1.9 + phase) * sin(t * 0.43 + phase * 2))) * sin(Double(i) * 0.17)))
         }
         return d
-    }
-    #endif
-    #if DEBUG
-    func pipRequest(_ method: String, _ path: String, query: [URLQueryItem], body: Data?) async -> PipResponse? {
-        PipFixture.respond(method, path, query: query, body: body)
     }
     #endif
 

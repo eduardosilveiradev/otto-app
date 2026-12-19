@@ -322,7 +322,7 @@ extension OttoStore {
         let args = ProcessInfo.processInfo.arguments
         guard let i = args.firstIndex(of: "-pins"), i + 1 < args.count else { return }
         let kind = args[i + 1]
-        let shown = messages.filter { $0.call == nil && $0.from != .terminal && !$0.isConversation && $0.pending != true }
+        let shown = messages.filter { $0.call == nil && $0.from != .terminal && $0.pending != true }
         func pin(_ m: Message, _ minutesAgo: Double) -> Pin { Pin(id: m.wireID, pinnedAt: .now.addingTimeInterval(-minutesAgo * 60), message: m) }
         func gone(_ m: Message, _ id: String) -> Message { var m = m; m.serverID = id; m.date = .now.addingTimeInterval(-9 * 86_400); return m }
         switch kind {

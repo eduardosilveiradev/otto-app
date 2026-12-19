@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Otto's contact photo everywhere he appears: the same 3D orange face as the conversations list and
-/// the thread's header. Typing shows as working, sleeping as asleep, talking to it as listening; a reply landing
+/// Otto's contact photo everywhere he appears: the same 3D orange face as the thread's
+/// header. Typing shows as working, sleeping as asleep, talking to it as listening; a reply landing
 /// is a happy beat and a send that fails a moment's failed look. The face draws its own blink and Zs, and
 /// cross-fades instead of moving under Reduce Motion.
 struct OttoAvatar: View {

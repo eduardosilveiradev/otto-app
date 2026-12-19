@@ -31,8 +31,8 @@ import UIKit
 
     private init() {
         // The first time this process shows Otto's thread, unless something opened the app elsewhere or onboarding just
-        // finished (both `skip`). The store last: a door opened mid-onboarding must not make it before pairing.
-        var play = !Self.routed && OttoStore.shared.pips.current == "app"
+        // finished (both `skip`).
+        var play = !Self.routed
         #if DEBUG
         let d = UserDefaults.standard, args = CommandLine.arguments
         if args.contains("-launchCheck") { Self.check() }
@@ -298,7 +298,7 @@ struct LaunchOverlay: View {
         let face: Pose = still ? (t < T.landAt + 200 ? plan.home : seated)
             : at([K(0, Pose(x: plan.beside.x, y: plan.beside.y + 40, sx: 44, sy: 44), .out), K(T.into, plan.beside),
                   K(T.morphAt, plan.beside, .out), K(T.morphAt + 260, plan.home), K(T.landAt, plan.home, .inOut), K(T.landed, seated)], t)
-        // Without a seat to land in (a pip's thread under it), the face fades out with the greeting.
+        // Without a seat to land in, the face fades out with the greeting.
         let faceOn: CGFloat = still ? at([K(0, 0), K(200, 1), K(T.landAt, 1), K(T.landAt + 199, 0), K(T.landAt + 200, 0), K(T.landAt + 400, plan.seated == nil ? 0 : 1)], t)
             : at([K(0, 0, .out), K(T.into, 1)] + (plan.seated == nil ? [K(T.l1, 1), K(T.l2, 0)] : []), t)
         // The chat fades in around them a little before the landing ends.

@@ -604,8 +604,8 @@ struct CardZoom: UIViewRepresentable {
         private func sync() {
             if let wanted, card == nil, window != nil, let from = owner {
                 if let up = from.presentedViewController as? Host {
-                    // The card is already up, from the seat this one replaced (the header is rebuilt under it when the
-                    // conversations arrive): take it over. Left alone it stayed up with the header's face showing
+                    // The card is already up, from the seat this one replaced (the header was rebuilt under
+                    // it): take it over. Left alone it stayed up with the header's face showing
                     // through its glass, and nothing to close it.
                     up.face = { [weak self] in self?.face($0) }
                     up.gone = { [weak self] in self?.card = nil; self?.closed() }

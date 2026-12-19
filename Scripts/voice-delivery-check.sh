@@ -22,7 +22,6 @@ struct RecordedCard: Codable, Hashable {}
 struct OTPCode: Codable, Hashable { var code = "" }
 struct CallRecord: Codable, Hashable {}
 enum KeyboardCode { static func clear(_ code: String) {} }
-struct GroupLink: Codable, Hashable {}
 struct Card: Codable, Hashable { var actions: [ActionButton]? }
 enum ImageStore { static func data(_ id: UUID) -> Data? { nil } }
 enum VoiceStore { static var audio: Data? = Data([1]); static func data(_ id: UUID) -> Data? { audio } }

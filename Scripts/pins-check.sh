@@ -18,13 +18,13 @@ L=Otto/LiveBackend.swift
   sed -n '/private struct WireButton:/p' $L
   sed -n '/private struct WireHistory:/,/^    }/p' $L
   sed -n '/static func date(_ s: String?)/,/^    }/p' $L
+  sed -n '/static let isoFormatters/,/^    }()/p' $L
   echo '}'
   cat <<'SWIFT'
-struct DashTrigger: Codable {}
-struct RecordedCard: Codable {}
-struct OTPCode: Codable {}
-struct GroupLink: Codable {}
-struct CallRecord: Codable {}
+struct DashTrigger: Codable, Equatable {}
+struct RecordedCard: Codable, Equatable {}
+struct OTPCode: Codable, Equatable {}
+struct CallRecord: Codable, Equatable {}
 enum ImageStore { static func data(_ id: UUID) -> Data? { nil } }
 
 let frame = #"""

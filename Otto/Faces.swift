@@ -4,97 +4,69 @@ import QuartzCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-// Pip faces, drawn from solid, colour and pose by the shader in Face.metal, never from shipped art.
+// Otto's face, drawn from its pose by the shader in Face.metal, never from shipped art.
 // Small faces are rendered once to cached frames, so a long list costs the main thread nothing while they hold
-// still, and are drawn live only for the length of a move. Large ones render live throughout. Motion values come from
-// design/multi-otto/style.css, the tween from faces/src/live.js.
+// still, and are drawn live only for the length of a move. Large ones render live throughout.
 
-enum FaceState: String, Codable, CaseIterable, Sendable {
-    case rest, working, needs, asleep, gpt, failed
-    init(from decoder: Decoder) throws {
-        self = FaceState(rawValue: (try? decoder.singleValueContainer().decode(String.self)) ?? "") ?? .rest   // a newer server's state
-    }
+enum FaceState: String, CaseIterable, Sendable {
+    /// `happy` is a beat's smile (LiveFaceLayer.cheer), never a pose Otto stays in.
+    case rest, working, needs, asleep, happy, failed
     var blinks: Bool { self == .rest || self == .working || self == .failed }
 }
 
-enum FaceSolid: String, Codable, CaseIterable, Sendable {
-    case sphere, roundedCube = "rounded-cube", capsule, gumdrop, gem, drum, diamond
-    init(from decoder: Decoder) throws {
-        self = FaceSolid(rawValue: (try? decoder.singleValueContainer().decode(String.self)) ?? "") ?? .gem   // a newer server's solid
-    }
-    /// face.js FACE_SOLIDS: shape, then the pose and eye offset that solid looks right in.
-    fileprivate var geometry: (shape: Int32, pitch: Float, yaw: Float, roll: Float, eyes: SIMD2<Float>) {
-        switch self {
-        case .sphere: (0, 0.05, -0.10, 0, [0, 0])
-        case .roundedCube: (1, 0.1, -0.12, 0.02, [0, 0])
-        case .capsule: (2, 0.14, -0.30, -0.16, [0, -0.02])
-        case .gumdrop: (3, 0.16, -0.20, 0, [0, -0.16])
-        case .gem: (4, 0.18, -0.2, 0.08, [0, 0])
-        case .diamond: (6, 0.08, -0.16, 0, [0, 0.12])
-        case .drum: (5, 0.34, -0.24, 0, [0, -0.02])
-        }
-    }
-}
-
 struct FaceLook: Hashable, Sendable {
-    var solid: FaceSolid
-    /// #RRGGBB, from the server.
-    var colour: String
     var state: FaceState
 
-    static let otto = FaceLook(solid: .sphere, colour: "#FF7C1A", state: .rest)
-    func with(_ state: FaceState) -> FaceLook { var l = self; l.state = state; return l }
+    static let otto = FaceLook(state: .rest)
+    func with(_ state: FaceState) -> FaceLook { FaceLook(state: state) }
 
-    /// 0–1 sRGB channels.
-    var rgb: SIMD3<Float> {
-        let hex = UInt32(colour.drop { $0 == "#" }, radix: 16) ?? 0xFF7C1A
-        return SIMD3(Float((hex >> 16) & 255), Float((hex >> 8) & 255), Float(hex & 255)) / 255
-    }
-    /// A touch lighter than the solid: the sleep z and the handoff arc.
-    var tint: UIColor {
+    /// #FF7C1A, as 0–1 sRGB channels.
+    static let rgb = SIMD3<Float>(0xFF, 0x7C, 0x1A) / 255
+    /// A touch lighter than the face: the sleep z.
+    static let tint: UIColor = {
         let c = rgb + (SIMD3<Float>(repeating: 1) - rgb) * 0.08
         return UIColor(red: CGFloat(c.x), green: CGFloat(c.y), blue: CGFloat(c.z), alpha: 1)
-    }
+    }()
 }
 
 /// Mirrors the struct in Face.metal.
 struct FaceUniforms {
-    var shape: Int32 = 0, shape2: Int32 = 0, arc: Int32 = 0, n: Int32 = 4
+    var arc: Int32 = 0, n: Int32 = 4
     var albedo = SIMD3<Float>(), pose = SIMD3<Float>()
     var e0 = SIMD4<Float>(), e1 = SIMD4<Float>()
     var er = SIMD2<Float>(), eo = SIMD2<Float>()
-    var b: Float = 0, morph: Float = 0, res: Float = 0, bend: Float = 1
+    var b: Float = 0, res: Float = 0, bend: Float = 1
 
-    /// `across`: the pose's mirror image about the solid's own (Otto's other corner when it thinks).
+    /// How the head sits before a pose moves it: pitch, yaw, roll.
+    private static let seat = SIMD3<Float>(0.05, -0.10, 0)
+
+    /// `across`: the pose's mirror image about the head's own seat (the other corner when it thinks).
     init(_ look: FaceLook, b: Float = 0, across: Bool = false) {
-        let g = look.solid.geometry
-        let s = Self.state(look.state, otto: look.solid == .sphere)
-        let nudge = look.solid == .roundedCube ? s.nudge * 0.4 : s.nudge   // a flat face foreshortens the eyes
-        shape = g.shape; shape2 = g.shape
-        albedo = SIMD3(pow(look.rgb.x, 2.2), pow(look.rgb.y, 2.2), pow(look.rgb.z, 2.2))
-        pose = SIMD3(g.pitch, g.yaw, g.roll) + nudge
-        e0 = s.e0; e1 = s.e1; er = s.er; arc = s.arc; eo = g.eyes
+        let s = Self.state(look.state)
+        let rgb = FaceLook.rgb
+        albedo = SIMD3(pow(rgb.x, 2.2), pow(rgb.y, 2.2), pow(rgb.z, 2.2))
+        pose = Self.seat + s.nudge
+        e0 = s.e0; e1 = s.e1; er = s.er; arc = s.arc
         if across {
             (e0, e1) = (SIMD4(-e1.x, e1.y, -e1.z, e1.w), SIMD4(-e0.x, e0.y, -e0.z, e0.w))
-            er = SIMD2(er.y, er.x); eo.x = -eo.x; pose.y = 2 * g.yaw - pose.y; pose.z = 2 * g.roll - pose.z
+            er = SIMD2(er.y, er.x); pose.y = 2 * Self.seat.y - pose.y; pose.z = 2 * Self.seat.z - pose.z
         }
         self.b = b
     }
 
-    /// face.js FACE_STATES, in the same old 100-unit face box.
-    private static func state(_ s: FaceState, otto: Bool) -> (e0: SIMD4<Float>, e1: SIMD4<Float>, er: SIMD2<Float>, arc: Int32, nudge: SIMD3<Float>) {
+    /// Each pose, in a 100-unit face box.
+    private static func state(_ s: FaceState) -> (e0: SIMD4<Float>, e1: SIMD4<Float>, er: SIMD2<Float>, arc: Int32, nudge: SIMD3<Float>) {
         func eye(_ x: Float, _ y: Float, _ tilt: Float, _ half: Float) -> SIMD4<Float> {
             SIMD4((x - 50) / 50, (54 - y) / 50, tilt * .pi / 180, half)
         }
         switch s {
         case .rest: return (eye(37, 51, 0, 0.09), eye(63, 51, 0, 0.09), [0.1, 0.1], 0, [0, 0, 0])
-        // Otto at work (Think): looking up into its left corner to work something out, the eyes 8 across and 10 up, the
-        // head 14° up and 11° to its left (the Mac's numbers, otto-desktop #142). The pips keep the pose below.
-        case .working where otto: return (eye(29, 41, 0, 0.085), eye(55, 41, 0, 0.085), [0.1, 0.1], 0, [0.24, 0.2, 0])
-        case .working: return (eye(39, 45, -8, 0.08), eye(63, 45, -8, 0.08), [0.1, 0.1], 0, [0.1, 0.1, 0])
+        // At work (Think): looking up into its left corner to work something out, the eyes 8 across and 10 up, the
+        // head 14° up and 11° to its left (the Mac's numbers, otto-desktop #142).
+        case .working: return (eye(29, 41, 0, 0.085), eye(55, 41, 0, 0.085), [0.1, 0.1], 0, [0.24, 0.2, 0])
         case .needs: return (eye(36, 51, 0, 0.17), eye(64, 51, 0, 0.17), [0.12, 0.12], 0, [-0.1, 0, 0])
         case .asleep: return (eye(37, 52, 0, 0.14), eye(63, 52, 0, 0.14), [0.05, 0.05], -1, [0.14, 0, -0.1])
-        case .gpt: return (eye(37, 53, 0, 0.14), eye(63, 53, 0, 0.14), [0.058, 0.058], 1, [0, -0.14, 0.05])
+        case .happy: return (eye(37, 53, 0, 0.14), eye(63, 53, 0, 0.14), [0.058, 0.058], 1, [0, -0.14, 0.05])
         case .failed: return (eye(37, 60, -32, 0.09), eye(63, 60, 32, 0.09), [0.1, 0.1], 0, [0.2, 0, 0])
         }
     }
@@ -161,21 +133,20 @@ enum FaceGPU {
     }
 }
 
-/// Everything a cached face shows: its still, the three blink frames when it blinks, the
-/// silhouette a group picture cuts around it, and for Otto at work, its other corner's still.
+/// Everything a cached face shows: its still, the three blink frames when it blinks, and at work, its other
+/// corner's still.
 final class FaceFrames: @unchecked Sendable {   // immutable after init
     let rest: CGImage
     let blink: [CGImage]
-    let halo: CGImage?
     let across: CGImage?
-    init(rest: CGImage, blink: [CGImage], halo: CGImage?, across: CGImage?) { self.rest = rest; self.blink = blink; self.halo = halo; self.across = across }
+    init(rest: CGImage, blink: [CGImage], across: CGImage?) { self.rest = rest; self.blink = blink; self.across = across }
 }
 
 enum FaceCache {
     private static let memory = NSCache<NSString, FaceFrames>()
     private static let work = DispatchQueue(label: "otto.faces", qos: .userInitiated)
     /// Bump when the shader or a pose changes, so old renders on disk aren't used.
-    private static let version = 3   // 2: drops the blank faces version 1 could save; 3: Otto's thinking pose
+    private static let version = 4   // 4: only Otto's own
     private static let folder: URL = {
         try? FileManager.default.removeItem(at: URL.cachesDirectory.appending(path: "faces-\(version - 1)"))
         let dir = URL.cachesDirectory.appending(path: "faces-\(version)")
@@ -183,7 +154,7 @@ enum FaceCache {
         return dir
     }()
 
-    private static func key(_ look: FaceLook, _ px: Int) -> String { "\(look.solid.rawValue)-\(look.colour.dropFirst())-\(look.state.rawValue)-\(px)" }
+    private static func key(_ look: FaceLook, _ px: Int) -> String { "\(look.state.rawValue)-\(px)" }
 
     static func cached(_ look: FaceLook, px: Int) -> FaceFrames? { memory.object(forKey: key(look, px) as NSString) }
 
@@ -211,21 +182,11 @@ enum FaceCache {
             return img
         }
         guard let rest = frame("rest", b: 0) else { return nil }
-        // render.html's three blink frames.
         let blink = look.state.blinks ? [frame("b1", b: 0.5), frame("b2", b: 0.85), frame("b3", b: 1)].compactMap { $0 } : []
-        let across = look.state == .working && look.solid == .sphere ? frame("x", b: 0, across: true) : nil
-        let frames = FaceFrames(rest: rest, blink: blink, halo: halo(rest, px: px), across: across)
+        let across = look.state == .working ? frame("x", b: 0, across: true) : nil
+        let frames = FaceFrames(rest: rest, blink: blink, across: across)
         memory.setObject(frames, forKey: k as NSString)
         return frames
-    }
-
-    /// style.css `.cl .av img`: the solid drawn at four hard offsets, a ring that follows its shape.
-    private static func halo(_ image: CGImage, px: Int) -> CGImage? {
-        guard let ctx = CGContext(data: nil, width: px, height: px, bitsPerComponent: 8, bytesPerRow: px * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                  bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return nil }
-        let r = CGFloat(px) * 0.035, box = CGRect(x: 0, y: 0, width: px, height: px)
-        for (x, y) in [(r, 0), (-r, 0), (0, r), (0, -r)] as [(CGFloat, CGFloat)] { ctx.draw(image, in: box.offsetBy(dx: x, dy: y)) }
-        return ctx.makeImage()
     }
 }
 
@@ -238,7 +199,7 @@ enum FaceCache {
 /// either eye under 80% of its resting height on screen (past 38° to the side the far eye slips round the sphere, past
 /// 20° up both flatten), and nothing shrinks them.
 /// Ordinary resting in between: one move in each 8 s slot, starting somewhere in its first 3 s, so a move is on about
-/// one moment in six and never on a beat. Read off the clock and seeded by the look, so every face of Otto's on
+/// one moment in six and never on a beat. Read off the clock and seeded alike, so every face of Otto's on
 /// screen (the header's, the card's, a small one in a list) makes the same move at the same moment.
 enum Idle {
     struct Look: Equatable {
@@ -396,7 +357,7 @@ enum Think {
     /// Fewer samples in motion; a slower GPU trades edges for frame rate. Full quality once settled.
     private var motionSamples: Int32 = 2
     private var blinkTimer: Task<Void, Never>?
-    /// The way back from a look that doesn't last: a glance, a beat of joy.
+    /// The way back from a look that doesn't last: an idle look, a beat of joy.
     private var back: Task<Void, Never>?
     /// A beat of joy or a failed look is up: a change of state underneath waits for it, so a reply's smile isn't cut
     /// short by the typing that stops a moment later.
@@ -427,7 +388,7 @@ enum Think {
     /// Under Reduce Motion a change cross-fades instead of moving: called just before the new face is drawn.
     var fade: () -> Void = {}
     var calm = false
-    /// Idle life (blinks, glances): off under Reduce Motion and Low Power Mode.
+    /// Idle life (blinks, looks): off under Reduce Motion and Low Power Mode.
     var lively = true
     /// Whether anyone can see it right now (the app in front, nothing fading it out); idle life waits for that.
     var seen: () -> Bool = { true }
@@ -448,7 +409,7 @@ enum Think {
         return h >= 23 || h < 7
     }
     #if DEBUG
-    /// `-faceBeat glance|cheer|frown`: that, every idle beat, for recordings. With `-faceHold YES` the first one stays, for stills.
+    /// `-faceBeat cheer|frown`: that, every idle beat, for recordings. With `-faceHold YES` the first one stays, for stills.
     private static let beat = UserDefaults.standard.string(forKey: "faceBeat")
     private static let held = UserDefaults.standard.bool(forKey: "faceHold")
     #endif
@@ -583,7 +544,6 @@ enum Think {
     private func tween(to target: Pose, spring: Spring = LiveFaceLayer.change) {
         let now = CACurrentMediaTime()
         var carried = pose(at: now).0
-        carried.u.shape = carried.u.morph > 0.5 ? carried.u.shape2 : carried.u.shape
         var v0 = 0.0
         if let from, let to, now - started < settle {
             let was = Self.flat(to.u) - Self.flat(from.u), way = Self.flat(target.u) - Self.flat(carried.u), d = (way * way).sum()
@@ -626,22 +586,12 @@ enum Think {
     /// One blink, now.
     func blink() { blinkAt = CACurrentMediaTime(); run() }
 
-    /// Eyes and head turn a little to one side, as if something caught its eye, and come back.
-    func glance() {
-        guard let look = lastLook, look.state == .rest, !listening, to?.u.arc == 0 else { return }
-        var u = FaceUniforms(look)
-        let side: Float = Bool.random() ? 1 : -1
-        u.eo += SIMD2(0.13 * side, .random(in: -0.03...0.04))
-        u.pose += SIMD3(.random(in: -0.06...0.06), 0.3 * side, 0)
-        glimpse(u, hold: .random(in: 0.8...1.4))
-    }
-
     /// A beat of joy: the eyes close into smiles and the chin lifts, then it's itself again. At you, even when it lands
     /// while the face is still at work, up in a corner.
     func cheer() {
         guard let look = lastLook, look.state != .asleep, look.state != .failed else { return }
         var u = FaceUniforms(look.state == .working ? look.with(.rest) : look)
-        let happy = FaceUniforms(look.with(.gpt))
+        let happy = FaceUniforms(look.with(.happy))
         u.e0 = happy.e0; u.e1 = happy.e1; u.er = happy.er; u.arc = happy.arc
         u.pose.x -= 0.06
         glimpse(u, hold: 0.9, passing: true)
@@ -654,12 +604,12 @@ enum Think {
         glimpse(FaceUniforms(look.with(.failed)), hold: 1.5, passing: true)
     }
 
-    /// Draws one settled frame, and keeps a blink (now and then a glance) coming while it's on screen.
+    /// Draws one settled frame, and keeps a blink coming while it's on screen.
     func onScreen(_ on: Bool) {
         blinkTimer?.cancel()
         link?.invalidate(); link = nil
         guard on else {
-            // Gone mid-glance: it comes back looking ahead, not still turned aside.
+            // Gone mid-look: it comes back looking ahead, not still turned aside.
             back?.cancel(); passing = false
             if lastLook != nil { from = home; to = home }
             return
@@ -667,18 +617,15 @@ enum Think {
         draw()
         guard lively else { return }
         blinkTimer = Task { [weak self] in
-            var n = 0
             while !Task.isCancelled {
                 let drowsy = self?.drowse ?? false
                 try? await Task.sleep(for: .seconds(Double.random(in: 2.6...5.4) * (drowsy ? 1.6 : 1)))
                 guard let self else { return }
                 guard !Task.isCancelled, self.seen(), !self.passing, self.lastLook?.state != .needs, self.to?.u.arc == 0 else { continue }
-                n += 1
                 #if DEBUG
-                if let beat = Self.beat { if beat == "cheer" { self.cheer() } else if beat == "frown" { self.frown() } else { self.glance() }; continue }
+                if let beat = Self.beat { if beat == "cheer" { self.cheer() } else { self.frown() }; continue }
                 #endif
-                // Mostly a blink; about one beat in six a look to one side, never while drowsy. Otto's own looks are Idle's.
-                if !drowsy, n % 3 == 0, Bool.random(), self.lastLook?.solid != .sphere { self.glance() } else { self.blinkAt = CACurrentMediaTime(); self.run() }
+                self.blink()
             }
         }
     }
@@ -706,9 +653,7 @@ enum Think {
             lids = lid.amount * (t < lid.close ? s(t / lid.close) : t < lid.close + lid.hold ? 1 : lidding ? s(1 - (t - lid.close - lid.hold) / lid.open) : 0)
         }
         var v = to.u
-        v.albedo = lerp(from.u.albedo, to.u.albedo, p); v.eo = lerp(from.u.eo, to.u.eo, k); v.pose = lerp(from.u.pose, to.u.pose, k)
-        v.shape = from.u.shape; v.shape2 = to.u.shape
-        v.morph = from.u.shape == to.u.shape ? 0 : p
+        v.eo = lerp(from.u.eo, to.u.eo, k); v.pose = lerp(from.u.pose, to.u.pose, k)
         var close: Float
         if from.u.arc == to.u.arc {
             v.e0 = lerp(from.u.e0, to.u.e0, k); v.e1 = lerp(from.u.e1, to.u.e1, k); v.er = lerp(from.u.er, to.u.er, k); v.arc = to.u.arc
@@ -789,37 +734,34 @@ enum Think {
 
 // MARK: - The view
 
-/// A face at any size, with the mockup's motion. Cached frames unless `live`, drawn live while they move.
+/// A face at any size. Cached frames unless `live`, drawn live while they move.
 final class FaceUIView: UIView {
-    private let driftLayer = CALayer(), wiggleLayer = CALayer(), bodyLayer = CALayer(), imageLayer = CALayer(), ringLayer = CALayer(), ringMask = CALayer(), badgeLayer = CALayer()
+    private let wiggleLayer = CALayer(), bodyLayer = CALayer(), imageLayer = CALayer(), badgeLayer = CALayer()
     private var liveLayer: LiveFaceLayer?
-    private var shown: (look: FaceLook, size: CGFloat, live: Bool, drift: Bool, listening: Bool)?
+    private var shown: (look: FaceLook, size: CGFloat, live: Bool, listening: Bool)?
     private var frames: FaceFrames?
     /// Where the loops are: read off the clock, so a face that's reconfigured or mounted again carries on where it was,
-    /// and two faces of one look (the header's Otto and the contact card's, handed over in the zoom) move as one.
-    /// Different looks keep their own offsets, so a row of faces doesn't breathe in step.
-    private var phase: Double { CACurrentMediaTime() + Double(UInt(bitPattern: shown?.look.with(.rest).hashValue ?? 0) % 500) / 100 }
-    var ring: UIColor = .systemBackground { didSet { if ring != oldValue { paint() } } }
+    /// and two faces (the header's and the contact card's, handed over in the zoom) move as one.
+    private var phase: Double { CACurrentMediaTime() }
+    /// The colour behind the face, which a badge is ringed in.
+    var ring: UIColor = .systemBackground { didSet { if ring != oldValue { buildBadge() } } }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         isUserInteractionEnabled = false
-        layer.addSublayer(driftLayer)
-        driftLayer.addSublayer(wiggleLayer)
+        layer.addSublayer(wiggleLayer)
         wiggleLayer.addSublayer(bodyLayer)
         wiggleLayer.addSublayer(badgeLayer)
-        bodyLayer.addSublayer(ringLayer)
         bodyLayer.addSublayer(imageLayer)
-        ringLayer.mask = ringMask
         NotificationCenter.default.addObserver(self, selector: #selector(restart), name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(restart), name: UIApplication.willEnterForegroundNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(retryBlank), name: UIApplication.didBecomeActiveNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(powerChanged), name: .NSProcessInfoPowerStateDidChange, object: nil)
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (v: FaceUIView, _: UITraitCollection) in v.buildBadge(); v.paint() }
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (v: FaceUIView, _: UITraitCollection) in v.buildBadge() }
     }
     required init?(coder: NSCoder) { fatalError() }
     private var calm: Bool { UIAccessibility.isReduceMotionEnabled }
-    /// Idle life (breathing, blinks, glances, drift) on top of what says its state; off in Low Power Mode too.
+    /// Idle life (breathing, blinks, looks) on top of what says its state; off in Low Power Mode too.
     private var lively: Bool { !calm && !ProcessInfo.processInfo.isLowPowerModeEnabled }
     /// The joys asked for so far: a change is a beat. Nil until the first, which is only where it starts.
     private var beats: Int?
@@ -832,20 +774,18 @@ final class FaceUIView: UIView {
     }
     private var scale: CGFloat { window?.screen.scale ?? traitCollection.displayScale }
 
-    func configure(look: FaceLook, size: CGFloat, live: Bool, drift: Bool, ringed: Bool, listening: Bool = false) {
-        ringLayer.isHidden = !ringed
-        guard shown?.look != look || shown?.size != size || shown?.live != live || shown?.drift != drift || shown?.listening != listening else { return }
+    func configure(look: FaceLook, size: CGFloat, live: Bool, listening: Bool = false) {
+        guard shown?.look != look || shown?.size != size || shown?.live != live || shown?.listening != listening else { return }
         let was = shown, sameFace = was?.live == true && live && was?.size == size
         // A cached face's change of pose is drawn live, from the pose it shows (move). In Low Power Mode and under Reduce
         // Motion its new frames cross-fade in instead (a live face fades its own, LiveFaceLayer.fade).
-        // Only the same face in a new pose moves (not another pip's, nor a recoloured one: those just change).
-        let moves = lively && !live && was?.live == false && was?.size == size && visible && was?.look.with(look.state) == look
+        let moves = lively && !live && was?.live == false && was?.size == size && visible
         if !lively, !live, was?.look != nil, was?.look != look { crossFade() }
         if !moves { drop() }
-        shown = (look, size, live, drift, listening)
+        shown = (look, size, live, listening)
         let box = CGRect(x: 0, y: 0, width: size, height: size)
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        for l in [driftLayer, wiggleLayer, badgeLayer, imageLayer, ringLayer, ringMask] { l.frame = box }
+        for l in [wiggleLayer, badgeLayer, imageLayer] { l.frame = box }
         bodyLayer.bounds = box
         bodyLayer.anchorPoint = CGPoint(x: 0.5, y: look.state == .asleep ? 0.98 : 0.5)   // breathes from where it sits
         bodyLayer.position = CGPoint(x: size / 2, y: size * bodyLayer.anchorPoint.y)
@@ -991,15 +931,9 @@ final class FaceUIView: UIView {
         across = false
         CATransaction.begin(); CATransaction.setDisableActions(true)
         imageLayer.contents = f.rest
-        ringMask.contents = f.halo
         CATransaction.commit()
         animateBlink()
         if let m = mover, !m.moving { land() }
-    }
-
-    private func paint() {
-        ringLayer.backgroundColor = ring.resolvedColor(with: traitCollection).cgColor
-        buildBadge()
     }
 
     override func didMoveToWindow() {
@@ -1008,7 +942,7 @@ final class FaceUIView: UIView {
         liveLayer?.onScreen(window != nil)
     }
 
-    override func layoutSubviews() { super.layoutSubviews(); paint() }
+    override func layoutSubviews() { super.layoutSubviews(); buildBadge() }
 
     // MARK: Motion
 
@@ -1016,7 +950,7 @@ final class FaceUIView: UIView {
         guard let shown else { return }
         if !lively { drop() }
         // Not the hop: a reply lands as the face goes from working to rest, often in a later update than the hop's.
-        driftLayer.removeAllAnimations(); bodyLayer.removeAllAnimations(); wiggleLayer.removeAnimation(forKey: "wiggle")
+        bodyLayer.removeAllAnimations(); wiggleLayer.removeAnimation(forKey: "wiggle")
         animateBlink()
         startIdle()
         let drowsy = LiveFaceLayer.drowsy && shown.look.state == .rest
@@ -1026,7 +960,6 @@ final class FaceUIView: UIView {
             if l.lively != lively { l.lively = lively; l.onScreen(window != nil) }
         }
         guard !calm else { return }
-        if shown.drift && lively { driftLayer.add(alternating("transform.translation", to: CGSize(width: 1.5, height: -2), 5, phase), forKey: "drift") }
         switch shown.look.state {
         // A face big enough to be the one you look at breathes while it rests, slower when drowsy.
         case .rest where lively && shown.size >= 56:
@@ -1078,17 +1011,17 @@ final class FaceUIView: UIView {
     // MARK: Idle life
 
     private var idle: Task<Void, Never>?
-    /// Otto at work, moving between its corners (Think): Otto only, and not under Reduce Motion or in Low Power Mode.
-    private var thinks: Bool { lively && shown?.look.solid == .sphere && shown?.look.state == .working }
+    /// At work, moving between its corners (Think): not under Reduce Motion or in Low Power Mode.
+    private var thinks: Bool { lively && shown?.look.state == .working }
     /// Which corner a cached face's frames show now.
     private var across = false
 
-    /// Otto's idle life (Idle) while it rests, and its thinking (Think) while it works: off for a pip, in any other pose,
+    /// Otto's idle life (Idle) while it rests, and its thinking (Think) while it works: off in any other pose,
     /// while listening at rest, at night at rest, under Reduce Motion and in Low Power Mode, and skipped while it can't
     /// be seen (the app behind, the face faded out).
     private func startIdle() {
         idle?.cancel(); idle = nil
-        guard let s = shown, s.look.solid == .sphere, lively, window != nil else { return }
+        guard let s = shown, lively, window != nil else { return }
         let seed = Idle.seed(s.look)
         if thinks {
             // Into the corner the clock is on, without replaying that visit's stop or narrowing.
@@ -1166,7 +1099,7 @@ final class FaceUIView: UIView {
         return looped(a, offset)
     }
 
-    // MARK: Badges (style.css, in the face's 100-unit box)
+    // MARK: Badges (in the face's 100-unit box)
 
     /// The pose the badge was built for: when it changes, the old badge goes and the new one comes, never popping.
     private var badged: FaceState?
@@ -1189,7 +1122,6 @@ final class FaceUIView: UIView {
         // Each badge grows and shrinks about its own middle, in the 100-unit box.
         let mid = switch state {
         case .needs: CGPoint(x: 86, y: 15)
-        case .gpt: CGPoint(x: 86, y: 86)
         default: CGPoint(x: 82, y: 12)   // the z
         }
         badgeLayer.anchorPoint = CGPoint(x: mid.x / 100, y: mid.y / 100)
@@ -1213,17 +1145,10 @@ final class FaceUIView: UIView {
             _ = shape(disc(86, 15, 13), fill: UIColor(rgb: 0xFF6A00))
             _ = shape(CGPath(roundedRect: CGRect(x: 84.4, y: 7.5, width: 3.2, height: 9), cornerWidth: 1.6, cornerHeight: 1.6, transform: nil), fill: .white)
             _ = shape(disc(86, 21.5, 1.9), fill: .white)
-        case .gpt:
-            _ = shape(disc(86, 86, 13), fill: ring, stroke: ring, width: 8)
-            _ = shape(disc(86, 86, 13), fill: UIColor(rgb: 0x46526B))
-            let swap = CGMutablePath()
-            swap.addLines(between: [CGPoint(x: 79.5, y: 83.5), CGPoint(x: 91.5, y: 83.5), CGPoint(x: 88.5, y: 80.5)])
-            swap.addLines(between: [CGPoint(x: 92.5, y: 88.5), CGPoint(x: 80.5, y: 88.5), CGPoint(x: 83.5, y: 91.5)])
-            _ = shape(swap, fill: nil, stroke: .white, width: 1.9)
         case .asleep:
             let z = Self.zPath()
             for i in 0..<3 {
-                let l = shape(z, fill: shown.look.tint)
+                let l = shape(z, fill: FaceLook.tint)
                 l.opacity = 0
                 if calm {
                     if i == 0 { l.opacity = 0.7 }
@@ -1249,7 +1174,7 @@ final class FaceUIView: UIView {
         return g
     }
 
-    /// style.css @keyframes dots.
+    /// One of the typing dots, fading in and out.
     static func dotPulse(delay: Double, duration: Double = 1.1) -> CAAnimation {
         let a = CAKeyframeAnimation(keyPath: "opacity")
         a.values = [0.3, 1, 0.3, 0.3]
@@ -1262,7 +1187,7 @@ final class FaceUIView: UIView {
         return a
     }
 
-    /// style.css @keyframes zee.
+    /// A sleep z, drifting up and off.
     private static func zee(delay: Double, unit: CGFloat) -> CAAnimation {
         let fade = CAKeyframeAnimation(keyPath: "opacity")
         fade.values = [0, 1, 0]; fade.keyTimes = [0, 0.25, 1]
@@ -1296,13 +1221,11 @@ extension UIColor {
     }
 }
 
-/// One face. `ringed` cuts the group picture's outline around it; `ring` is the colour behind it.
+/// Otto's face. `ring` is the colour behind it.
 struct FaceView: UIViewRepresentable {
     let look: FaceLook
     let size: CGFloat
     var live = false
-    var drift = false
-    var ringed = false
     var ring: UIColor = .systemBackground
     /// Bump for a beat of joy (a job merged, a poke): the eyes smile. Pair it with `.hop`.
     var joys = 0
@@ -1316,7 +1239,7 @@ struct FaceView: UIViewRepresentable {
     func makeUIView(context: Context) -> FaceUIView { FaceUIView() }
     func updateUIView(_ v: FaceUIView, context: Context) {
         v.ring = ring
-        v.configure(look: look, size: size, live: live, drift: drift, ringed: ringed, listening: listening)
+        v.configure(look: look, size: size, live: live, listening: listening)
         v.beat(joys: joys)
         v.blink(blinks)
         v.frown(fails)
@@ -1359,41 +1282,7 @@ private struct Hop: ViewModifier {
     }
 }
 
-/// A group's picture: faces blobbed in a loose cluster, never a row, Otto largest and on top.
-struct GroupFace: View {
-    let id: String
-    let members: [FaceLook]
-    /// Otto is always a member; the rest are the first two pips.
-    let otto: FaceLook?
-    let size: CGFloat
-    var ring: UIColor = .systemBackground
-
-    /// style.css's three clusters, per face: scale, x, y. Picked by the group's id so a picture never reshuffles.
-    private static let clusters: [[(k: CGFloat, x: CGFloat, y: CGFloat)]] = [
-        [(0.46, 0, 0.46), (0.44, 0.56, 0.52), (0.66, 0.18, 0)],
-        [(0.46, 0.52, 0), (0.44, 0, 0.20), (0.60, 0.22, 0.40)],
-        [(0.42, 0.06, 0), (0.46, 0.54, 0.12), (0.62, 0.14, 0.38)],
-    ]
-
-    var body: some View {
-        let cluster = Self.clusters[id.utf8.reduce(0) { ($0 + Int($1)) % 3 }]
-        let pips = Array(members.prefix(2))
-        ZStack(alignment: .topLeading) {
-            ForEach(Array(pips.enumerated()), id: \.offset) { i, look in slot(look, cluster[i]) }
-            if let otto { slot(otto, cluster[2]) }
-        }
-        .frame(width: size, height: size, alignment: .topLeading)
-        .accessibilityHidden(true)
-    }
-
-    private func slot(_ look: FaceLook, _ s: (k: CGFloat, x: CGFloat, y: CGFloat)) -> some View {
-        FaceView(look: look, size: (size * s.k).rounded(), drift: true, ringed: true, ring: ring)
-            .frame(width: (size * s.k).rounded(), height: (size * s.k).rounded())
-            .offset(x: size * s.x, y: size * s.y)
-    }
-}
-
-/// The three pulsing dots beside an activity line.
+/// Otto's three pulsing dots while it writes.
 struct TypingDots: UIViewRepresentable {
     var dot: CGFloat = 7
     var gap: CGFloat = 4
@@ -1433,7 +1322,7 @@ struct TypingDots: UIViewRepresentable {
 enum IdleCheck {
     static func run() {
         let d = Float.pi / 180
-        for look in [FaceLook.otto, .otto.with(.working), FaceLook(solid: .sphere, colour: "#FF7C1A", state: .rest)] {
+        for look in [FaceLook.otto, .otto.with(.working)] {
             let seed = Idle.seed(look)
             var t = 0.0, moves: [(at: Double, move: Idle.Move)] = []
             while t < 3600 { let m = Idle.next(after: t, seed: seed); moves.append(m); t = m.at }

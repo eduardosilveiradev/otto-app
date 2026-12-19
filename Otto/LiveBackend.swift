@@ -108,7 +108,6 @@ final class LiveBackend: OttoBackend {
     let edits: AsyncStream<(String, String)>
     let deletes: AsyncStream<String>
     let notifies: AsyncStream<(String, String)>
-    let conversationEvents: AsyncStream<ConversationEvent>
 
     /// The pair in use: http(s)://host:port and its token. Replaced only once the Mac has refused the token
     /// and setup has saved a new pair (setup runs in this same process, and the store keeps this backend).
@@ -138,7 +137,6 @@ final class LiveBackend: OttoBackend {
     private let edited: AsyncStream<(String, String)>.Continuation
     private let deleted: AsyncStream<String>.Continuation
     private let notifyOut: AsyncStream<(String, String)>.Continuation
-    private let conversationOut: AsyncStream<ConversationEvent>.Continuation
     private let session = URLSession(configuration: .default)
     /// The socket's own session, replaced on every drop. After iOS suspends the app a
     /// session can be left where every new websocket handshake fails while plain HTTP on
@@ -198,7 +196,6 @@ final class LiveBackend: OttoBackend {
         (edits, edited) = AsyncStream.makeStream()
         (deletes, deleted) = AsyncStream.makeStream()
         (notifies, notifyOut) = AsyncStream.makeStream()
-        (conversationEvents, conversationOut) = AsyncStream.makeStream()
         loop = Task { [weak self] in await self?.run() }
     }
 
@@ -669,7 +666,6 @@ final class LiveBackend: OttoBackend {
                 return
             }
             if k.type == "ack", let id = k.id { lock.withLock { acked.insert(id); if k.gone == true { gone.insert(id) } }; return }
-            if let e = ConversationEvent.decode(type: k.type, data) { conversationOut.yield(e); return }
         }
         guard let f = try? JSONDecoder().decode(WireMessage.self, from: data) else { return }
         if f.type == "react", let id = f.id, let emoji = f.emoji { reacted.yield((id, emoji)); return }
@@ -870,23 +866,6 @@ final class LiveBackend: OttoBackend {
                 try? FileManager.default.removeItem(at: f)
             }
         }
-    }
-
-    func pipRequest(_ method: String, _ path: String, query: [URLQueryItem], body: Data?) async -> PipResponse? {
-        #if DEBUG
-        // `-pipsFixture` against a dead server: the list a returning user has saved, for screenshots.
-        if let r = PipFixture.respond(method, path, query: query, body: body) { return r }
-        #endif
-        var c = URLComponents(url: base, resolvingAgainstBaseURL: false)!
-        c.percentEncodedPath = "/" + path   // ids are already escaped: they're opaque and may hold a slash
-        if !query.isEmpty { c.queryItems = query }
-        var req = URLRequest(url: c.url!)
-        req.httpMethod = method
-        req.timeoutInterval = 20
-        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        if method != "GET" { req.httpBody = body ?? Data("{}".utf8); req.setValue("application/json", forHTTPHeaderField: "Content-Type") }
-        guard let (data, resp) = try? await session.data(for: req), let code = (resp as? HTTPURLResponse)?.statusCode else { return nil }
-        return PipResponse(status: code, data: data)
     }
 
     func jobs() async -> [CodeJob]? {

@@ -1,51 +1,26 @@
-// One pip face: signed-distance solids, raymarched. A port of design/multi-otto/faces/src/face.js;
-// keep the numbers in step with it. Faces.swift fills FaceUniforms.
+// Otto's face: a signed-distance sphere with two glass eyes let into it, raymarched. Faces.swift fills FaceUniforms.
 #include <metal_stdlib>
 using namespace metal;
 
 struct FaceUniforms {
-    int shape, shape2, arc, n;   // arc: 0 capsule eyes, 1 arcs up, -1 arcs down; n: samples per pixel side
+    int arc, n;                  // arc: 0 capsule eyes, 1 arcs up, -1 arcs down; n: samples per pixel side
     float3 albedo, pose;         // pose: pitch, yaw, roll
     float4 e0, e1;               // eye: x, y, tilt, half length
-    float2 er, eo;               // eye radii; per-solid eye offset
-    float b, morph, res, bend;   // blink 0 open to 1 closed; shape to shape2; texture side in pixels
+    float2 er, eo;               // eye radii; both eyes' offset
+    float b, res, bend;          // blink 0 open to 1 closed; texture side in pixels; how far an arc is bent
 };
 
 // Everything the distance field reads, passed down instead of GLSL's globals.
 struct Scene { FaceUniforms u; float3x3 rot; };
 
 static constant float3 CENTRE = float3(0., -.08, 0.), RO = float3(0., 0., 6.5);
-static constant float PHI = 1.618034;
 
 static float3 key() { return normalize(float3(-.5, .78, .62)); }
 static float3 rim() { return normalize(float3(.72, .5, -.5)); }
 
 static float smax(float a, float b, float k) { float h = max(k - abs(a - b), 0.) / k; return max(a, b) + h * h * k * .25; }
 
-static float solidOf(int S, float3 p) {
-    if (S == 0) return length(p) - .88;                                                // sphere
-    if (S == 1) { float3 q = abs(p) - .33; return length(max(q, 0.)) + min(max(q.x, max(q.y, q.z)), 0.) - .37; }  // rounded cube
-    if (S == 2) { float3 q = p; q.x -= clamp(q.x, -.33, .33); return length(q) - .55; } // capsule on its side
-    if (S == 3) {                                                                      // gumdrop
-        float2 q = float2(length(p.xz), p.y + .62);
-        float r1 = .76, r2 = .42, h = .9, b = (r1 - r2) / h, a = sqrt(1. - b * b), k = dot(q, float2(-b, a));
-        float d = k < 0. ? length(q) - r1 : k > a * h ? length(q - float2(0., h)) - r2 : dot(q, float2(a, b)) - r1;
-        return smax(d, -(p.y + .72), .36);
-    }
-    if (S == 4) {                                                                      // soft faceted gem
-        float s = 0.;
-        const float3 n[6] = { float3(0., 1., PHI), float3(0., -1., PHI), float3(1., PHI, 0.), float3(-1., PHI, 0.), float3(PHI, 0., 1.), float3(PHI, 0., -1.) };
-        for (int i = 0; i < 6; i++) s += pow(abs(dot(p, normalize(n[i]))), 11.);
-        return pow(s, 1. / 11.) - .78;
-    }
-    if (S == 5) { float2 d = float2(length(p.xz) - .46, abs(p.y) - .2); return min(max(d.x, d.y), 0.) + length(max(d, 0.)) - .38; }  // soft drum
-    float e = 5.5; float3 q = abs(p) * .57735;                                         // soft diamond
-    return pow(pow(q.x + q.y + q.z, e) + pow(abs(q.x + q.y - q.z), e) + pow(abs(q.x - q.y + q.z), e) + pow(abs(-q.x + q.y + q.z), e), 1. / e) - .64;
-}
-static float solid(const Scene s, float3 p) {
-    float a = solidOf(s.u.shape, p);
-    return s.u.morph > 0. ? mix(a, solidOf(s.u.shape2, p), s.u.morph) : a;
-}
+static float ball(float3 p) { return length(p) - .88; }
 
 static float arcEye(float2 q, float w, float s, float r) {
     q.x = abs(q.x);
@@ -68,7 +43,7 @@ static float eyes(const Scene s, float2 p) { p -= s.u.eo; return min(eye1(s, p, 
 
 static float2 scene(const Scene s, float3 w) {   // x: distance, y: 1 on the eye glass
     float3 p = s.rot * (w - CENTRE);
-    float b = solid(s, p), e = max(eyes(s, p.xy), -p.z);
+    float b = ball(p), e = max(eyes(s, p.xy), -p.z);
     float socket = max(e - .016, -(b + .07));
     float body = smax(b, -socket, .05);
     float glass = max(e, b + .03 - .022 * sqrt(clamp(-e / .1, 0., 1.)));

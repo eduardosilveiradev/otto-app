@@ -72,11 +72,11 @@ struct OttoApp: App {
                 // A pairing link from the Camera's QR banner, AirDrop or a message. Anyone can make one, so it is
                 // only held here: onboarding and the main screen each ask, naming the Mac, before any of it is used.
                 if let link = PairingLink(url.absoluteString) { PairInbox.shared.link = link; return }
-                // A bare otto:// (what the Mac's Bark alerts open): Otto's own thread, where a waiting approval shows.
-                if url.scheme == "otto", (url.host ?? "").isEmpty, url.query() == nil { Doors.open("chat"); return }
-                // Meta AI comes back here after connecting the glasses; anything else isn't the SDK's.
-                guard url.query()?.contains("metaWearablesAction") == true else { return }
-                Task { _ = try? await Wearables.shared.handleUrl(url) }
+                // Meta AI comes back here after connecting the glasses.
+                if url.query()?.contains("metaWearablesAction") == true { Task { _ = try? await Wearables.shared.handleUrl(url) }; return }
+                // A bare otto:// (what the Mac's Bark alerts open), or an old link to a thread that's gone: Otto's thread,
+                // where a waiting approval shows.
+                if url.scheme == "otto" { Doors.open("chat") }
             }
             // Someone tapped in iPhone Search (PeopleSearch): their page, under People in the contact card.
             .onContinueUserActivity(CSSearchableItemActionType) { a in
@@ -100,7 +100,6 @@ struct OttoApp: App {
         let d = UserDefaults.standard
         guard d.object(forKey: "onboarded") == nil ? d.string(forKey: "serverURL")?.isEmpty == false : d.bool(forKey: "onboarded") else { return }
         let store = OttoStore.shared
-        if store.pips.active { store.pips.open("app") }
         switch door {
         case "walkie": TalkLauncher.shared.open = true   // already open (the island tapped): nothing changes
         case "call": CallLauncher.shared.start()
@@ -112,15 +111,6 @@ struct OttoApp: App {
         default: break
         }
     }
-}
-
-private enum PipRootSwitch {
-    #if DEBUG
-    static let faces = PipFixture.on && PipFixture.screen == "faces"
-    static let lab = PipFixture.on && PipFixture.screen == "faceLab"
-    #else
-    static let faces = false, lab = false
-    #endif
 }
 
 private struct MainRoot: View {
@@ -135,25 +125,21 @@ private struct MainRoot: View {
     /// How a pairing link's Connect went, said once the Mac has answered (or hasn't).
     @State private var paired: (title: String, message: String)?
 
+    /// Up under the status bar: the header's scroll-edge blur then fades the thread out at the
+    /// screen's edge. Stopped at the safe area, the blurred bubbles were cut off there in a band.
+    private var chat: some View {
+        ChatScreen(store: store).ignoresSafeArea(.keyboard).ignoresSafeArea(.container, edges: .top)
+    }
+
     var body: some View {
         // A ZStack, not a Group: a Group hands its modifiers to whichever child is showing, so the
         // splash timer, the overlay and store.start() were all restarted when the content swapped in.
         ZStack {
-            // Up under the status bar: the header's scroll-edge blur then fades the thread out at the
-            // screen's edge. Stopped at the safe area, the blurred bubbles were cut off there in a band.
-            if PipRootSwitch.faces {
-                #if DEBUG
-                FaceGrid()
-                #endif
-            } else if PipRootSwitch.lab {
-                #if DEBUG
-                FaceLab()
-                #endif
-            } else if store.pips.active {
-                PipRoot(store: store)
-            } else {
-                ChatScreen(store: store).ignoresSafeArea(.keyboard).ignoresSafeArea(.container, edges: .top)
-            }
+            #if DEBUG
+            if FaceLab.on { FaceLab() } else { chat }
+            #else
+            chat
+            #endif
         }
             // Over the content, so it is already laid out underneath when the splash fades.
             .overlay { if splashing { Connecting().transition(.opacity) } }
@@ -164,8 +150,7 @@ private struct MainRoot: View {
                 #endif
                 withAnimation(.easeOut(duration: 0.25)) { splashing = false }
             }
-            // Talk lives here, over whichever thread is showing, not on the thread: a thread swapped under it (the pips
-            // arriving at launch, a door opening Otto's thread) would take the talk down with it.
+            // Talk lives here, over the thread, not on it.
             .fullScreenCover(isPresented: Binding(get: { TalkLauncher.shared.open }, set: { TalkLauncher.shared.open = $0 })) { TalkView().environment(store) }
             // (An approval's sheet goes up from ApprovalPresenter, over whatever is on top.)
             // A pairing link opened once the app is set up: named and confirmed before it replaces the Mac. After an
@@ -195,7 +180,6 @@ private struct MainRoot: View {
             // and the store's readers outlive it (a second reader of one AsyncStream traps). start() runs once.
             .task { Task { await store.start() } }
             .onChange(of: phase, initial: true) { _, p in
-                if store.foreground && p != .active { store.pips.leftApp() }
                 store.foreground = p == .active
                 // The socket is only pinged after a real stay in the background, where iOS may have frozen it. A
                 // Face ID prompt also takes the app out of .active and back: a 2 s ping there shared the socket with
@@ -229,8 +213,6 @@ final class OttoStore {
     static let shared = OttoStore(backend: LiveBackend.fromDefaults() ?? MockBackend())
 
     let backend: OttoBackend
-    /// Pips and groups. Empty until the server says there's a second conversation.
-    let pips: PipStore
     /// Coding jobs on the Mac, by id: the cards under Otto's messages read them (Jobs.swift).
     let jobs = JobStore()
     private var refreshingJobs = false
@@ -501,17 +483,17 @@ final class OttoStore {
 
     init(backend: OttoBackend) {
         self.backend = backend
-        pips = PipStore(name: backend.name)
         let dir = URL.applicationSupportDirectory
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         file = dir.appending(path: "chat-\(backend.name.lowercased().replacing(" ", with: "-")).json")
         if let data = try? Data(contentsOf: file) {
             // A code never outlives the launch it came in: a live one comes back from the server on connect.
-            if let saved = try? JSONDecoder().decode([Message].self, from: data) { messages = saved.map { var m = $0; m.otp = nil; return m } }
+            if let saved = try? JSONDecoder().decode([Message].self, from: data) {
+                messages = PipLeftovers.clean(saved, from: data, file: file, name: backend.name).map { var m = $0; m.otp = nil; return m }
+            }
             // Unreadable (a bad row, a schema it doesn't know): kept aside, not overwritten by the next save.
             else { try? FileManager.default.moveItem(at: file, to: file.appendingPathExtension("unreadable-\(Int(Date().timeIntervalSince1970))")) }
         }
-        pips.store = self   // a background wake or a notification reply can come before start()
         _ = KeyboardCode.current()   // removes a lapsed code nobody read
     }
 
@@ -610,7 +592,6 @@ final class OttoStore {
                 Task { await resendPending() }
                 Task { await syncApprovals() }   // the connect brings the pending ones; this also drops the ones settled meanwhile
                 Task { await reportHealth("connect") }
-                Task { await pips.reconnected() }
             }
             expireVoiceWaits()
             markUndelivered()
@@ -706,7 +687,6 @@ final class OttoStore {
         if ProcessInfo.processInfo.arguments.contains("-perfConnect") { Task { await perfConnect() } }
         #endif
         Task { await tick() }
-        Task { await pips.run() }
         reconcileDesktop()
         if let sync = backend.desktopSync {
             // No saveNow: that encoded the whole thread on the main thread, once per replayed frame. The change
@@ -714,7 +694,6 @@ final class OttoStore {
             Task { for await _ in sync.updates { reconcileDesktop() } }
         }
         #if DEBUG
-        PipFixture.seed(self)
         // The demo approvals lapse as a live one would: 30 minutes from when it was raised, six ago.
         let demoExpiry = Date.now.addingTimeInterval(24 * 60).ISO8601Format()
         // `-seedThread`: a thread with long bubbles (and a link), for checking layout without a server.
@@ -1047,8 +1026,6 @@ final class OttoStore {
         }
         // `-todoCheck`: where the to-do window sits on the list (TodoWindow.top).
         if ProcessInfo.processInfo.arguments.contains("-todoCheck") { TodoWindowCheck.run() }
-        // `-searchCheck`: the drawer's search filter (Pips.swift).
-        if ProcessInfo.processInfo.arguments.contains("-searchCheck") { PipSearchCheck.run() }
         // `-composing`: Otto writing a message that never lands, for the dots.
         if ProcessInfo.processInfo.arguments.contains("-composing") { ottoComposing = true }
         #endif
@@ -1210,7 +1187,7 @@ final class OttoStore {
             // A focused desktop let go: one banner for what it held. Those messages are already in the thread.
             for await (id, text) in backend.notifies where !foreground {
                 guard backend.desktopSync?.snapshot.read.contains(id) != true else { continue }
-                Notifier.shared.post(title: "Otto", body: text, thread: "otto", id: id)
+                Notifier.shared.post(text, thread: "otto", id: id)
             }
         }
         Task {
@@ -1460,7 +1437,6 @@ final class OttoStore {
         await syncApprovals(background: true)
         await syncArriving()
         await syncSpending()
-        await pips.backgroundCatchUp()
         await GateWatch.shared.poll(backend)   // today's flight on the Lock Screen, with Keepalive off
         await reportHealth("refresh")
     }
@@ -1838,11 +1814,6 @@ final class OttoStore {
     func tap(_ button: ActionButton, on id: Message.ID) {
         // The what's-new card's door to the change log: opened here, never sent, and the card keeps it.
         if button.data == ActionButton.openChangelog { openPage = "WhatsNew"; return }
-        if button.data?.hasPrefix(PipStore.buttonPrefix) == true {   // a pip's: goes back to the pip
-            if let i = messages.firstIndex(where: { $0.id == id }) { messages[i].buttons = [] }
-            pips.press(button, in: "app")
-            return
-        }
         // Buttons are one-shot, same as Telegram: strip them once tapped.
         guard let i = messages.firstIndex(where: { $0.id == id }) else { return }
         let source = messages[i].wireID
