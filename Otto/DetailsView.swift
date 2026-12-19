@@ -264,7 +264,10 @@ struct DetailsView: View {
                 case "Money": MoneyScreen()
                 case "Money this month": MoneyScreen(month: monthKey())   // the spending widget's door
                 case "Health": HealthScreen()
-                case "Sleep": Loaded(path: "health") { (h: DashHealth, _) in SleepScreen(h: h) }
+                case "Sleep": HealthScreen(page: .sleep)
+                case "Body battery": HealthScreen(page: .battery)
+                case "Steps": HealthScreen(page: .steps)
+                case "Heart": HealthScreen(page: .heart)
                 case "Trips": TripsScreen()
                 case "Passport": PassportScreen()
                 case "Packages": PackagesScreen()
