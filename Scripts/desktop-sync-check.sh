@@ -9,11 +9,11 @@ trap 'rm -rf "$T"' EXIT
   sed -n '/^enum Sender:/,/^struct CalEvent:/p' Otto/Backend.swift | sed '$d'
   sed -n '/^struct Card: Codable/,/MARK: - Views/p' Otto/Cards.swift
   sed -n '/^    static func date(_ s: String?)/,$p' Otto/LiveBackend.swift | sed '$d' | { echo 'enum LiveBackend {'; cat; echo '}'; }
+  sed -n '/^struct RecordedCard/,/^}/p' Otto/Recorded.swift
   cat Otto/DesktopSync.swift
   cat <<'SWIFT'
 struct CallRecord: Codable, Equatable {}
 struct DashTrigger: Codable, Equatable {}
-struct RecordedCard: Codable, Equatable {}
 struct OTPCode: Codable, Equatable {}
 enum ImageStore { static func data(_ id: UUID) -> Data? { nil } }
 let key = "desktop-sync-check-" + UUID().uuidString
@@ -92,6 +92,47 @@ for journal in [sync, DesktopSync(key: key)] {
 }
 // The ordinary tap above has no dismissed field, including in its saved JSON.
 assert(restored.snapshot.taps[op]?.dismissed == nil)
+// A recorded card's action is one-shot on its own: the card beside it and the message's buttons stay (frames with `card`).
+let cardMessage = "recorded-wire-id"
+func recordedRow() -> Message {
+    Message(from: .otto, text: "noted both", buttons: [ActionButton(label: "Thanks", data: "say thanks")], serverID: cardMessage,
+            recorded: [RecordedCard(kind: "memory", id: "n1", title: "Gate code", detail: nil, body: nil, action: .init(label: "Forget it", data: "forget note n1")),
+                       RecordedCard(kind: "loop", id: "n2", title: "Ring the dentist", detail: "Open", body: nil, action: .init(label: "Done", data: "close loop n2"))],
+            card: Card(blocks: [], actions: [ActionButton(label: "Choose", data: "choose")]))
+}
+func tapped(_ data: String, _ label: String, card: String?) throws -> Data {
+    var f = ["type": "button_tapped", "id": cardMessage, "op": UUID().uuidString, "data": data, "label": label, "ts": "2026-01-01T12:02:00.000Z"]
+    f["card"] = card
+    return try JSONSerialization.data(withJSONObject: f)
+}
+let closed = try tapped("close loop n2", "Done", card: "n2")
+assert(sync.receive(closed))
+for journal in [sync, DesktopSync(key: key)] {   // live, and after a restart
+    var rows = [recordedRow()]
+    journal.snapshot.apply(to: &rows)
+    let row = rows.first { $0.wireID == cardMessage }!
+    assert(row.recorded!.map(\.done) == [nil, "Done"])
+    assert(row.buttons.count == 1 && row.card?.actions?.count == 1)
+    assert(row.recorded!.map(\.outcome) == [nil, "Done"] && row.recorded![1].heading == "Closed loop")
+}
+// The message's own buttons after that: they go, the memory still has its action.
+let thanked = try tapped("say thanks", "Thanks", card: nil)
+assert(sync.receive(thanked))
+var both = [recordedRow()]
+sync.snapshot.apply(to: &both)
+let used = both.first { $0.wireID == cardMessage }!
+assert(used.buttons.isEmpty && used.card?.actions?.isEmpty == true && used.recorded!.map(\.done) == [nil, "Done"])
+// A tap from before cards had their own keys names none: it is the card whose action it was.
+var legacy = recordedRow()
+legacy.use("forget note n1", label: "Forget it")
+assert(legacy.recorded!.map(\.done) == ["Forget it", nil] && legacy.recorded![0].outcome == "Asked to forget")
+// History marks a used card, and one that doesn't know yet never unmarks it.
+let theirs = try JSONDecoder().decode([RecordedCard].self, from: Data(#"[{"kind":"memory","id":"n1","title":"Gate code"},{"kind":"loop","id":"n2","title":"Ring the dentist","action":{"label":"Done","data":"close loop n2"},"done":"Done"}]"#.utf8))
+var healed = recordedRow()
+healed.heal(theirs)
+assert(healed.recorded!.map(\.done) == [nil, "Done"] && healed.buttons.count == 1)
+legacy.heal(theirs)
+assert(legacy.recorded!.map(\.done) == ["Forget it", "Done"])
 print("desktop sync checks passed")
 SWIFT
 } > "$T/check.swift"

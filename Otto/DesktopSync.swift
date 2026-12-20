@@ -9,6 +9,8 @@ final class DesktopSync: @unchecked Sendable {
         let label: String
         let ts: String
         let dismissed: Bool?
+        /// The recorded card whose action this was. Nil when it answered the message itself.
+        let card: String?
     }
     struct State: Codable {
         var read: Set<String> = []
@@ -19,10 +21,9 @@ final class DesktopSync: @unchecked Sendable {
         }
 
         func apply(to messages: inout [Message]) {
-            let answered = Set(taps.values.map(\.id))
-            for i in messages.indices where answered.contains(messages[i].wireID) {
-                messages[i].buttons = []
-                messages[i].card?.actions = []
+            let byMessage = Dictionary(grouping: taps.values, by: \.id)
+            for i in messages.indices {
+                for tap in byMessage[messages[i].wireID] ?? [] { messages[i].use(tap.data, label: tap.label, card: tap.card) }
             }
             for tap in taps.values where tap.dismissed != true {
                 if let i = messages.firstIndex(where: { $0.wireID == tap.op }) {

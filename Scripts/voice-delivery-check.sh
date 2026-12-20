@@ -15,10 +15,11 @@ def method(source, name):
 store = pathlib.Path('Otto/OttoApp.swift').read_text()
 backend = pathlib.Path('Otto/Backend.swift').read_text()
 live = pathlib.Path('Otto/LiveBackend.swift').read_text()
-parts = ['import Foundation', backend[backend.index('enum Sender:'):backend.index('struct CalEvent:')]]
+recorded = pathlib.Path('Otto/Recorded.swift').read_text()
+parts = ['import Foundation', backend[backend.index('enum Sender:'):backend.index('struct CalEvent:')],
+         recorded[recorded.index('struct RecordedCard'):recorded.index('/// Sits inside')]]
 parts += ['''
 struct DashTrigger: Codable, Hashable {}
-struct RecordedCard: Codable, Hashable {}
 struct OTPCode: Codable, Hashable { var code = "" }
 struct CallRecord: Codable, Hashable {}
 enum KeyboardCode { static func clear(_ code: String) {} }

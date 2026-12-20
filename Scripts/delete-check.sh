@@ -8,12 +8,12 @@ T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 {
   echo 'import Foundation'
+  sed -n '/^struct RecordedCard/,/^}/p' Otto/Recorded.swift
   sed -n '/^enum Sender:/,/^struct CalEvent:/p' Otto/Backend.swift | sed '$d'
   sed -n '/^struct Card: Codable/,/MARK: - Views/p' Otto/Cards.swift
   cat <<'SWIFT'
 struct CallRecord: Codable, Equatable {}
 struct DashTrigger: Codable, Equatable {}
-struct RecordedCard: Codable, Equatable {}
 struct OTPCode: Codable, Equatable {}
 enum ImageStore { static func data(_ id: UUID) -> Data? { nil } }
 let buttons = [ActionButton(label: "Send", data: "send")]

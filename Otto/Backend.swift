@@ -151,6 +151,25 @@ struct Message: Identifiable, Codable, Equatable {
     static func wire(_ id: String) -> String { UUID(uuidString: id)?.uuidString ?? id }
 }
 
+extension Message {
+    /// An action of this message was used, here or on another device. Its buttons are one-shot as a set; a recorded
+    /// card's action only on its own (`card`), so the buttons and the other cards stay. A server from before cards
+    /// had keys of their own names none: the card is then the one whose action it was.
+    mutating func use(_ data: String, label: String, card id: String? = nil) {
+        if let i = recorded?.firstIndex(where: { c in id.map { $0 == c.id } ?? (c.action?.data == data) }), recorded?[i].done == nil { recorded?[i].done = label }
+        guard id == nil else { return }
+        buttons = []
+        card?.actions = []
+    }
+
+    /// Takes over which cards history says were used. Never the other way: a tap still on its way isn't in history yet.
+    mutating func heal(_ theirs: [RecordedCard]?) {
+        for c in theirs ?? [] where c.done != nil {
+            if let i = recorded?.firstIndex(where: { $0.id == c.id && $0.kind == c.kind }), recorded?[i].done == nil { recorded?[i].done = c.done }
+        }
+    }
+}
+
 extension [Message] {
     /// Takes out the messages Otto deleted, by wireID, and everything they carried (card, buttons, job cards).
     /// A reply to one stays and is marked, so its quote can say so. False when nothing here changed.

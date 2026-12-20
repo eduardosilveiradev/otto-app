@@ -10,6 +10,7 @@ trap 'rm -rf "$T"' EXIT
 L=Otto/LiveBackend.swift
 {
   echo 'import Foundation'
+  sed -n '/^struct RecordedCard/,/^}/p' Otto/Recorded.swift
   sed -n '/^enum Sender:/,/^struct CalEvent:/p' Otto/Backend.swift | sed '$d'
   sed -n '/^struct Card: Codable/,/MARK: - Views/p' Otto/Cards.swift
   echo 'enum LiveBackend {'
@@ -22,7 +23,6 @@ L=Otto/LiveBackend.swift
   echo '}'
   cat <<'SWIFT'
 struct DashTrigger: Codable, Equatable {}
-struct RecordedCard: Codable, Equatable {}
 struct OTPCode: Codable, Equatable {}
 struct CallRecord: Codable, Equatable {}
 enum ImageStore { static func data(_ id: UUID) -> Data? { nil } }

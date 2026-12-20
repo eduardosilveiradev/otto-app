@@ -52,20 +52,18 @@ private struct LoopsList: View {
     }
 
     private func row(_ r: LoopRow, closed: Bool) -> some View {
-        NavigationLink {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text(r.text).textSelection(.enabled)
-                    Text(meta(r)).font(.footnote).foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading).padding()
-            }
-            .navigationTitle(closed ? "Closed loop" : "Open loop").navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button(closed ? "Reopen" : "Done") { flip(r.id, done: !closed) } }
-        } label: {
-            HStack(spacing: 12) {
+        HStack(spacing: 4) {
+            // Its own button beside the link, as in Reminders: the circle closes the loop, the words open it.
+            Button { flip(r.id, done: !closed) } label: {
                 Image(systemName: closed ? "checkmark.circle.fill" : "circle")   // Reminders' mark, bare
-                    .font(.title3.weight(.light)).foregroundStyle(.secondary).frame(width: 26)
+                    .font(.title3.weight(.light)).foregroundStyle(.secondary)
+                    .frame(minWidth: 44, minHeight: 44).contentShape(.rect)
+            }
+            .buttonStyle(.press)
+            .padding(.leading, -9).padding(.vertical, -8)   // the mark stays on the list's edge, the target goes round it
+            .accessibilityLabel(closed ? "Reopen" : "Done")
+            .accessibilityValue(r.text)
+            NavigationLink { LoopPage(text: r.text, meta: meta(r), closed: closed) { await set(r.id, done: $0) } } label: {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(r.text).lineLimit(3).strikethrough(closed).foregroundStyle(closed ? .secondary : .primary)
                     let m = meta(r)
@@ -77,6 +75,7 @@ private struct LoopsList: View {
                     } else if !m.isEmpty {
                         Text(m).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
                     }
+                    if store.loopMissed == r.id { Text(OttoStore.loopMissedLine).font(.footnote).foregroundStyle(Color.redInk) }
                 }
             }
         }
@@ -115,11 +114,47 @@ private struct LoopsList: View {
         }
     }
 
-    private func flip(_ id: String, done: Bool) {
+    private func flip(_ id: String, done: Bool) { Task { await set(id, done: done) } }
+
+    @discardableResult private func set(_ id: String, done: Bool) async -> Bool {
         flipped.formSymmetricDifference([id])
-        Task {
-            if await store.backend.setLoop(id, done: done) { await reload(); flipped.remove(id) }
-            else { flipped.formSymmetricDifference([id]) }
+        guard await store.setLoop(id, done: done) else { flipped.formSymmetricDifference([id]); return false }
+        await reload()
+        flipped.remove(id)
+        return true
+    }
+}
+
+/// One loop in full. It keeps its own word on whether it's closed: closing moves its row to the list's other section,
+/// and a page pushed from a row that's gone is never drawn again from the list.
+private struct LoopPage: View {
+    let text: String; let meta: String
+    @State private var closed: Bool
+    let set: (Bool) async -> Bool
+    @State private var missed = false
+
+    init(text: String, meta: String, closed: Bool, set: @escaping (Bool) async -> Bool) {
+        self.text = text; self.meta = meta; self.set = set
+        _closed = State(initialValue: closed)
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                Text(text).textSelection(.enabled)
+                Text(meta).font(.footnote).foregroundStyle(.secondary)
+                if missed { Text(OttoStore.loopMissedLine).font(.footnote).foregroundStyle(Color.redInk) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading).padding()
+        }
+        .navigationTitle(closed ? "Closed loop" : "Open loop").navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            Button(closed ? "Reopen" : "Done") {
+                let to = !closed
+                closed = to
+                missed = false
+                Task { if !(await set(to)) { closed = !to; missed = true } }
+            }
         }
     }
 }

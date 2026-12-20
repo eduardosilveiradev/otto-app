@@ -54,6 +54,13 @@
  * "Ring my phone" as otto-core's deskquiet.ts keeps it, unless `old`: a ring.phone frame on every connect and every change,
  * {"type":"ring.phone","on"} from any app sets it and comes back to all of them, and an off while off sends nothing.
  *   curl -X POST 'localhost:<port>/test/ring?on=0'             the Mac turns it off (input there); on=1 turns it on
+ *
+ * Recorded cards and loops as otto-core has them: GET /app/dash/loops, the brief's, POST /app/loop {id, done}; a tap on a card's action
+ * closes that card alone (`done` on it in /app/history) and goes to the other devices as "button_tapped" with `card`.
+ *   curl -X POST 'localhost:<port>/test/recorded'             a reply carrying a loop (a long one), a memory and a button
+ *   curl -X POST 'localhost:<port>/test/used?card=l1'         that card used on another device (&quiet=1: only history says so)
+ *   curl -X POST 'localhost:<port>/test/loops?down=1'         POST /app/loop answers 503 until down=0; stale=1 keeps serving
+ *                                                            the brief as it is now, as otto-core does until it has rebuilt it
  */
 const port = Number(process.argv[2] ?? 4599), delay = Number(process.argv[3] ?? 0), old = process.argv[4] === 'old', noscreen = process.argv[4] === 'noscreen', noimage = process.argv[4] === 'noimage'
 const log = (...a: unknown[]) => console.log(new Date().toISOString().slice(11, 23), ...a)
@@ -79,6 +86,35 @@ const rows: Record<string, unknown>[] = [   // the thread since start, as /app/h
   { dir: 'out', text: 'Morning. Two things today: the dentist at 16:00 and the boiler man between 9 and 11.', ts: new Date(Date.now() - 3600_000).toISOString(), id: 'h1' },
   { dir: 'out', text: '', ts: new Date(Date.now() - 3500_000).toISOString(), id: 'h2', card: { title: 'This week', blocks: [{ type: 'progress', value: 0.6, label: '3 of 5 workouts' }], actions: [{ label: 'Log a workout', data: 'log a workout' }] } },
 ]
+type Recorded = { kind: string; id: string; title: string; detail?: string; action?: { label: string; data: string }; done?: string }
+type LoopRow = { id: string; text: string; tags: string[]; createdAt: string; due?: string; status: string; closedReason?: string; closedAt?: string }
+const longLoop = 'Ask the landlord about the boiler: it drops out every time the shower and the kitchen tap run together, the pressure gauge sits under 1 bar by the evening, and the engineer who came in October said the expansion vessel needs replacing but never sent the quote. '
+  + 'Get the quote in writing, check whether the contract makes it the landlord\u2019s bill, and settle a day for the work before the cold week. Mention the damp patch under the bathroom window as well, with the photos from last Sunday, and ask who pays for the second visit if the part has to be ordered. '
+  + 'If there is no answer by Friday, call the agency instead and ask for Teresa, who handled the last repair.'
+const loops: LoopRow[] = [
+  { id: 'l1', text: longLoop, tags: ['home'], createdAt: new Date(Date.now() - 86400_000).toISOString(), status: 'open' },
+  { id: 'l2', text: 'Pay electric bill, \u20ac112', tags: ['money'], createdAt: new Date(Date.now() - 5 * 86400_000).toISOString(), due: new Date(Date.now() - 86400_000).toISOString().slice(0, 10), status: 'open' },
+  { id: 'l3', text: 'Renew gym membership', tags: [], createdAt: new Date(Date.now() - 9 * 86400_000).toISOString(), status: 'done', closedReason: 'Paid on the 2nd', closedAt: new Date(Date.now() - 2 * 86400_000).toISOString() },
+]
+let loopsDown = false, staleBrief: ReturnType<typeof brief> | undefined
+const brief = () => ({ asOf: new Date().toISOString(), events: [], inbox: [], bulk: 0, loops: loops.filter(l => l.status === 'open').map(l => ({ id: l.id, title: l.text, due: l.due })), triggers: [] })
+function setLoop(id: string, done: boolean) {
+  const l = loops.find(l => l.id === id); if (!l) return false
+  l.status = done ? 'done' : 'open'; l.closedAt = done ? new Date().toISOString() : undefined; l.closedReason = undefined
+  log('loop', id, l.status); return true
+}
+/** As otto-core's appSyncedTap: one card's action, once; the tap's own device isn't told. */
+function useCard(data: string, op: string, from?: unknown, quiet = false) {
+  for (const row of rows) for (const c of (row.recorded ?? []) as Recorded[]) {
+    if (c.action?.data !== data || c.done) continue
+    c.done = c.action.label
+    if (c.kind === 'loop') setLoop(c.id, true)
+    const ts = new Date().toISOString()
+    rows.push({ dir: 'in', kind: 'tap', text: c.done, ts, id: op })
+    if (!quiet) for (const s of sockets) if (s !== from) s.send(JSON.stringify({ type: 'button_tapped', id: row.id, op, data, label: c.done, ts, card: c.id }))
+    log('card used', c.id, c.done); return
+  }
+}
 // Further back than /app/history goes: only a search finds these.
 const ancient = [
   { dir: 'in', text: 'Who was the C++ tutor Marta liked?', ts: '2026-03-02T09:00:00.000Z', id: '5F0B3C1E-8C56-4A52-9B7B-0F4E1C2D3A4B' },
@@ -267,7 +303,7 @@ Bun.serve({
       for (const ws of sockets) { ws.send(JSON.stringify({ type: 'showoff', on: true, until: new Date(showoffUntil).toISOString() })); ws.send(pinsFrame()) }
       return Response.json({ until: new Date(showoffUntil).toISOString() })
     }
-    if (p === '/app/brief') return Response.json({ asOf: new Date().toISOString(), events: [], inbox: [], bulk: 0, loops: [], triggers: [] })
+    if (p === '/app/brief') return Response.json(staleBrief ?? brief())
     if (p === '/app/settings') return Response.json({ toggles: [] })
     if (p === '/test/quoted') { void quoted(u.searchParams.get('drop') === '1'); return Response.json({ ok: true }) }
     if (p === '/test/turn') { void turn(Number(u.searchParams.get('todos') ?? 9), Number(u.searchParams.get('bubbles') ?? 1), Number(u.searchParams.get('compose') ?? process.env.COMPOSE_MS ?? 900)); return Response.json({ ok: true }) }
@@ -286,6 +322,21 @@ Bun.serve({
     }
     if (p === '/app/dash/rules') return Response.json({ rules: [...rules.values()] })
     if (p.startsWith('/app/dash/rules/') && req.method === 'DELETE') return Response.json({ revoked: rules.delete(decodeURIComponent(p.slice('/app/dash/rules/'.length))) })
+    if (p === '/app/dash/loops') return Response.json({ open: loops.filter(l => l.status === 'open'), plan: { close: [], propose: [], avoidance: [] }, recent: loops.filter(l => l.status !== 'open') })
+    if (p === '/app/loop') { if (loopsDown) return new Response(null, { status: 503 }); const b = await req.json() as { id: string; done: boolean }; return setLoop(b.id, b.done) ? Response.json(b) : new Response(null, { status: 404 }) }
+    if (p === '/test/loops') { loopsDown = u.searchParams.get('down') === '1'; staleBrief = u.searchParams.get('stale') === '1' ? brief() : undefined; return Response.json({ loopsDown, stale: !!staleBrief }) }
+    if (p === '/test/recorded') {
+      const recorded: Recorded[] = [{ kind: 'loop', id: 'l1', title: longLoop, detail: 'Open', action: { label: 'Done', data: 'close loop l1' } },
+        { kind: 'memory', id: 'n1', title: 'The boiler engineer is called Paolo', detail: 'Remembered', action: { label: 'Forget it', data: 'forget note n1' } }]
+      const m = { id: crypto.randomUUID().slice(0, 8), ts: new Date().toISOString(), text: 'noted both. shall i draft the message to the landlord?', buttons: [{ label: 'Draft it', data: 'draft it' }], recorded }
+      rows.push({ dir: 'out', ...m }); for (const ws of sockets) ws.send(JSON.stringify({ type: 'message', ...m }))
+      return Response.json({ id: m.id })
+    }
+    if (p === '/test/used') {
+      const card = u.searchParams.get('card'), c = rows.flatMap(r => (r.recorded ?? []) as Recorded[]).find(c => c.id === card)
+      if (c?.action) useCard(c.action.data, crypto.randomUUID(), undefined, u.searchParams.get('quiet') === '1')
+      return Response.json({ card: c ?? null })
+    }
     if (p === '/app/dash/people') return Response.json({ cards: people })
     if (p === '/app/dash/changelog') return Response.json(changelog)
     if (p === '/test/whatsnew') {
@@ -362,6 +413,7 @@ Bun.serve({
           rows.push({ dir: 'in', text: f.text ?? '', ts: new Date().toISOString(), id: f.id })
           if (process.env.TURN_ON_SEND) setTimeout(() => void turn(Number(process.env.TURN_ON_SEND), 1), 600)
         }
+        if (f.type === 'tap' && typeof f.data === 'string') useCard(f.data, op, ws)
         if (f.type === 'stop') {
           // The turn ends: typing off, and a word in the thread about where it got to.
           for (const s of sockets) { s.send(JSON.stringify({ type: 'typing', on: false })); s.send(JSON.stringify({ type: 'todos', items: [] })) }

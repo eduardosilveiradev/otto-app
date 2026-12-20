@@ -725,6 +725,20 @@ final class OttoStore {
                         files: [RemoteFile(id: "demo-pass-1", name: "Pass_1.pkpass", kind: "file"), RemoteFile(id: "demo-pass-2", name: "Pass_2.pkpass", kind: "file")]),
             ]
         }
+        // `-recordedThread`: a loop as long as you said it, and cards already used (`-openRecorded <id>` opens one's sheet).
+        if ProcessInfo.processInfo.arguments.contains("-recordedThread") {
+            let long = "Ask the landlord about the boiler: it drops out every time the shower and the kitchen tap run together, the pressure gauge sits under 1 bar by the evening, and the engineer who came in October said the expansion vessel needs replacing but never sent the quote. Get the quote in writing, check whether the contract makes it the landlord’s bill, and settle a day for the work before the cold week. Mention the damp patch under the bathroom window as well, with the photos from last Sunday, and ask who pays for the second visit if the part has to be ordered. If there is no answer by Friday, call the agency instead and ask for Teresa, who handled the last repair."
+            messages = [
+                Message(from: .me, text: "remind me to sort the boiler out", read: true),
+                Message(from: .otto, text: "noted, with everything you said.",
+                        recorded: [RecordedCard(kind: "loop", id: "long", title: long, detail: "Open", body: nil, action: .init(label: "Done", data: "close loop long")),
+                                   RecordedCard(kind: "memory", id: "memory", title: "The boiler engineer is called Paolo", detail: "Remembered", body: "He came in October.", action: .init(label: "Forget it", data: "forget note memory"))]),
+                Message(from: .otto, text: "these are dealt with.",
+                        recorded: [RecordedCard(kind: "loop", id: "done", title: "Book the next sim session", detail: "Due 2026-11-07", body: nil, action: .init(label: "Done", data: "close loop done"), done: "Done"),
+                                   RecordedCard(kind: "memory", id: "forgotten", title: "Stay on Max 5x until Desk launches", detail: "Remembered", body: nil, action: .init(label: "Forget it", data: "forget note forgotten"), done: "Forget it"),
+                                   RecordedCard(kind: "write", id: "undone", title: "Sim racing, Sat 7 Nov 12:00", detail: "Calendar", body: nil, action: .init(label: "Undo it", data: "undo write undone"), done: "Undo it")]),
+            ]
+        }
         // `-cardThread [types]`: Otto's cards, one per block type (Cards.swift).
         if let i = ProcessInfo.processInfo.arguments.firstIndex(of: "-cardThread") {
             let args = ProcessInfo.processInfo.arguments
@@ -1529,6 +1543,7 @@ final class OttoStore {
                 if messages[i].isVoice && !h.text.isEmpty && h.text != "(voice message)" { messages[i].text = h.text }
                 if h.read == true { messages[i].read = true }
             } else if h.from == .otto {
+                messages[i].heal(h.recorded)   // a card used on another device
                 if messages[i].isVoice && messages[i].audio == nil && h.audio != nil { messages[i].audio = h.audio }
                 // History says no voice is coming (its synthesis failed or is off, and the frame saying so was missed):
                 // stop waiting for one, or the thread shows a voice bar, and talk holds the reply back, for 90 s.
@@ -1811,14 +1826,15 @@ final class OttoStore {
         Notifier.clear(state.notificationIDs(in: messages))
     }
 
-    func tap(_ button: ActionButton, on id: Message.ID) {
+    /// `card`: the recorded card whose action this is.
+    func tap(_ button: ActionButton, on id: Message.ID, card: String? = nil) {
         // The what's-new card's door to the change log: opened here, never sent, and the card keeps it.
         if button.data == ActionButton.openChangelog { openPage = "WhatsNew"; return }
         // Buttons are one-shot, same as Telegram: strip them once tapped.
         guard let i = messages.firstIndex(where: { $0.id == id }) else { return }
         let source = messages[i].wireID
-        messages[i].buttons = []
-        messages[i].card?.actions = []
+        messages[i].use(button.data ?? "", label: button.label, card: card)
+        if let card, messages[i].recorded?.contains(where: { $0.id == card && $0.kind == "loop" }) == true { loopMarks[card] = (true, .now) }
         // Kept and retried like a message: a "send ✓" lost in a frozen socket would otherwise look sent.
         let m = Message(from: .me, text: button.label, pending: true, tap: button.data ?? "", tapOf: source)
         messages.append(m)
@@ -1838,7 +1854,33 @@ final class OttoStore {
         if !same { Task { await backend.react(to: wire, emoji: emoji) } }
     }
 
-    func refreshBrief() async { brief = await backend.brief() }
+    /// Keeps the last one when the Mac can't be reached (an unread brief is stamped `.distantPast`).
+    func refreshBrief() async {
+        let b = await backend.brief()
+        guard brief == nil || b.asOf > .distantPast else { return }
+        brief = b
+        loopMarks = loopMarks.filter { $0.value.at > b.asOf }
+        loopMissed = nil
+    }
+
+    /// Loops closed or reopened from this phone since the brief it holds was built: the brief still lists them as they
+    /// were. Kept here, not in the contact card, which forgot them as it closed and showed them open again.
+    private(set) var loopMarks: [String: (done: Bool, at: Date)] = [:]
+    /// The loop whose last change the Mac didn't take.
+    private(set) var loopMissed: String?
+    static let loopMissedLine = "Didn’t change: your Mac didn’t answer. Try again."
+
+    /// Closes a loop, or reopens it: shown at once, put back (and said) if the Mac doesn't take it.
+    @discardableResult func setLoop(_ id: String, done: Bool) async -> Bool {
+        let before = loopMarks[id], at = Date.now
+        loopMarks[id] = (done, at)
+        loopMissed = nil
+        if await backend.setLoop(id, done: done) { return true }
+        if loopMarks[id]?.at == at { loopMarks[id] = before }
+        loopMissed = id
+        AccessibilityNotification.Announcement(Self.loopMissedLine).post()
+        return false
+    }
 
     /// Nil just reads it. Keeps the last known state when the Mac can't be reached.
     func setSnooze(_ change: SnoozeChange?) async {
