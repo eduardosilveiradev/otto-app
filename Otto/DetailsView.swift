@@ -10,7 +10,7 @@ struct DetailsView: View {
     @Environment(OttoStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     // Server URL and token persist (LiveBackend.fromDefaults reads them at launch).
-    // Speak-replies, snooze and closed loops live on the Mac.
+    // Speak-replies and snooze live on the Mac.
     @AppStorage("serverURL") private var server = ""
     @AppStorage("serverToken") private var token = ""
     @AppStorage("callNumber") private var callNumber = ""
@@ -22,7 +22,6 @@ struct DetailsView: View {
     /// Keepalive: instant notifications for some battery. Read by Keepalive.enabled.
     @AppStorage("stayAwake") private var stayAwake = true
     @AppStorage("talkSounds") private var talkSounds = true
-    @State private var done: Set<Loop.ID> = []
     /// `-screen Money` opens straight onto a page, for screenshots.
     @State private var screen = UserDefaults.standard.string(forKey: "screen")
     /// Someone tapped in iPhone Search: their page, over whatever the card is showing.
@@ -228,6 +227,7 @@ struct DetailsView: View {
             .listSectionSpacing(24)
             .contentMargins(.top, 8, for: .scrollContent)   // the face a short way under the bar, not 66pt down
             .refreshable { await store.refreshBrief(); await store.setSnooze(nil) }
+            .task { await store.refreshBrief() }   // the one from launch can be hours old
             .task {
                 async let s: Void = store.setSnooze(nil)
                 speakReplies = await store.backend.speakReplies(set: nil)
@@ -506,11 +506,9 @@ struct DetailsView: View {
         if !b.loops.isEmpty {
             Section("Open loops") {
                 ForEach(b.loops) { l in
-                    let closed = done.contains(l.id)
+                    let closed = store.loopMarks[l.id]?.done == true
                     Button {
-                        // Shown at once, put back if the Mac doesn't take it.
-                        done.formSymmetricDifference([l.id])
-                        Task { if !(await store.backend.setLoop(l.id, done: !closed)) { done.formSymmetricDifference([l.id]) } }
+                        Task { await store.setLoop(l.id, done: !closed) }
                     } label: {
                         HStack(spacing: 12) {
                             Image(systemName: closed ? "checkmark.circle.fill" : "circle")   // Reminders' mark, bare
@@ -523,9 +521,11 @@ struct DetailsView: View {
                                     Text("\(late ? "Was due" : "Due") \(due.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()))")
                                         .font(.footnote).foregroundStyle(late ? Color.redInk : Color.quietInk)
                                 }
+                                if store.loopMissed == l.id { Text(OttoStore.loopMissedLine).font(.footnote).foregroundStyle(Color.redInk) }
                             }
                             Spacer()
                         }
+                        .contentShape(.rect)   // the whole row: a plain button takes taps only on what it draws
                     }
                     .buttonStyle(.plain)
                     .accessibilityValue(closed ? "Closed" : "Open")

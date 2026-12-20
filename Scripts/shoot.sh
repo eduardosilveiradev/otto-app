@@ -133,6 +133,10 @@ shot chat buttons-short 6 "Otto's buttons in one row: a link, a copy and a reply
 shot chat buttons-long 6 "Otto's buttons: \"ok\", a very long label and an Arabic one" $B -cardThread buttons-long
 shot chat cards-image-text 6 "Image and text cards" $B -cardThread image,text
 shot chat schedule-recorded 6 "Schedule chip, recorded chips (money, loop, memory, place, calendar write), wallet passes" $B -scheduleThread
+shot chat recorded-used 6 "A loop as long as you said it, and cards already used" $B -recordedThread
+for c in long memory done; do
+  shot chat "recorded-sheet-$c" 6 "A recorded card's sheet: $c" $B -recordedThread -openRecorded $c
+done
 shot chat long-bubbles 6 "Long wrapping bubbles, links, terminal line" $B -seedThread
 shot chat thinking 6 "Otto working with no list: the step in the name's place, no bubble" $B -demoThread -thinking
 shot chat step-short 6 "The server's short step in the header" $B -demoThread -thinking -thinkingShort "Reading ChatView"

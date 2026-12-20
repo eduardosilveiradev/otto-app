@@ -52,20 +52,18 @@ private struct LoopsList: View {
     }
 
     private func row(_ r: LoopRow, closed: Bool) -> some View {
-        NavigationLink {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text(r.text).textSelection(.enabled)
-                    Text(meta(r)).font(.footnote).foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading).padding()
-            }
-            .navigationTitle(closed ? "Closed loop" : "Open loop").navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button(closed ? "Reopen" : "Done") { flip(r.id, done: !closed) } }
-        } label: {
-            HStack(spacing: 12) {
+        HStack(spacing: 4) {
+            // Its own button beside the link, as in Reminders: the circle closes the loop, the words open it.
+            Button { flip(r.id, done: !closed) } label: {
                 Image(systemName: closed ? "checkmark.circle.fill" : "circle")   // Reminders' mark, bare
-                    .font(.title3.weight(.light)).foregroundStyle(.secondary).frame(width: 26)
+                    .font(.title3.weight(.light)).foregroundStyle(.secondary)
+                    .frame(minWidth: 44, minHeight: 44).contentShape(.rect)
+            }
+            .buttonStyle(.press)
+            .padding(.leading, -9).padding(.vertical, -8)   // the mark stays on the list's edge, the target goes round it
+            .accessibilityLabel(closed ? "Reopen" : "Done")
+            .accessibilityValue(r.text)
+            NavigationLink { detail(r, closed: closed) } label: {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(r.text).lineLimit(3).strikethrough(closed).foregroundStyle(closed ? .secondary : .primary)
                     let m = meta(r)
@@ -77,12 +75,25 @@ private struct LoopsList: View {
                     } else if !m.isEmpty {
                         Text(m).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
                     }
+                    if store.loopMissed == r.id { Text(OttoStore.loopMissedLine).font(.footnote).foregroundStyle(Color.redInk) }
                 }
             }
         }
         .swipeActions {
             Button(closed ? "Reopen" : "Done") { flip(r.id, done: !closed) }.tint(closed ? .gray : .blue)
         }
+    }
+
+    private func detail(_ r: LoopRow, closed: Bool) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                Text(r.text).textSelection(.enabled)
+                Text(meta(r)).font(.footnote).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading).padding()
+        }
+        .navigationTitle(closed ? "Closed loop" : "Open loop").navigationBarTitleDisplayMode(.inline)
+        .toolbar { Button(closed ? "Reopen" : "Done") { flip(r.id, done: !closed) } }
     }
 
     /// The tidy-up's 05:00 in the phone's own clock style ("5:00 AM" or "05:00").
@@ -118,7 +129,7 @@ private struct LoopsList: View {
     private func flip(_ id: String, done: Bool) {
         flipped.formSymmetricDifference([id])
         Task {
-            if await store.backend.setLoop(id, done: done) { await reload(); flipped.remove(id) }
+            if await store.setLoop(id, done: done) { await reload(); flipped.remove(id) }
             else { flipped.formSymmetricDifference([id]) }
         }
     }

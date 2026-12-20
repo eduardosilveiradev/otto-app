@@ -748,7 +748,7 @@ final class LiveBackend: OttoBackend {
 
     func setLoop(_ id: String, done: Bool) async -> Bool {
         guard let body = try? JSONSerialization.data(withJSONObject: ["id": id, "done": done]) else { return false }
-        return await post("app/loop", body) != nil
+        return await post("app/loop", body, timeout: 20) != nil   // someone is looking at the circle
     }
 
     func speakReplies(set: Bool?) async -> Bool? {
@@ -919,14 +919,14 @@ final class LiveBackend: OttoBackend {
     }
 
     /// Uploads go over plain HTTP, not the socket: its frames are capped at 64 KB.
-    private func post(_ path: String, _ body: Data, query: [URLQueryItem] = [], contentType: String? = nil) async -> Data? {
+    private func post(_ path: String, _ body: Data, query: [URLQueryItem] = [], contentType: String? = nil, timeout: TimeInterval = 120) async -> Data? {
         var c = URLComponents(url: base.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
         if !query.isEmpty { c.queryItems = query }
         var req = URLRequest(url: c.url!)
         req.httpMethod = "POST"
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         if let contentType { req.setValue(contentType, forHTTPHeaderField: "Content-Type") }
-        req.timeoutInterval = 120   // transcription runs before the response
+        req.timeoutInterval = timeout   // 120: transcription runs before the response
         guard let (data, resp) = try? await session.upload(for: req, from: body),
               let code = (resp as? HTTPURLResponse)?.statusCode, (200..<300).contains(code) else { return nil }
         return data
