@@ -160,9 +160,9 @@ message's send time out, and `-revealCheck` pulls, grabs it on the way back and 
 followed the pull and came to rest.
 
 For voice notes, `-recordDemo` starts one. `-spokenWords <text>` shows the text as if you'd already said it.
-`-fakeVoice <file>` feeds 16 kHz mono 32-bit floats to the app as microphone input. `Scripts/contract-server.ts`
-returns live words. On a phone, Console logs the time from tap to first sound for each note (subsystem `dev.otto.app`,
-category `voice-note`).
+`-fakeVoice <file>` feeds 16 kHz mono 32-bit floats to the app as microphone input. `-otherAudio <file>` acts as if
+another app plays sound while that file exists. `Scripts/contract-server.ts` returns live words. On a phone, Console
+logs the time from touch to first sound for each note (subsystem `dev.otto.app`, category `voice-note`).
 
 A Release build with `OTHER_SWIFT_FLAGS='$(inherited) -DPERFDEMO'` also takes `-perfDemo`
 (sends, typing steps, tapbacks and replies in a loop, then prints how many frames ran late)
