@@ -2,6 +2,7 @@
 # The typing dots over a run of Otto's bubbles: they come up once, stay while each bubble goes in above them, and end
 # with the last. Runs the store's own methods, live loop and stream handlers (Otto/OttoApp.swift) as a plain script,
 # against the server's frames in the orders it sends them; no simulator.
+# Runs in real time, with about 0.2 s to spare where the span goes off and on: run it again if the Mac was very busy.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 T=$(mktemp -d)
