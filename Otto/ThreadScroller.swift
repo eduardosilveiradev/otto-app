@@ -934,8 +934,9 @@ extension View {
     @ObservationIgnored private var primed = false
     @ObservationIgnored private var wake: Task<Void, Never>?
     @ObservationIgnored private var dots = false
-    /// The reply that took the dots' place, and the height of the rows it replaced (the dots', and the bubble's
+    /// The reply that came out of the dots, and the height of the rows it replaced (the dots', and the bubble's
     /// when Otto stops working in the same update): it grows out of the dots with its bottom edge where theirs was.
+    /// With another on its way the dots stay, in front, and the same start carries it up from behind them to its place.
     @ObservationIgnored private(set) var morph: (id: UUID, from: CGFloat)?
     /// The message the bubble shows under: the newest when it came up. What lands while it shows goes below it, so
     /// the bubble (and the to-dos in it) stays where it is while the dots and the replies come in under it.
@@ -960,7 +961,7 @@ extension View {
         }
         // Only an answer that fits grows out of the dots: a taller one stops the thread with your message at the top
         // (ThreadScroller.parkGoal) and fades in under it, as in ChatGPT.
-        if reply, dots, !composing, let m, fits(m), let dotsHeight {
+        if reply, dots, let m, fits(m), let dotsHeight {
             morph = (m.id, dotsHeight + (was && !show.shown ? height ?? 0 : 0))   // the bubble goes too only if Otto stopped at once
         }
         if show.shown, !was { anchor = last }

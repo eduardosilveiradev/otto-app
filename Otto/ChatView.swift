@@ -440,7 +440,9 @@ struct ChatView: View {
                                                 removal: .opacity))
                 }
                 if showTyping, typingAt == nil { typingRow(newest: !composing) }
-                // Otto writing its message, under whatever it's working through. The message takes its place.
+                // Otto writing its message, under whatever it's working through. The message takes its place; with more
+                // on the way it goes in above, and this row, the same one throughout, moves down on the spring the thread
+                // rises on, so on screen the dots stay where they are.
                 if composing {
                     // With the gap the message will have, so one a line long takes its place without moving the thread.
                     let last = messages.last
@@ -572,7 +574,8 @@ struct ChatView: View {
             return n + max(1, Int((width / room).rounded(.up)))
         }
         let mine = lastMine.flatMap { scroller.height(of: $0.uuidString) } ?? 0
-        return (CGFloat(lines) * body.lineHeight + 29) * 1.2 + mine <= scroller.visibleHeight - 16
+        let dots = store.composing ? scroller.height(of: "composing") ?? 0 : 0   // they stay under it: another follows
+        return (CGFloat(lines) * body.lineHeight + 29) * 1.2 + mine + dots <= scroller.visibleHeight - 16
     }
 
     /// New rows at the end of the thread, told to ThreadScroller: yours sent from here go to the end from anywhere.
@@ -1382,7 +1385,7 @@ private struct Row: View {
     let receipt: Bool?
     /// Just sent from the composer: the bubble starts as the text field and morphs into place.
     var fresh = false
-    /// Otto's, taking the dots' place: the bubble grows out of them (ComposingDots) and its words fade in last.
+    /// Otto's, coming out of the dots: the bubble grows out of them (ComposingDots) and its words fade in last.
     var grow = false
     /// The text field's width when it was sent, for a fresh one (it starts out that wide).
     var field: CGFloat = 0
@@ -2509,8 +2512,9 @@ struct HoldsBottom: GeometryEffect {
     }
 }
 
-/// Otto writing its message: a tangerine dot opens into the bubble of typing dots (Claude Duet's sequence). The
-/// message grows out of it when it lands (Row.grow); without one it fades. Reduce Motion: it fades in, open.
+/// Otto writing its message: a dot opens into the bubble of typing dots, in the bubble's own grey throughout (Claude
+/// Duet's sequence). The message grows out of it when it lands (Row.grow); without one it fades. Reduce Motion: it
+/// fades in, open.
 struct ComposingDots: View {
     /// Open: three dots wide, and one line of a reply tall (`body`).
     static let width: CGFloat = 57
@@ -2533,15 +2537,14 @@ struct ComposingDots: View {
             .accessibilityLabel("Otto is writing")
     }
 
-    /// Up to a quarter: the dot appears. Then it widens into the bubble, tangerine to the bubble's grey, and the
-    /// dots and the tail come in at the end.
+    /// Up to a quarter: the dot appears. Then it widens into the bubble, and the dots and the tail come in at the end.
     private struct Opening: View, Animatable {
         var progress: CGFloat
         var animatableData: CGFloat { get { progress } set { progress = newValue } }
         var body: some View {
             let p = min(max(progress, 0), 1), q = max(0, (p - 0.25) / 0.75)
             ZStack(alignment: .leading) {
-                Widening(dot: 8 * min(1, p * 4), open: q).fill(Color.otto.mix(with: .incomingBubble, by: q))
+                Widening(dot: 8 * min(1, p * 4), open: q).fill(.incomingBubble)
                 BubbleShape(mine: false, tail: true).fill(.incomingBubble).opacity(max(0, (q - 0.7) / 0.3))
                 TypingDots().frame(width: 29, height: 7).padding(.leading, 14).opacity(max(0, (q - 0.6) / 0.4))
             }

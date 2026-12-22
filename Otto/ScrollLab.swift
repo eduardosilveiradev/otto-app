@@ -82,6 +82,8 @@ private let basilAnswer = "Here’s how:\n\n" + [
         func cue(_ word: String) {
             try? word.write(to: FileManager.default.temporaryDirectory.appending(path: "scroll-lab-cue"), atomically: true, encoding: .utf8)
         }
+        /// Where the dots end on screen, at rest.
+        var dotsBottom: CGFloat? { scroller.labFrame("composing").map { $0.maxY - scroller.view.contentOffset.y } }
         /// The keyboard and the draft, through the store's demo hooks.
         func focus(_ on: Bool) { store.demoFocus = on }
         func draft(_ text: String) { store.demoDraft = text }
@@ -140,13 +142,21 @@ private let basilAnswer = "Here’s how:\n\n" + [
             await l.step("reply out of them", after: 0.8) { l.store.ottoComposing = false; l.otto("sure, it’s done") }
             await l.step("rest", after: 1.2) { l.expect(l.scroller.pinned && abs(l.scroller.distance) < 0.5, "at the end, pinned") }
         },
-        // Three in a row, each out of its own dots: the ones above only move up to make room.
+        // Three in a row under one set of dots: the first two go in above them and they stay where they are on screen;
+        // the third takes their place.
         "compose3": { l in
             let replies = ["first, a short one", "second, a little longer than the first",
                            "third, and a longer one that wraps onto a second line to change the height"]
+            await l.step("dots", after: 1) { l.store.ottoComposing = true }
+            var held: CGFloat?
             for (i, text) in replies.enumerated() {
-                await l.step("dots \(i + 1)", after: i == 0 ? 1 : 0.15) { l.store.ottoComposing = true }
-                await l.step("reply \(i + 1)", after: 0.6) { l.store.ottoComposing = false; l.otto(text) }
+                await l.step("reply \(i + 1)", after: 0.9) {
+                    let now = l.dotsBottom
+                    if i > 0 { l.expect(now != nil && held != nil && abs(now! - held!) < 0.5, "the dots held (\(held ?? -1) then \(now ?? -1))") }
+                    held = now
+                    if i == replies.count - 1 { l.store.ottoComposing = false }
+                    l.otto(text)
+                }
             }
             await l.step("rest", after: 1.2) { l.expect(l.scroller.pinned && abs(l.scroller.distance) < 0.5, "at the end, pinned") }
         },
@@ -225,7 +235,7 @@ private let basilAnswer = "Here’s how:\n\n" + [
             await l.step("closed, keyboard up", after: 1.2) { mark() }
             await l.step("keyboard down") { l.focus(false) }
         },
-        // A burst through the live loop (the mock backend's): three of Otto's at once, each out of its own dots in turn.
+        // A burst through the live loop (the mock backend's): three of Otto's at once, in turn, under one set of dots.
         "composeburst": { l in
             await l.step("three at once", after: 1) {
                 // One span around them, closed as the last goes out (the server's order: the messages, then off).
@@ -234,7 +244,10 @@ private let basilAnswer = "Here’s how:\n\n" + [
                 (l.store.backend as? MockBackend)?.labSay(["first of three", "second, a moment later",
                                                           "third, and a longer one that wraps onto a second line to change the height"])
             }
-            await l.step("rest", after: 3.5) {
+            await l.step("first in, dots still up", after: 1.1) {
+                l.expect(l.store.messages.last?.text == "first of three" && l.store.ottoComposing, "the first went in above the dots")
+            }
+            await l.step("rest", after: 2.4) {
                 l.expect(l.store.messages.suffix(3).allSatisfy { $0.from == .otto } && !l.store.ottoComposing, "all three landed")
                 l.expect(l.scroller.pinned && abs(l.scroller.distance) < 0.5, "at the end, pinned")
             }
@@ -272,7 +285,7 @@ private let basilAnswer = "Here’s how:\n\n" + [
         },
         // Three of Otto's at once through the live loop, in one composing span closed as the last goes out (the server's
         // order). While the first one's dots show, the server edits the second and deletes the third, both still queued
-        // behind it; then you send during the second one's dots. The second lands as edited, the third never does, and
+        // behind it; then you send while the dots hold the second one. It lands as edited, the third never does, and
         // the reply the dots held lands before what you sent.
         "composequeue": { l in
             guard let mock = l.store.backend as? MockBackend else { l.expect(false, "needs the mock backend"); return }

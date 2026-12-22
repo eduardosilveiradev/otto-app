@@ -241,15 +241,19 @@ final class OttoStore {
     var ottoTodos: [TodoItem] = []
     /// The dots: Otto is writing the message it's about to send, and the message grows out of them. Driven by the
     /// server's `composing` span (`heardComposing`); the live loop holds a message that lands while they show until
-    /// they've been seen, then lands it in the same update that turns them off.
+    /// they've been seen. They stay on under a run of bubbles; the last lands in the update that turns them off.
     var ottoComposing = false
-    /// The server's span, as last heard. Several bubbles are one span: the dots come back between them.
+    /// The server's span, as last heard. Several bubbles are one span: the dots stay up under them until the last.
     @ObservationIgnored private var serverComposing = false
-    /// When the dots came up: a span of a few milliseconds still shows them for `dotsMinimum`.
+    /// When the dots came up, or a bubble last went in above them: a span of a few milliseconds still shows them for
+    /// `dotsMinimum`, and bubbles that come all at once go in that far apart.
     @ObservationIgnored private var dotsSince = ContinuousClock.now
     @ObservationIgnored private var dotsLater: Task<Void, Never>?
     /// Long enough for the dot to open into the bubble of dots (ComposingDots) and be read as such.
     static let dotsMinimum = 0.7
+    /// How long a bubble waits to hear whether it's the last: the server closes its span right behind the last one, and
+    /// opens it straight back up for a second message. Most of the time `dotsMinimum` already covers it.
+    static let dotsSettle = 0.35
     /// Otto's open to-dos while it isn't working: the pill in the header.
     var openTodos: [TodoItem] = []
     /// Otto's helpers (Helpers.swift), as the Mac last listed them less the done ones past their 6 s. Not tied to
@@ -360,30 +364,28 @@ final class OttoStore {
     /// The message the live loop holds back while its dots show, so an edit or a deletion that comes meanwhile
     /// still reaches it.
     @ObservationIgnored private var heldBack: Message?
-    /// What came for a message of Otto's still waiting behind the one whose dots show (the live loop):
-    /// new words, a voice, a deletion. Applied when the loop lets it in, so it lands as the server has it now.
-    @ObservationIgnored private var early: [String: Early] = [:]
-    private struct Early { var text: String?; var voiced = false; var audio: RemoteFile?; var gone = false }
+    /// Messages off the socket the live loop hasn't got to yet (one is held back, behind its dots). An edit, a voice or
+    /// a deletion reaches them here, so they land as the server has them now.
+    @ObservationIgnored private var behind: [Message] = []
+    /// Another bubble of Otto's is on its way: the server's span is still open, or one already waits its turn.
+    private var moreComing: Bool { serverComposing || behind.contains(where: takesDots) }
+    /// Whether a message waits for the dots: one of Otto's, with words, not here yet (history can bring it first).
+    private func takesDots(_ m: Message) -> Bool {
+        m.from == .otto && !m.text.isEmpty && !messages.contains { $0.wireID == m.wireID }
+    }
 
     /// A "typing off" waiting for a message to finish growing in (`doneComposing`).
     @ObservationIgnored private var typingOffLater: Task<Void, Never>?
 
-    /// The message the dots were for has landed: they go. A "typing off" heard meanwhile, or guessed from the message
-    /// (`guessOff`, an older server), takes the thinking bubble down only once the message has grown into place, so the
-    /// bubble above it stays where it is while it grows.
+    /// A message the dots were for has landed. With more on the way they stay up, untouched, and it went in above them;
+    /// the last one takes their place. A "typing off" heard meanwhile, or guessed from the message (`guessOff`, an older
+    /// server), takes the thinking bubble down only once that last one has grown into place, so the bubble above it
+    /// stays where it is while it grows.
     func doneComposing(guessOff: Bool = false) {
+        if guessOff { typingOffHeld = true }
+        guard !moreComing else { dotsSince = .now; return }
         ottoComposing = false
-        // More bubbles in the same span: their dots after a beat, so this one's growth and the next dots are drawn apart.
-        if serverComposing {
-            dotsLater?.cancel()
-            dotsLater = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(0.25))
-                guard !Task.isCancelled, let self, serverComposing, !ottoComposing else { return }
-                ottoComposing = true
-                dotsSince = .now
-            }
-        }
-        guard typingOffHeld || guessOff else { return }
+        guard typingOffHeld else { return }
         typingOffHeld = false
         typingOffLater?.cancel()
         typingOffLater = Task { [weak self] in
@@ -393,18 +395,23 @@ final class OttoStore {
         }
     }
 
-    /// The server's `composing` frame. On: the dots. Off with no message to take their place (the call failed, or the
-    /// message is already in): they go once they've had their time, and a little after, so a message whose frame was
-    /// taken in just behind this one still grows out of them.
+    /// The server's `composing` frame. On: the dots, or the ones already up carry on.
     func heardComposing(_ on: Bool) {
         serverComposing = on
         dotsLater?.cancel()
-        if on { if !ottoComposing { ottoComposing = true; dotsSince = .now }; return }
-        guard ottoComposing, heldBack == nil else { return }
-        let left = max(0.25, Self.dotsMinimum - (ContinuousClock.now - dotsSince) / .seconds(1))
+        if !on { retireDots() } else if !ottoComposing { ottoComposing = true; dotsSince = .now }
+    }
+
+    /// The dots with no message to take their place (the call failed, the message is already in, or was deleted): they
+    /// go once they've had their time, and a little after, so a message whose frame was taken in just behind, or a span
+    /// opened straight back up, still finds them there.
+    private func retireDots() {
+        guard ottoComposing, heldBack == nil, !moreComing else { return }
+        dotsLater?.cancel()
+        let left = max(Self.dotsSettle, Self.dotsMinimum - (ContinuousClock.now - dotsSince) / .seconds(1))
         dotsLater = Task { [weak self] in
             try? await Task.sleep(for: .seconds(left))
-            guard !Task.isCancelled, let self, !serverComposing, heldBack == nil else { return }
+            guard !Task.isCancelled, let self, heldBack == nil, !moreComing else { return }
             doneComposing()   // and a "typing off" held for a message that never came goes through
         }
     }
@@ -1191,10 +1198,8 @@ final class OttoStore {
         Task {
             for await (id, audio) in backend.voices {
                 if heldBack?.wireID == id { heldBack?.audio = audio; heldBack?.isVoice = audio != nil }
-                guard let i = messages.firstIndex(where: { $0.wireID == id }) else {
-                    if waiting(id) { early[id, default: Early()].voiced = true; early[id]?.audio = audio }
-                    continue
-                }
+                if let i = behind.firstIndex(where: { $0.wireID == id }) { behind[i].audio = audio; behind[i].isVoice = audio != nil }
+                guard let i = messages.firstIndex(where: { $0.wireID == id }) else { continue }
                 messages[i].audio = audio
                 messages[i].isVoice = audio != nil
             }
@@ -1212,14 +1217,14 @@ final class OttoStore {
                 if let i = messages.firstIndex(where: { $0.wireID == id }) {
                     if let o = messages[i].otp { KeyboardCode.clear(o.code) }
                     messages[i].text = text; messages[i].otp = nil
-                } else if waiting(id) { early[id, default: Early()].text = text }
+                } else if let i = behind.firstIndex(where: { $0.wireID == id }) { behind[i].text = text; behind[i].otp = nil }
                 if otpDrawer?.wireID == id { otpDrawer = nil }
             }
         }
         Task {
             for await id in backend.deletes {
                 if heldBack?.wireID == id { heldBack = nil }
-                if waiting(id) { early[id, default: Early()].gone = true }
+                behind.removeAll { $0.wireID == id }
                 drop([id])
             }
         }
@@ -1233,44 +1238,36 @@ final class OttoStore {
                 }
             }
         }
-        var landed = ContinuousClock.now - .seconds(1)
-        var landedComposed = false
-        for await incoming in backend.incoming {
-            var m = incoming
-            // As the server has it now, if it changed (or went) while it waited behind another message's dots.
-            if let e = early.removeValue(forKey: m.wireID) {
-                if e.gone { continue }
-                if let t = e.text { m.text = t; m.otp = nil }
-                if e.voiced { m.audio = e.audio; m.isVoice = e.audio != nil }
-            }
+        await landIncoming()
+    }
+
+    /// The live loop: each message off the socket into the thread, in order, Otto's by way of the dots.
+    private func landIncoming() async {
+        // Taken off the socket as they come, into `behind`, so a bubble landing knows whether another follows it.
+        let (arrived, arrive) = AsyncStream<Void>.makeStream()
+        Task {
+            for await m in backend.incoming { behind.append(m); arrive.yield() }
+            arrive.finish()
+        }
+        for await _ in arrived {
             // A message of Otto's that comes while the dots show (the server's `composing` span), with the thread on
-            // screen: held until the dots have had their time, then landed in the update that ends them, so it grows
-            // out of them. A later bubble of the same span gets dots of its own after a beat (`doneComposing`); one
-            // already waiting behind this one gets them here. Held back meanwhile (the beat too), an edit, a voice or a
-            // deletion still reaches it (`heldBack`), and what waits behind it keeps theirs (`early`). No span (an
-            // older server): no dots, and the message simply lands.
+            // screen: held until the dots have had their time and it's clear whether another follows. With more to come
+            // it goes in above the dots, which stay as they are; the last lands in the update that ends them, so it grows
+            // out of them (`doneComposing`). Held back meanwhile, an edit, a voice or a deletion still reaches it
+            // (`heldBack`), and what waits behind it (`behind`). No span (an older server): no dots, and the message
+            // simply lands.
             var composed = false
-            let queued = landedComposed && ContinuousClock.now - landed < .seconds(0.1)
-            if foreground, animated, m.from == .otto, !m.text.isEmpty, ottoComposing || serverComposing || queued,
-               !messages.contains(where: { $0.wireID == m.wireID }) {
+            defer { if composed { doneComposing(guessOff: !serverTyping) } else { retireDots() } }
+            guard !behind.isEmpty else { continue }   // deleted while it waited
+            var m = behind.removeFirst()
+            if foreground, animated, ottoComposing, takesDots(m) {
                 heldBack = m
                 dotsLater?.cancel()
-                if !ottoComposing {
-                    try? await Task.sleep(for: .seconds(0.25))
-                    guard heldBack != nil else { continue }   // deleted in the beat, or let in by your send
-                    ottoComposing = true
-                    dotsSince = .now
-                }
-                try? await Task.sleep(until: dotsSince + .seconds(Self.dotsMinimum))
-                guard let held = heldBack else { doneComposing(); continue }   // deleted meanwhile
+                try? await Task.sleep(until: max(dotsSince + .seconds(Self.dotsMinimum), ContinuousClock.now + .seconds(Self.dotsSettle)))
+                guard let held = heldBack else { continue }   // deleted meanwhile, or let in by your send
                 m = held
                 heldBack = nil
                 composed = true
-            }
-            defer {
-                if composed { doneComposing(guessOff: !serverTyping) }
-                landed = ContinuousClock.now
-                landedComposed = composed
             }
             if !composed, !serverTyping, m.from == .otto { ottoTyping = false }
             // A reply held for a closed app is in /app/history too: a fresh launch reads
@@ -1297,12 +1294,6 @@ final class OttoStore {
         reconcileDesktop()
         if m.recorded?.contains(where: { $0.kind == "money" }) == true { Task { await syncSpending() } }   // a charge Otto just wrote down
         if let otp = m.otp { otpDrawer = m; offerToKeyboard(otp, sent: m.date) }
-    }
-
-    /// A message the live loop's queue may still hold (one is held now, behind its dots): not in the thread yet.
-    /// ponytail: at most 20 kept; an id that never comes stays until relaunch, and past 20 a change waits for history.
-    private func waiting(_ id: String) -> Bool {
-        heldBack != nil && heldBack?.wireID != id && early.count < 20 && !messages.contains { $0.wireID == id }
     }
 
     #if PERFDEMO
