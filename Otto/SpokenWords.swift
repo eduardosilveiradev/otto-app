@@ -67,27 +67,22 @@ final class SpokenWords {
 private struct Born: TextAttribute { var at: Double }
 
 /// What's been said so far, where typed text would be: grey and in a row of its own over the bar's, as Claude's app
-/// shows it. After the last word a caret stands as tall as the voice is loud. Five lines, then the oldest go up out
-/// of sight (they scroll back).
+/// shows it. Five lines, then the oldest go up out of sight (they scroll back).
 struct SpokenWordsView: View {
     let words: SpokenWords
-    let recorder: VoiceRecorder
     /// The box is another height: the thread makes room.
     let resized: () -> Void
-    /// Reduce Motion: the words still fade, the caret keeps one height and only changes colour.
+    /// Reduce Motion: the words still fade, the box takes its height at once.
     @Environment(\.accessibilityReduceMotion) private var still
     @Environment(\.dynamicTypeSize) private var size
     /// A line of body text.
     @ScaledMetric(relativeTo: .body) private var line: CGFloat = 22
-    @State private var caret = CaretLevel()
     /// The tallest it has been: a text with fewer words doesn't shrink the box under them.
     @State private var tall: CGFloat = 0
     /// Past five lines it rolls up a line at a time, unless you've scrolled back to read.
     @State private var place = ScrollPosition(edge: .top)
     @State private var reading = false
     private static let lines: CGFloat = 5
-    /// Room for the caret after a full line, inside what the scroll view clips.
-    private static let end: CGFloat = 6
     private static let top: CGFloat = 10
 
     var body: some View {
@@ -97,14 +92,12 @@ struct SpokenWordsView: View {
         ScrollView {
             TimelineView(.animation(minimumInterval: 1 / 60, paused: !words.begun)) { t in
                 let now = t.date.timeIntervalSinceReferenceDate
-                let level = caret.step(recorder.open ? recorder.loudness() : 0, at: now)
                 words.text
                     .font(.body)
                     .foregroundStyle(Color.quietInk)
-                    .textRenderer(WordsIn(now: now, level: still ? 0.6 : level, heard: caret.heard))
+                    .textRenderer(WordsIn(now: now))
             }
             .frame(maxWidth: .infinity, minHeight: line, alignment: .leading)
-            .padding(.trailing, Self.end)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in
                 guard h > tall + 0.5 else { return }
                 withAnimation(still ? nil : SpokenWords.grow) {
@@ -123,13 +116,11 @@ struct SpokenWordsView: View {
         .scrollIndicators(.hidden)
         .scrollDisabled(!more)
         .frame(height: height)
-        .padding(.trailing, -Self.end)
         .mask(alignment: .top) {
             VStack(spacing: 0) {
                 LinearGradient(colors: [.black.opacity(more ? 0 : 1), .black], startPoint: .top, endPoint: .bottom).frame(height: line * 0.8)
                 Color.black
             }
-            .padding(.trailing, -Self.end)
         }
         .padding(.horizontal, 14).padding(.top, Self.top)
         // Opens from nothing with the field, and cut to what's open so far: the first words would be over the time.
@@ -145,51 +136,19 @@ struct SpokenWordsView: View {
     }
 }
 
-/// The caret's height, main.py's meter: up with the voice at once, down over a third of a second.
-@MainActor private final class CaretLevel {
-    /// Decibels for an empty and a full caret.
-    private static let range = (-50.0, -15.0)
-    /// Of its full height, a second.
-    private static let fall = 3.0
-    /// Loud enough for the server to take as speech: quieter sound it leaves out.
-    private static let speech = 0.01
-    private var level = 0.0, last = 0.0
-    /// The caret lights up with it, so its height isn't the only sign.
-    private(set) var heard = false
-
-    func step(_ rms: Double, at now: Double) -> Double {
-        heard = rms >= Self.speech
-        let loud = min(1, max(0, (20 * log10(rms + 1e-9) - Self.range.0) / (Self.range.1 - Self.range.0)))
-        level = max(loud, level - Self.fall * max(0, now - last))
-        last = now
-        return level
-    }
-}
-
-/// Draws each word at its age's opacity, and the caret after the last one in.
+/// Draws each word at its age's opacity.
 private struct WordsIn: TextRenderer {
     var now: Double
-    var level: Double
-    var heard: Bool
-    private static let width: CGFloat = 3
-    private static let gap: CGFloat = 2.5
 
     func draw(layout: Text.Layout, in ctx: inout GraphicsContext) {
-        var end: Text.Layout.TypographicBounds?
         for run in layout.joined() {
             var c = ctx
             if let born = run[Born.self]?.at {
-                guard now >= born else { continue }   // not its turn yet; the caret waits before it
+                guard now >= born else { continue }   // not its turn yet
                 c.opacity = Self.easeOut((now - born) / SpokenWords.fade)
             }
             c.draw(run)
-            end = run.typographicBounds
         }
-        guard let end else { return }
-        // From half the line's height, so it never passes for a full stop, to all of it, standing where the letters do.
-        let full = end.ascent + end.descent, h = full * (0.5 + 0.5 * level)
-        let r = CGRect(x: end.rect.maxX + Self.gap, y: end.origin.y + end.descent - h, width: Self.width, height: h)
-        ctx.fill(Path(roundedRect: r, cornerRadius: Self.width / 2), with: .color(heard ? .accentColor : Color(.tertiaryLabel)))
     }
 
     /// Quint, the curve of cubic-bezier(0.23, 1, 0.32, 1).

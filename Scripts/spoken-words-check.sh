@@ -7,9 +7,8 @@ T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 cat > "$T/main.swift" <<'SWIFT'
 import SwiftUI
 enum UIAccessibility { static let isReduceMotionEnabled = true }
-extension Color { static let quietInk = Color.gray, tertiaryLabel = Color.gray }
+extension Color { static let quietInk = Color.gray }
 extension Color { init(_ c: Color) { self = c } }
-@MainActor final class VoiceRecorder { let open = true; func loudness() -> Double { 0 } }
 
 @MainActor func run() {
     func ok(_ c: Bool, _ why: String) { if !c { print("spoken words:", why); exit(1) } }

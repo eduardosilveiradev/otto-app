@@ -10,7 +10,7 @@ struct RecordingField: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if let words = recorder.words { SpokenWordsView(words: words, recorder: recorder, resized: resized) }
+            if let words = recorder.words { SpokenWordsView(words: words, resized: resized) }
             HStack(spacing: 8) {
                 Group {
                     ThinkingOrb(state: .listening, size: .px20)

@@ -141,14 +141,6 @@ final class VoiceRecorder {
         return max(l.average, l.peak * 0.6)
     }
 
-    /// The same moment's average alone (RMS): what the caret follows.
-    func loudness() -> Double {
-        #if DEBUG
-        if Self.demo { return Self.demoLevel }
-        #endif
-        return mic?.level().average ?? 0
-    }
-
     #if DEBUG
     private static let demo = ProcessInfo.processInfo.arguments.contains("-recordDemo") && NoteMic.fake == nil
     private static var demoLevel: Double {
