@@ -104,7 +104,7 @@ final class SessionHold: @unchecked Sendable {
         } catch {
             Self.log.notice("session not held: \(String(describing: error), privacy: .public)")
             letGo()
-            notBefore = .now + .seconds(10)
+            notBefore = .now + .seconds(2)   // the app may still be opening
         }
     }
 
