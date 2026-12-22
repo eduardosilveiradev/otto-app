@@ -5,10 +5,11 @@ import os
 
 /// Tap the mic to record, tap send to upload. AAC at 16 kHz mono: Whisper needs no more.
 ///
-/// The bar turns over on the tap itself, and the microphone opens behind it on a queue of its own (NoteMic). Opening
-/// one takes a moment, most of it iOS handing over the audio session, and on the main thread that was the wait before
-/// anything happened at all. `open` says when it hears. Before the tap nothing here takes the audio session or the
-/// microphone, not even to get ready: that would stop the music (Scripts/voice-recorder-check.sh holds this).
+/// The microphone starts to open as the finger lands (`press`), on a queue of its own (NoteMic), and the bar turns over
+/// as it lifts (`start`), with everything heard since. `open` says when it hears. Most of what opening takes is iOS
+/// handing over the audio session, so that is held ready while nothing else is playing (SessionHold). While something
+/// is, the touch takes it, and that stops the music. The microphone itself is never on before a touch
+/// (Scripts/voice-recorder-check.sh holds this).
 @MainActor @Observable
 final class VoiceRecorder {
     /// True while a note is recording, so the background keepalive leaves the mic's session alone.
@@ -28,9 +29,25 @@ final class VoiceRecorder {
     @ObservationIgnored private var asking = false
     @ObservationIgnored private var recorded = 0.0
 
+    /// The finger is on the mic. Nothing shows for it, and one that slides off again leaves nothing (`lift`). Over a clip
+    /// of Otto's it waits for the tap: only that should stop him.
+    func press(_ backend: any OttoBackend) {
+        guard mic == nil, !asking, AVAudioApplication.shared.recordPermission == .granted, AudioPlayer.shared.playing == nil else { return }
+        listen(backend)
+    }
+
+    /// The finger is off it, or the button is gone from under it. After a tap the note is on, or about to be.
+    func lift() {
+        guard started == nil, let mic else { return }
+        Task {
+            try? await Task.sleep(for: .milliseconds(80))
+            if started == nil, self.mic === mic { over(); mic.close() }
+        }
+    }
+
     /// The tap, or a long press on the field. The words come from `backend`; the recording needs nothing from it.
     func start(_ backend: any OttoBackend) {
-        guard mic == nil, !asking else { return }
+        guard started == nil, !asking else { return }
         problem = nil
         switch AVAudioApplication.shared.recordPermission {
         case .granted: begin(backend)
@@ -46,23 +63,29 @@ final class VoiceRecorder {
     }
 
     private func begin(_ backend: any OttoBackend) {
-        let tapped = mach_absolute_time()
+        if mic == nil { listen(backend) }   // no finger: VoiceOver, or a long press on the field
+        mic?.say("bar up")
+        #if DEBUG
+        // `-spokenWords <text>`: already said, for screenshots.
+        if let said = UserDefaults.standard.string(forKey: "spokenWords") { words = SpokenWords(); words?.show(said, at: 0) }
+        #endif
+        started = .now
+    }
+
+    /// Opens the microphone. Only a touch gets here.
+    private func listen(_ backend: any OttoBackend) {
+        let touched = mach_absolute_time()
         // Felt before the microphone is on: iOS holds haptics back while it is.
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         AudioPlayer.shared.hold()   // Otto's voice stops for yours, and waits where it was
         let w = SpokenWords()
         stream = backend.hearWords { [weak w] in w?.show($0) }
         words = stream == nil ? nil : w
-        #if DEBUG
-        // `-spokenWords <text>`: already said, for screenshots.
-        if let said = UserDefaults.standard.string(forKey: "spokenWords") { words = w; w.show(said, at: 0) }
-        #endif
         recorded = 0
-        started = .now
         Self.active = true
         // A screen that auto-locks mid-note backgrounds the app and the recording dies with it.
         UIApplication.shared.isIdleTimerDisabled = true
-        let mic = NoteMic(tapped: tapped, sound: stream.map { s in { @Sendable in s.hear($0) } })
+        let mic = NoteMic(touched: touched, sound: stream.map { s in { @Sendable in s.hear($0) } })
         self.mic = mic
         mic.onChange = { [weak self, weak mic] now in
             Task { @MainActor in
@@ -70,7 +93,10 @@ final class VoiceRecorder {
                 switch now {
                 case .hearing: self.open = true
                 case .waiting: self.open = false
-                case .failed: self.over(); mic.close(); self.problem = .failed   // say so instead of doing nothing
+                case .failed:
+                    let shown = self.started != nil
+                    self.over(); mic.close()
+                    if shown { self.problem = .failed }   // say so instead of doing nothing; before the tap, that tries again
                 }
             }
         }
@@ -134,8 +160,8 @@ final class VoiceRecorder {
 
 /// One voice note's microphone and file, on a queue of its own.
 ///
-/// The session is record-only, as the keyboard's dictation is: with no output side there is less to start, and other
-/// sound pauses until the note is over. The microphone is RemoteIO, what an AVAudioEngine is built on, with less to set
+/// On a session held ready (SessionHold) there is only the microphone to start. Without one the note takes its own,
+/// record-only as the keyboard's dictation is, and other sound pauses until the note is over. The microphone is RemoteIO, what an AVAudioEngine is built on, with less to set
 /// up around it. Sound is kept from the first sample it gives; the file is made after that, so nothing waits for it.
 final class NoteMic: @unchecked Sendable {
     enum Now: Sendable { case hearing, waiting, failed }
@@ -145,10 +171,10 @@ final class NoteMic: @unchecked Sendable {
     static let rate = 16_000.0
     static let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: 1, interleaved: false)!
     /// One queue for every note, so one started right after another waits for it to let go of the microphone.
-    private static let queue = DispatchQueue(label: "dev.otto.app.voice-note", qos: .userInteractive)
+    static let queue = DispatchQueue(label: "dev.otto.app.voice-note", qos: .userInteractive)
     private static let log = Logger(subsystem: "dev.otto.app", category: "voice-note")
 
-    private let tapped: UInt64
+    private let touched: UInt64
     private let sound: (@Sendable ([Float]) -> Void)?
     private let url = URL.temporaryDirectory.appending(path: "voice-\(UUID().uuidString).m4a")
 
@@ -163,7 +189,8 @@ final class NoteMic: @unchecked Sendable {
     /// Something else has the microphone, a phone call or Siri: not to be fought for.
     private var taken = false
     private var lastTry: UInt64 = 0
-    /// The session as it was, to put back: left record-only, a clip played next would make no sound.
+    /// The session as it was before the note took its own, to put back: left record-only, a clip played next would make
+    /// no sound. nil on the one held ready.
     private var prior: (category: AVAudioSession.Category, mode: AVAudioSession.Mode, options: AVAudioSession.CategoryOptions)?
 
     // Read from the main thread too.
@@ -173,8 +200,8 @@ final class NoteMic: @unchecked Sendable {
 
     struct Level { var average = 0.0, peak = 0.0 }
 
-    init(tapped: UInt64, sound: (@Sendable ([Float]) -> Void)?) {
-        self.tapped = tapped
+    init(touched: UInt64, sound: (@Sendable ([Float]) -> Void)?) {
+        self.touched = touched
         self.sound = sound
     }
 
@@ -205,13 +232,23 @@ final class NoteMic: @unchecked Sendable {
         let t0 = mach_absolute_time()
         lastTry = t0
         unit = nil
+        if prior == nil, SessionHold.shared.ready() {
+            do {
+                unit = try MicUnit(onto: tape)
+                Self.log.notice("queue \(Self.ms(self.touched, t0), privacy: .public) ms after the touch, session held, microphone \(Self.ms(t0, mach_absolute_time()), privacy: .public) ms")
+                return
+            } catch {
+                Self.log.notice("the held session wouldn't do: \(String(describing: error), privacy: .public)")
+                SessionHold.shared.stale()
+            }
+        }
         let s = AVAudioSession.sharedInstance()
         if prior == nil { prior = (s.category, s.mode, s.categoryOptions) }
         try s.setCategory(.record, mode: .default)
         try s.setActive(true)
         let t1 = mach_absolute_time()
         unit = try MicUnit(onto: tape)
-        Self.log.notice("queue \(Self.ms(self.tapped, t0), privacy: .public) ms after the tap, session \(Self.ms(t0, t1), privacy: .public) ms, microphone \(Self.ms(t1, mach_absolute_time()), privacy: .public) ms")
+        Self.log.notice("queue \(Self.ms(self.touched, t0), privacy: .public) ms after the touch, session \(Self.ms(t0, t1), privacy: .public) ms, microphone \(Self.ms(t1, mach_absolute_time()), privacy: .public) ms")
     }
 
     /// Every 20 ms: what the microphone put on the tape, into the file and on to the words.
@@ -301,17 +338,20 @@ final class NoteMic: @unchecked Sendable {
     }
 
     private func giveBack() {
-        let s = AVAudioSession.sharedInstance()
-        try? s.setActive(false, options: .notifyOthersOnDeactivation)
-        if let prior { try? s.setCategory(prior.category, mode: prior.mode, options: prior.options) }
+        if let prior {
+            let s = AVAudioSession.sharedInstance()
+            try? s.setActive(false, options: .notifyOthersOnDeactivation)
+            try? s.setCategory(prior.category, mode: prior.mode, options: prior.options)
+        }
+        SessionHold.shared.done(stoppedMusic: prior != nil)
     }
 
-    /// How long after the tap: in Console (subsystem dev.otto.app, category voice-note), on any build.
+    /// How long after the touch: in Console (subsystem dev.otto.app, category voice-note), on any build.
     func say(_ what: String, at: UInt64 = mach_absolute_time()) {
-        let ms = Self.ms(tapped, at)
-        Self.log.notice("\(what, privacy: .public) \(ms, privacy: .public) ms after the tap")
+        let ms = Self.ms(touched, at)
+        Self.log.notice("\(what, privacy: .public) \(ms, privacy: .public) ms after the touch")
         #if DEBUG
-        print("voice note: \(what) \(ms) ms after the tap"); fflush(stdout)
+        print("voice note: \(what) \(ms) ms after the touch"); fflush(stdout)
         #endif
     }
 

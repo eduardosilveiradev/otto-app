@@ -927,10 +927,11 @@ struct Composer: View {
                         if !canSend {
                             Button { recorder.start(store.backend) } label: {
                                 // 38 tall: a one-line field's height, so it sits where it did beside one before the field took 40.
-                                Image(systemName: "waveform").frame(width: 36, height: 38)
+                                Image(systemName: "waveform").foregroundStyle(.secondary).frame(width: 36, height: 38)
                                     .padding(4).contentShape(.rect).padding(-4)   // 44pt or more to tap
                             }
-                            .tint(.secondary)
+                            .buttonStyle(Press { $0 ? recorder.press(store.backend) : recorder.lift() })   // the microphone opens as the finger lands
+                            .onDisappear { recorder.lift() }   // gone from under a finger that's still on it
                             .accessibilityLabel("Record voice message")
                             .transition(still ? .opacity.animation(.easeOut(duration: 0.15)) : .scale(scale: 0.6).combined(with: .opacity))
                         } else {
@@ -2403,18 +2404,23 @@ private struct VoiceRow: View {
 
     func toggle(_ id: String, load: () async -> Data?) async {
         if playing == id { player?.pause(); playing = nil; paused = id; return }
-        if paused == id, let p = player { paused = nil; playing = id; p.play(); return }
+        if paused == id, let p = player { paused = nil; playing = id; claim(); p.play(); return }
         stop()
         failed = nil
         guard let data = await load(), let p = try? AVAudioPlayer(data: data) else { failed = id; return }
-        try? AVAudioSession.sharedInstance().setCategory(.playback)
-        try? AVAudioSession.sharedInstance().setActive(true)
+        claim()
         p.delegate = self
         p.enableRate = true
         p.rate = rate
         p.play()
         player = p
         playing = id
+    }
+
+    /// Every time it plays: a voice note, or the session held ready for one, may have had it since.
+    private func claim() {
+        try? AVAudioSession.sharedInstance().setCategory(.playback)
+        try? AVAudioSession.sharedInstance().setActive(true)
     }
 
     func stop() { player?.stop(); player = nil; playing = nil; paused = nil }

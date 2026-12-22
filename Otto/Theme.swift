@@ -40,6 +40,8 @@ struct OttoAvatar: View {
 /// interruptibly. System bordered, prominent and glass buttons already do their own, so this is for
 /// plain and card-like ones. Under Reduce Motion it dims instead of moving; a disabled one never gives.
 struct Press: ButtonStyle {
+    /// Hears the finger land and leave, for something that has to get ready before the tap.
+    var touch: ((Bool) -> Void)?
     @Environment(\.accessibilityReduceMotion) private var still
     @Environment(\.isEnabled) private var enabled
     func makeBody(configuration: Configuration) -> some View {
@@ -51,6 +53,7 @@ struct Press: ButtonStyle {
             .opacity(enabled ? (down && still ? 0.6 : 1) : 0.4)
             .scaleEffect(down && !still ? 0.96 : 1)
             .animation(.spring(duration: 0.2, bounce: 0), value: down)
+            .onChange(of: down) { touch?(down) }
     }
 }
 
