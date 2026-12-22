@@ -38,6 +38,11 @@
  * the frame, talk.error "unknown talk frame"; `noimage` takes `off` and refuses only a picture, so the refusal
  * lands in the middle of a turn.
  *
+ * A voice note's live words (words.*, the hello's "words"), unless `old`: a canned sentence in two languages, a word for
+ * every 0.35 s of sound, sent whole each time it grows. WORDS_CMD='<command>' hears the sound instead: it gets the app's
+ * words.* frames as lines on its stdin and prints words.partial frames as lines. WORDS=0 leaves the hello without it;
+ * WORDS=fail gives up (words.error) after two seconds of sound. NOTE_TEXT='<words>' is what a note is transcribed as.
+ *
  * GET /app/dash/people lists made-up people, for iPhone Search.
  *
  * What's new as otto-core's docs/app-api.md has it, unless `old` (404, as an Otto from before the log): GET
@@ -71,6 +76,33 @@ const clips = clipDir ? readdirSync(clipDir).filter(f => /^s\d+-\d+\.wav$/.test(
 const cuts = new Set<string>()
 type Talk = { turn: string; phase: 'mic' | 'written' | 'answering'; audio: number }
 const talks = new Map<unknown, Talk>()
+const hearsWords = !old && process.env.WORDS !== '0'
+const canned = 'Allora Otto, I just talked to Marco e mi ha detto che la riunione è spostata a domani mattina, so can you please move everything else to the afternoon?'.split(' ')
+const notes = new Map<unknown, { id: string; bytes: number; said: number }>()
+/** Hears the sound for real, for whichever socket is recording. */
+const hearing = hearsWords && process.env.WORDS_CMD ? Bun.spawn(['sh', '-c', process.env.WORDS_CMD], { stdin: 'pipe', stdout: 'pipe', stderr: 'inherit' }) : undefined
+if (hearing) void (async () => {
+  let rest = ''
+  for await (const c of hearing.stdout.pipeThrough(new TextDecoderStream())) {
+    const lines = (rest + c).split('\n'); rest = lines.pop()!
+    for (const l of lines) for (const [ws, n] of notes) if (l.includes(n.id)) (ws as { send(s: string): void }).send(l)
+  }
+})()
+function words(ws: { send(s: string): void }, f: { type: string; id: string; audio?: string }): void {
+  if (f.type === 'words.start') { notes.set(ws, { id: f.id, bytes: 0, said: 0 }); log('words.start', f.id) }
+  const n = notes.get(ws)
+  if (hearing) { hearing.stdin.write(JSON.stringify(f) + '\n'); hearing.stdin.flush() }
+  if (!n || n.id !== f.id) { log(f.type, 'for a note that is over'); return }
+  if (f.type === 'words.audio') {
+    n.bytes += Buffer.from(f.audio ?? '', 'base64').length
+    const said = Math.min(canned.length, Math.floor(n.bytes / 32000 / 0.35))
+    if (process.env.WORDS === 'fail' && n.bytes > 64000) { notes.delete(ws); ws.send(JSON.stringify({ type: 'words.error', id: n.id, error: 'live words stopped' })); log('words.error', n.id); return }
+    if (!hearing && said > n.said) { n.said = said; ws.send(JSON.stringify({ type: 'words.partial', id: n.id, text: canned.slice(0, said).join(' ') })) }
+  }
+  if (f.type === 'words.end') { notes.delete(ws); log('words.end', f.id, `${(n.bytes / 32000).toFixed(1)} s of sound`) }
+}
+/** What a note or a talk's turn is heard as. */
+const noteText = process.env.NOTE_TEXT ?? 'Why is the sky blue?'
 const answerText = process.env.TALK_TEXT ?? 'Sunlight is a mix of every colour. The air scatters blue light much more than red.'
 const dropAt = process.env.TALK_DROP, downFor = Number(process.env.TALK_DOWN ?? 7) * 1000
 let downUntil = 0, dropped = false
@@ -148,7 +180,7 @@ const taken = new Map<string, string>()   // what Otto took in, by id: one per t
 function takeIn(id: string, how: string): boolean {
   if (taken.has(id)) { log(`deduped ${how} ${id} (already in by ${taken.get(id)})`); return false }
   taken.set(id, how); log(`TURN ${taken.size} by ${how} ${id}`)
-  rows.push({ dir: 'in', text: 'Why is the sky blue?', ts: new Date().toISOString(), id })
+  rows.push({ dir: 'in', text: noteText, ts: new Date().toISOString(), id })
   return true
 }
 /** Otto's answer as a thread message, to whoever is connected and to history. */
@@ -274,7 +306,7 @@ Bun.serve({
       await req.arrayBuffer()
       log('note', id, 'via', u.searchParams.get('via') ?? '-')
       if (takeIn(id, 'note')) setTimeout(() => answer(id), 1500)
-      return Response.json({ text: 'Why is the sky blue?' })
+      return Response.json({ text: noteText })
     }
     if (p === '/app') { await Bun.sleep(delay); return server.upgrade(req, { data: { token } }) ? undefined : new Response('upgrade failed', { status: 400 }) }
     if (p === '/test/raise') {
@@ -355,7 +387,7 @@ Bun.serve({
   websocket: {
     open(ws) {
       sockets.add(ws); log('socket open')
-      ws.send(JSON.stringify({ type: 'hello', acks: true, ...(old ? {} : { alerts: ['approval'], stop: true }), ...(Date.now() < showoffUntil ? { showoff: { until: new Date(showoffUntil).toISOString() } } : {}) }))
+      ws.send(JSON.stringify({ type: 'hello', acks: true, ...(old ? {} : { alerts: ['approval'], stop: true, ...(hearsWords ? { words: true } : {}) }), ...(Date.now() < showoffUntil ? { showoff: { until: new Date(showoffUntil).toISOString() } } : {}) }))
       ws.send(pinsFrame())
       for (const a of approvals.values()) ws.send(frame(a))
       if (browsing && !old) ws.send(browserFrame())
@@ -365,7 +397,7 @@ Bun.serve({
       sockets.delete(ws); log('socket closed')
       // As otto-core does: a turn still being said or written down is dropped; one written down and not yet answered is
       // answered as a thread message only (Otto takes a few seconds), for whoever is connected by then and in history.
-      const t = talks.get(ws); talks.delete(ws)
+      const t = talks.get(ws); talks.delete(ws); notes.delete(ws)
       if (t) cuts.add(t.turn)
       if (t?.phase === 'mic') log('dropped the turn being said', t.turn)
       if (t?.phase === 'written') setTimeout(() => answer(t.turn), 3000)
@@ -383,6 +415,7 @@ Bun.serve({
           if (!old && (noscreen || (noimage && !f.off))) ws.send(JSON.stringify({ type: 'talk.error', turn: talks.get(ws)?.turn, error: 'unknown talk frame' }))
           return
         }
+        if (typeof f.type === 'string' && f.type.startsWith('words.')) { if (hearsWords) words(ws, f); return }
         log('frame', String(m).slice(0, 300))
         if (!old && typeof f.type === 'string' && f.type.startsWith('talk.')) {
           const talk = talks.get(ws), turn = talk?.turn
@@ -392,9 +425,9 @@ Bun.serve({
           if (f.type === 'talk.end' && talk?.phase === 'mic') {
             if (drop(ws, 'ended')) return
             const said = (t: Record<string, unknown>) => ws.send(JSON.stringify({ turn, ...t }))
-            said({ type: 'talk.ending' }); said({ type: 'talk.final', text: 'Why is the sky blue?' })
+            said({ type: 'talk.ending' }); said({ type: 'talk.final', text: noteText })
             takeIn(turn!, 'stream')
-            ws.send(JSON.stringify({ type: 'echo', id: turn, text: 'Why is the sky blue?', ts: new Date().toISOString() }))
+            ws.send(JSON.stringify({ type: 'echo', id: turn, text: noteText, ts: new Date().toISOString() }))
             said({ type: 'talk.accepted' })
             talk.phase = 'written'
             if (drop(ws, 'final')) return

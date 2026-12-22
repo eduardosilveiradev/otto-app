@@ -189,7 +189,9 @@ private struct MainRoot: View {
                 if p == .active { GateWatch.shared.syncActivity() }
                 if p == .background { wasBackground = true; store.flush(); Notifier.scheduleRefresh() }
                 Grace.update(background: p == .background)
+                if p != .active { SessionHold.shared.update(front: false) }   // before the keepalive takes the session
                 Keepalive.update(background: p == .background)
+                if p == .active { SessionHold.shared.update(front: true) }    // and once it has given it back
             }
     }
 }

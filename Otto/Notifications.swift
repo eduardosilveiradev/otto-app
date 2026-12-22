@@ -261,6 +261,7 @@ enum Keepalive {
 
     private static func start() {
         guard player == nil else { return }
+        SessionHold.shared.finish()
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(.playback, options: [.mixWithOthers])
         try? session.setActive(true)

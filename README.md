@@ -80,6 +80,10 @@ what Otto knows about your day.
 - A web call leaves a line in the thread with how long it ran; tap it for
   what was said. During the call, tap the caption for the same
 - Voice notes play at 1×, 1.5× or 2×
+- Voice notes show your words as you speak, even if you switch languages
+  mid-sentence. Otto's server receives audio as you talk. Only you see the live
+  text. When you send the note, Otto still sends the recording. If you're offline
+  or the server can't show live words, Otto records the note as before.
 - A schedule's page has Change and Stop: both open the chat with the words
   ready, since Otto is the one who changes its schedules
 - What you were typing is still in the box after the app is closed
@@ -154,6 +158,11 @@ long unbroken newest pin and a photo, a card and a PDF the thread no longer has)
 `-pinsOpen one` opens the list or the newest pin's page. `-revealTimes` holds the thread pulled left, every
 message's send time out, and `-revealCheck` pulls, grabs it on the way back and lets go, then prints whether it
 followed the pull and came to rest.
+
+For voice notes, `-recordDemo` starts one. `-spokenWords <text>` shows the text as if you'd already said it.
+`-fakeVoice <file>` feeds 16 kHz mono 32-bit floats to the app as microphone input. `-otherAudio <file>` acts as if
+another app plays sound while that file exists. `Scripts/contract-server.ts` returns live words. On a phone, Console
+logs the time from touch to first sound for each note (subsystem `dev.otto.app`, category `voice-note`).
 
 A Release build with `OTHER_SWIFT_FLAGS='$(inherited) -DPERFDEMO'` also takes `-perfDemo`
 (sends, typing steps, tapbacks and replies in a loop, then prints how many frames ran late)
