@@ -864,8 +864,18 @@ struct Composer: View {
     /// under it. Not over a talk, a call or the keyboard's dictation: each has the microphone.
     private func holdToRecord() {
         guard !TalkLauncher.shared.open, !TalkSession.active, !CallManager.active, !Dictation.active, !VoiceRecorder.active else { return }
-        Task { await recorder.start() }
+        recorder.start(store.backend)
     }
+
+    private func sendVoice() {
+        let reply = store.takeReply()
+        guard let note = withAnimation(still ? nil : SpokenWords.grow, { recorder.stop() }) else { return }
+        Task { if let url = await note.finish() { store.sendVoice(url, replyTo: reply) } }
+    }
+
+    /// The field turning into the recording's and back: what was there is gone before what comes in shows over it.
+    private static let swap = AnyTransition.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.14).delay(0.05)),
+                                                       removal: .opacity.animation(.easeOut(duration: 0.06)))
 
     private var canSend: Bool { !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty }
 
@@ -880,51 +890,32 @@ struct Composer: View {
             HelperCapsule(helpers: helpers) { helpersOpen = true }.transition(.opacity)
         }
         HStack(alignment: .bottom, spacing: 12) {
-            Menu {
-                Button("Camera", systemImage: "camera") { showCamera = true }
-                    .disabled(!UIImagePickerController.isSourceTypeAvailable(.camera))   // none (a restriction, the simulator): UIKit raises on presenting it
-                Button("PDF", systemImage: "doc") { pickingPDF = true }
-                Button("Photos", systemImage: "photo.on.rectangle") { showLibrary = true }
-            } label: {
-                Image(systemName: "plus").font(.system(size: 19, weight: .medium))
-                    .frame(width: 40, height: 40)
-                    .glassEffect(.regular.interactive(), in: .circle)
-                    // 44pt to tap; the circle stays Messages' 40.
-                    .padding(2).contentShape(.rect).padding(-2)
+            ZStack {
+                if recorder.started != nil {
+                    Button { withAnimation(still ? nil : SpokenWords.grow) { recorder.cancel() } } label: { PlusGlyph(turned: true) }
+                        .accessibilityLabel("Cancel recording")
+                        .transition(still ? .opacity : PlusGlyph.turn(-45))
+                } else {
+                    Menu {
+                        Button("Camera", systemImage: "camera") { showCamera = true }
+                            .disabled(!UIImagePickerController.isSourceTypeAvailable(.camera))   // none (a restriction, the simulator): UIKit raises on presenting it
+                        Button("PDF", systemImage: "doc") { pickingPDF = true }
+                        Button("Photos", systemImage: "photo.on.rectangle") { showLibrary = true }
+                    } label: { PlusGlyph() }
+                    .accessibilityLabel("Add photo")
+                    .transition(still ? .opacity : PlusGlyph.turn(45))
+                }
             }
             .tint(.secondary)
-            .accessibilityLabel("Add photo")
+            .glassEffect(.regular.interactive(), in: .circle)
 
             VStack(alignment: .leading, spacing: 0) {
                 if let m = replying, recorder.started == nil { replyBar(m) }
                 if !attachments.isEmpty && recorder.started == nil { strip }
                 HStack(alignment: .bottom, spacing: 0) {
-                    if let started = recorder.started {
-                        Button { withAnimation(.snappy) { recorder.cancel() } } label: {
-                            Image(systemName: "xmark").frame(width: 36, height: 36)
-                                .padding(4).contentShape(.rect).padding(-4)   // 44pt to tap, laid out at 36
-                        }
-                        .tint(.secondary)
-                        .accessibilityLabel("Cancel recording")
-                        TimelineView(.periodic(from: started, by: 1)) { tl in
-                            let s = Int(tl.date.timeIntervalSince(started))
-                            HStack(spacing: 8) {
-                                ThinkingOrb(state: .listening, size: .px20)
-                                Text(String(format: "%d:%02d", s / 60, s % 60)).monospacedDigit()
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.vertical, 8)
-                        .transition(.opacity)
-                        Button { withAnimation(.snappy) { if let url = recorder.stop() { store.sendVoice(url, replyTo: store.takeReply()) } } } label: {
-                            Image(systemName: "arrow.up.circle.fill")
-                                .font(.system(size: 28))
-                                .symbolRenderingMode(.palette)
-                                .foregroundStyle(.white, Color.red)
-                                .frame(width: 36, height: 36)
-                                .padding(4).contentShape(.rect).padding(-4)   // 44pt to tap, laid out at 36
-                        }
-                        .accessibilityLabel("Send voice message")
+                    if recorder.started != nil {
+                        RecordingField(recorder: recorder, resized: ui.relayout, send: sendVoice)
+                            .transition(Self.swap)
                     } else {
                         ComposerTextView(text: $draft, focused: $focused, placeholder: "Message", onHold: holdToRecord) { images in
                             withAnimation(.snappy) { attachments += images.map { Attachment(image: $0) } }
@@ -932,9 +923,9 @@ struct Composer: View {
                         // One line (38pt) centred in the 40pt row whatever sits beside it: without this the bottom-aligned
                         // row centred it only while empty, and the send button's 40pt dropped the text 1pt on the first letter.
                         .frame(minHeight: 40)
-                        .transition(.opacity)
+                        .transition(Self.swap)
                         if !canSend {
-                            Button { Task { await recorder.start() } } label: {
+                            Button { recorder.start(store.backend) } label: {
                                 // 38 tall: a one-line field's height, so it sits where it did beside one before the field took 40.
                                 Image(systemName: "waveform").frame(width: 36, height: 38)
                                     .padding(4).contentShape(.rect).padding(-4)   // 44pt or more to tap
@@ -943,16 +934,7 @@ struct Composer: View {
                             .accessibilityLabel("Record voice message")
                             .transition(still ? .opacity.animation(.easeOut(duration: 0.15)) : .scale(scale: 0.6).combined(with: .opacity))
                         } else {
-                            // A 32pt circle 4pt in from the field's right and bottom edges: concentric with its
-                            // 20pt corner (16 + 4), centred on a one-line field, pinned to the bottom as it grows.
-                            Button(action: send) {
-                                Image(systemName: "arrow.up")
-                                    .font(.system(size: 16, weight: .bold))
-                                    .foregroundStyle(.white)
-                                    .frame(width: 32, height: 32)
-                                    .background(Color.blue, in: .circle)   // it commits, so it's blue: a grey arrow read as one that can't send
-                                    .padding(6).contentShape(.rect).padding(-6)   // 44pt to tap, laid out at 32
-                            }
+                            Button(action: send) { SendArrow() }
                             .buttonStyle(.press)
                             .padding(4)   // all round: a 40pt row, so one line centres it rather than the field
                             .accessibilityLabel("Send")
@@ -965,6 +947,7 @@ struct Composer: View {
             .animation(still ? nil : .snappy(duration: 0.22), value: canSend)
             .animation(still ? nil : .snappy(duration: 0.22), value: recorder.started != nil)
             .frame(minHeight: 40)
+            .clipShape(.rect(cornerRadius: 20, style: .continuous))   // words on their way out of a field already smaller than them
             .glassEffect(.regular, in: .rect(cornerRadius: 20, style: .continuous))
             // A sent bubble starts this wide (Row's FieldWide).
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { ui.fieldWidth = $0 }
@@ -1041,7 +1024,7 @@ struct Composer: View {
             if args.contains("-growDraft") {
                 for _ in 0..<40 { try? await Task.sleep(for: .milliseconds(120)); draft += "typing more words " }
             }
-            if args.contains("-recordDemo") { await recorder.start() }
+            if args.contains("-recordDemo") { recorder.start(store.backend) }
             // `-kbdDemo <text>`: the Otto keyboard's screenshots. Focuses the box with <text> in it;
             // a leading "#kbd …" line drives the keyboard's DEBUG preview (OttoKeyboard/Preview.swift).
             if let i = args.firstIndex(of: "-kbdDemo"), i + 1 < args.count { draft = args[i + 1]; focused = true }
@@ -1055,7 +1038,7 @@ struct Composer: View {
             }
         }
         #endif
-        .sensoryFeedback(.impact(weight: .medium), trigger: recorder.started != nil)
+        .sensoryFeedback(trigger: recorder.started != nil) { _, on in on ? nil : .impact(weight: .medium) }   // its start is felt from the recorder
         .micProblem(recorder)
         .fullScreenCover(isPresented: $showCamera) {
             CameraPicker { img in withAnimation(.snappy) { attachments.append(Attachment(image: img)) } }.ignoresSafeArea()
@@ -2436,6 +2419,9 @@ private struct VoiceRow: View {
 
     func stop() { player?.stop(); player = nil; playing = nil; paused = nil }
 
+    /// What's playing waits where it is: a voice note is starting.
+    func hold() { if let id = playing { player?.pause(); playing = nil; paused = id } }
+
     /// 0…1 through what's playing. Not observed: read it from a TimelineView.
     var progress: Double {
         guard let p = player, p.duration > 0 else { return 0 }
@@ -3485,75 +3471,6 @@ private struct CameraPicker: UIViewControllerRepresentable {
     }
 }
 
-/// Tap the mic to record, tap send to upload. AAC at 16 kHz mono: Whisper needs no more.
-@MainActor @Observable
-final class VoiceRecorder {
-    /// True while a note is recording, so the background keepalive leaves the mic's session alone.
-    static var active = false
-    private(set) var started: Date?
-    private var recorder: AVAudioRecorder?
-    /// Why the last try didn't start, until it's read: the microphone is switched off for Otto, or it wouldn't record.
-    enum Problem { case denied, failed }
-    var problem: Problem?
-
-    func start() async {
-        guard recorder == nil else { return }
-        problem = nil
-        guard await AVAudioApplication.requestRecordPermission() else { problem = .denied; return }
-        let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker])
-        try? session.setActive(true)
-        let url = URL.temporaryDirectory.appending(path: "voice-\(UUID().uuidString).m4a")
-        let settings: [String: Any] = [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 16_000,
-                                       AVNumberOfChannelsKey: 1, AVEncoderAudioQualityKey: AVAudioQuality.medium.rawValue]
-        let made = try? AVAudioRecorder(url: url, settings: settings)
-        made?.isMeteringEnabled = true
-        guard let r = made, r.record() else {
-            // Nothing is recording: give the audio session back, and say so instead of doing nothing.
-            try? session.setActive(false, options: .notifyOthersOnDeactivation)
-            problem = .failed
-            return
-        }
-        recorder = r
-        started = .now
-        Self.active = true
-        // A screen that auto-locks mid-note backgrounds the app and the recording dies with it.
-        UIApplication.shared.isIdleTimerDisabled = true
-    }
-
-    /// The finished file, or nil if nothing was recording.
-    func stop() -> URL? {
-        guard let r = recorder else { return nil }
-        r.stop()
-        recorder = nil
-        started = nil
-        Self.active = false
-        UIApplication.shared.isIdleTimerDisabled = false
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-        return r.url
-    }
-
-    /// Linear 0–1 loudness for the glow. Read off the recorder, not a second mic tap: the
-    /// library's own meter opens a mixable session, which lets music back in mid-note.
-    func level() -> Double {
-        guard let r = recorder else { return 0 }
-        #if DEBUG
-        // `-recordDemo`: a talking-shaped level, since the simulator's mic hears a quiet room.
-        if ProcessInfo.processInfo.arguments.contains("-recordDemo") {
-            let t = Date.now.timeIntervalSinceReferenceDate
-            return 0.06 + 0.1 * abs(sin(t * 5)) * abs(sin(t * 1.3))
-        }
-        #endif
-        r.updateMeters()
-        // The average is smoothed flat; part of the peak puts the punch of each word back.
-        let avg = pow(10, Double(r.averagePower(forChannel: 0)) / 20)
-        let peak = pow(10, Double(r.peakPower(forChannel: 0)) / 20)
-        return max(avg, peak * 0.6)
-    }
-
-    func cancel() { if let url = stop() { try? FileManager.default.removeItem(at: url) } }
-}
-
 /// The bubble's words and summary, for the pins strip and sheet (Pins.swift).
 extension Pin {
     static func summary(_ m: Message) -> String { Row.summary(m) }
@@ -3627,6 +3544,21 @@ struct ChatScreen: UIViewControllerRepresentable {
     func updateUIViewController(_ vc: KeyboardDock, context: Context) {}
 }
 
+/// Stands the composer on its host's bottom edge. The host never changes size, so a field that grows a line or splits
+/// into rows does it in SwiftUI's own animation, from the bottom up; a host resized under it cut that short, and one
+/// that centred its content (as hosting controllers do) dropped the whole bar for a moment.
+private struct StandsOnBottom: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let own = subviews[0].sizeThatFits(.init(width: proposal.width, height: nil))
+        // The dock measures with no limit and gets the composer's own height; the host asks with the height it has.
+        guard let h = proposal.height, h < 10_000 else { return own }
+        return CGSize(width: own.width, height: h)
+    }
+    func placeSubviews(in b: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews[0].place(at: CGPoint(x: b.midX, y: b.maxY), anchor: .bottom, proposal: .init(width: b.width, height: nil))
+    }
+}
+
 final class KeyboardDock: UIViewController {
     private let thread: UIHostingController<AnyView>
     private let composer: UIHostingController<AnyView>
@@ -3634,7 +3566,9 @@ final class KeyboardDock: UIViewController {
     private let ui: ComposerUI
     /// The thread's scroll view (ThreadScroller.swift): told what the composer and keyboard cover, from inside their animation.
     private let scroller: ThreadScroller
-    private var composerHeight: NSLayoutConstraint!
+    /// The composer's own height. Its host is as tall as the screen and never changes: see-through above the composer,
+    /// where touches go to the thread (DockView).
+    private var composerHeight: CGFloat = 52
     private var glowBottom: NSLayoutConstraint!
     /// How far the bar was sunk below its frame (Composer's offset) at the last layout.
     private var lastSink: CGFloat = 12
@@ -3647,7 +3581,10 @@ final class KeyboardDock: UIViewController {
         let scroller = ThreadScroller()
         self.scroller = scroller
         thread = UIHostingController(rootView: AnyView(ChatView(ui: ui, scroller: scroller).environment(store)))
-        composer = UIHostingController(rootView: AnyView(Composer(ui: ui).environment(store)))
+        composer = UIHostingController(rootView: AnyView(StandsOnBottom {
+            // Another height for whatever reason (an approval waiting, a line more): the thread makes room for it.
+            Composer(ui: ui).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _ in ui.relayout() }
+        }.environment(store)))
         glow = UIHostingController(rootView: AnyView(ScreenGlow(ui: ui)))
         super.init(nibName: nil, bundle: nil)
     }
@@ -3660,6 +3597,7 @@ final class KeyboardDock: UIViewController {
         // Composer's .padding(.top, 6) plus its .offset(y: 22), while the keyboard is down. Not while
         // typing: a tap just above the field would land on the thread and close the keyboard.
         dock.emptyTop = { [ui] in ui.focused ? 0 : 28 }
+        dock.composerTop = { [weak self] in self?.composerTop ?? 0 }
         view = dock
     }
 
@@ -3676,9 +3614,10 @@ final class KeyboardDock: UIViewController {
         }
         glow.view.isUserInteractionEnabled = false   // touches go through to the thread
         glow.safeAreaRegions = []                    // down to the real screen edge
+        // Its host reaches up under the status bar: that inset would be measured as part of the composer.
+        composer.safeAreaRegions = []
         // Measured at the real width (intrinsic size measures unconstrained, so a long
         // draft never wrapped and the box stayed one line tall).
-        composerHeight = composer.view.heightAnchor.constraint(equalToConstant: 52)
         glowBottom = glow.view.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         ui.relayout = { [weak self] in DispatchQueue.main.async { self?.measureComposer(animated: true) } }
         NSLayoutConstraint.activate([
@@ -3695,9 +3634,12 @@ final class KeyboardDock: UIViewController {
             composer.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             composer.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             composer.view.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
-            composerHeight,
+            composer.view.heightAnchor.constraint(equalTo: view.heightAnchor),
         ])
     }
+
+    /// The composer's top edge, at the bottom of its host.
+    private var composerTop: CGFloat { composer.view.frame.maxY - composerHeight }
 
     /// The thread scrolls under the composer (the glass needs something behind it), so
     /// its bottom inset is whatever the composer and keyboard cover.
@@ -3705,9 +3647,10 @@ final class KeyboardDock: UIViewController {
         guard view.bounds.width > 0 else { return }
         let h = composer.sizeThatFits(in: CGSize(width: view.bounds.width, height: .greatestFiniteMagnitude)).height
         ui.height = h
-        guard abs(h - composerHeight.constant) > 0.5 else { return }
-        composerHeight.constant = h
+        guard abs(h - composerHeight) > 0.5 else { return }
+        composerHeight = h
         resized = true
+        view.setNeedsLayout()   // told to the thread from there, inside this animation
         if animated { UIView.animate(withDuration: 0.2) { self.view.layoutIfNeeded() } }
     }
 
@@ -3721,7 +3664,7 @@ final class KeyboardDock: UIViewController {
         }
         // Less the 12 the bar has sunk below its frame with the keyboard down (Composer's offset).
         let sink: CGFloat = ui.focused ? 0 : 12
-        let covered = max(0, view.bounds.maxY - composer.view.frame.minY - view.safeAreaInsets.bottom - sink)
+        let covered = max(0, view.bounds.maxY - composerTop - view.safeAreaInsets.bottom - sink)
         // Inside the keyboard's (or the composer's) animation block when they animate: the thread's offset change
         // is then part of the same animation, curve and all, so the newest line rides the composer exactly. The sink
         // changing in a pass of its own (focus comes a moment before the keyboard moves) goes on the keyboard's
@@ -3746,15 +3689,16 @@ final class KeyboardDock: UIViewController {
     }
 }
 
-/// The dock's own view. The composer's host takes every touch in its frame, but with the keyboard
-/// down its top strip is empty, so a tap there goes to the thread behind: the newest message's
-/// suggested replies and "Try again" reach into it for their 44pt (see hitSlop).
+/// The dock's own view. The composer's host takes every touch in its frame, but above the composer it's empty, and
+/// with the keyboard down so is the composer's top strip, so a tap there goes to the thread behind: the newest
+/// message's suggested replies and "Try again" reach into it for their 44pt (see hitSlop).
 private final class DockView: UIView {
     weak var thread: UIView?
     weak var composer: UIView?
     var emptyTop: () -> CGFloat = { 0 }
+    var composerTop: () -> CGFloat = { 0 }
     override func hitTest(_ p: CGPoint, with event: UIEvent?) -> UIView? {
-        if let thread, let composer, p.y >= composer.frame.minY, p.y < composer.frame.minY + emptyTop() {
+        if let thread, composer != nil, bounds.contains(p), p.y < composerTop() + emptyTop() {
             return thread.hitTest(convert(p, to: thread), with: event)
         }
         return super.hitTest(p, with: event)

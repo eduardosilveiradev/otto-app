@@ -315,6 +315,9 @@ protocol OttoBackend: AnyObject {
     /// The Mac can end the turn Otto is on when asked (its hello says so), and the asking.
     var canStop: Bool { get }
     func stopTurn() async -> Bool
+    /// A voice note is starting: its sound goes along as it's recorded, and `show` gets everything said so far each time
+    /// more is heard. nil when the server can't, or isn't there: the note records all the same.
+    func hearWords(_ show: @escaping @MainActor @Sendable (String) -> Void) -> WordStream?
     /// Why the last read of a card page failed: its HTTP status, 0 when no answer came, nil when it didn't fail.
     func dashFailure(_ path: String) -> Int?
     /// The last answer a card page got, kept on the phone, and when it was read.
@@ -437,6 +440,7 @@ extension OttoBackend {
     func alerted(approval id: String) async {}
     var canStop: Bool { false }
     func stopTurn() async -> Bool { false }
+    func hearWords(_ show: @escaping @MainActor @Sendable (String) -> Void) -> WordStream? { nil }
     func dashFailure(_ path: String) -> Int? { nil }
     func dashKept(_ path: String, query: [URLQueryItem]) -> (data: Data, at: Date)? { nil }
     func dropKept() {}

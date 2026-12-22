@@ -206,7 +206,11 @@ shot composer one-line 6 "One line typed: the send circle centred in the field" 
 shot composer four-lines 6 "Four lines typed: the send circle stays pinned to the bottom" $B -demoThread -kbdDemo "$(printf 'Pick up the dry cleaning\nCall the plumber back\nBook the boiler service\nRunning 10 min late')"
 shot composer long-draft 6 "Composer grown by a long draft" $B -demoThread -seedDraft
 shot composer attachments 6 "Two photos waiting in the composer" $B -demoThread -seedAttachments
-shot composer recording 6 "Recording a voice note" $B -demoThread -recordDemo
+shot composer recording 6 "Recording a voice note, with a server that can't show the words" $B -demoThread -recordDemo
+shot composer live-words-line 6 "Live words: the first few, in a row of their own over the time and Send" $B -demoThread -recordDemo -spokenWords "Ciao Otto, remind me"
+shot composer live-words 6 "Live words over a few lines, two languages in one sentence" $B -demoThread -recordDemo -spokenWords "Allora Otto, I just talked to Marco e mi ha detto che la riunione è spostata"
+shot composer live-words-long 6 "A long note: the newest five lines" $B -demoThread -recordDemo -spokenWords "Allora stavo pensando che per il viaggio di sabato potremmo partire presto, così evitiamo il traffico sulla tangenziale. Then we stop for breakfast at that place near the lake your brother liked so much, e dopo andiamo direttamente a casa dei nonni senza passare dal centro. Remind me to charge the car on Friday night."
+shot composer live-words-large 6 "Live words at an accessibility text size" $B -demoThread -recordDemo -spokenWords "Allora Otto, I just talked to Marco e mi ha detto che la riunione è spostata" -UIPreferredContentSizeCategoryName UICTContentSizeCategoryAccessibilityL
 
 # --- Sheets over the thread -----------------------------------------------------------
 shot sheet otp-drawer 6 "One-time code drawer" $B -demoThread -otpDemo

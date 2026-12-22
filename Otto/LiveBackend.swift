@@ -67,6 +67,11 @@ import Foundation
 ///     otto -> app  talk.ready, talk.partial, talk.ending, talk.final, talk.accepted, talk.text, talk.audio (a playable
 ///                  WAV each, in order), talk.done, talk.cut, talk.error, talk.timing: each with the server's "turn"
 ///                  An older server ignores talk.start and never says talk.ready: talk then sends voice notes.
+///   a voice note's live words, on the same socket (WordStream.swift), only to a server whose hello says "words":true:
+///     app -> otto  {"type":"words.start","id":"<uuid>"} as the note begins, {"type":"words.audio","id","audio":"<as talk's>"},
+///                  {"type":"words.end","id"} once it's sent or cancelled
+///     otto -> app  {"type":"words.partial","id","text"}   everything said so far, whole each time; {"type":"words.error","id","error"}
+///                  Only for showing: the note still goes to POST /app/voice, whose transcript is the one that counts.
 ///   GET  <server>/app/approvals  [approval frame without "type"], the ones still pending ([] when none); not on every
 ///                   server yet, and a 404 means "can't say", never "none" (design/hillclimb-2026-11-16/server-contract.md)
 ///   GET  <server>/app/brief    brief JSON
@@ -160,6 +165,10 @@ final class LiveBackend: OttoBackend {
     var alertsApprovals: Bool { lock.withLock { live && appAlerts.contains("approval") } }
     /// Its hello's "stop": it takes {"type":"stop"} and ends the turn Otto is on.
     private var canStopTurn = false
+    /// Its hello's "words": it takes a voice note's sound as it's recorded and says what it hears.
+    private var hearsWords = false
+    /// The note being recorded, and where its words go.
+    private var wordsOut: (stream: WordStream, show: @MainActor @Sendable (String) -> Void)?
     /// The last failure of each card page, by path (see `dashFailure`).
     private var dashFailures: [String: Int] = [:]
     func dashFailure(_ path: String) -> Int? { lock.withLock { dashFailures[path] } }
@@ -374,6 +383,15 @@ final class LiveBackend: OttoBackend {
     }
     var canStop: Bool { lock.withLock { live && canStopTurn } }
 
+    func hearWords(_ show: @escaping @MainActor @Sendable (String) -> Void) -> WordStream? {
+        guard let conn = lock.withLock({ live && hearsWords ? connects : nil }) else { return nil }
+        // Only on the connection it began on: after a drop the server has lost the start of the note.
+        let words = WordStream(send: { [weak self] in self?.connections == conn && self?.talkSend($0) == true },
+                               done: { [weak self] in self?.lock.withLock { self?.wordsOut = nil } })
+        lock.withLock { wordsOut = (words, show) }
+        return words
+    }
+
     func pendingApprovals(background: Bool) async -> [ApprovalRequest]? { await get("app/approvals", background: background) }
 
     /// Straight onto the socket, once, with no op. It only means anything inside the Mac's five seconds, so it
@@ -547,7 +565,7 @@ final class LiveBackend: OttoBackend {
             }
             do {
                 try await ping(task)                    // handshake done, token accepted
-                lock.withLock { socket = task; live = true; connects += 1; acksOn = nil; acked = []; appAlerts = []; canStopTurn = false }
+                lock.withLock { socket = task; live = true; connects += 1; acksOn = nil; acked = []; appAlerts = []; canStopTurn = false; hearsWords = false }
                 // A live tile comes again right after connect; a `done` missed while away must not leave one up.
                 browserOut.yield(nil)
                 delay = 1; refusals = 0
@@ -640,6 +658,15 @@ final class LiveBackend: OttoBackend {
         struct Kind: Decodable { let type: String; let id: String?; let gone: Bool? }
         if let k = try? JSONDecoder().decode(Kind.self, from: data) {
             if k.type.hasPrefix("talk.") { talkSink?.yield(data); return }
+            if k.type.hasPrefix("words.") {
+                struct Partial: Decodable { let text: String }
+                guard let words = lock.withLock({ wordsOut }), words.stream.id == k.id else { return }
+                if k.type == "words.error" { words.stream.stop() }
+                if k.type == "words.partial", let p = try? JSONDecoder().decode(Partial.self, from: data) {
+                    Task { @MainActor in words.show(p.text) }
+                }
+                return
+            }
             if k.type == "approval" { if let a = try? JSONDecoder().decode(ApprovalRequest.self, from: data) { approvalOut.yield(.show(a)) }; return }
             if k.type == "approval_done", let id = k.id { approvalOut.yield(.done(id)); return }
             // Here, not below: its `ts` is a number, which WireMessage would refuse.
@@ -660,9 +687,9 @@ final class LiveBackend: OttoBackend {
             struct Showoff: Decodable { let until: String? }
             if k.type == "showoff" { rereadPins(after: (try? JSONDecoder().decode(Showoff.self, from: data))?.until); return }
             if k.type == "hello" {
-                struct Hello: Decodable { let alerts: [String]?; let stop: Bool?; let showoff: Showoff? }
+                struct Hello: Decodable { let alerts: [String]?; let stop: Bool?; let words: Bool?; let showoff: Showoff? }
                 let hello = try? JSONDecoder().decode(Hello.self, from: data)
-                lock.withLock { acksOn = true; appAlerts = Set(hello?.alerts ?? []); canStopTurn = hello?.stop == true }
+                lock.withLock { acksOn = true; appAlerts = Set(hello?.alerts ?? []); canStopTurn = hello?.stop == true; hearsWords = hello?.words == true }
                 rereadPins(after: hello?.showoff?.until)
                 return
             }
