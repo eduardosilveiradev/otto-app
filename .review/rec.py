@@ -13,8 +13,15 @@ def device():
     for l in run('xcrun', 'simctl', 'list', 'devices', 'available').stdout.splitlines():
         m = re.match(rf'\s+{re.escape(NAME)} \(([0-9A-F-]+)\) \((\w+)\)', l)
         if m: return m[1], m[2]
-    rt = [r for r in json.loads(run('xcrun', 'simctl', 'list', '-j', 'runtimes').stdout)['runtimes'] if r['platform'] == 'iOS' and r['isAvailable']][-1]['identifier']
-    return run('xcrun', 'simctl', 'create', NAME, next(t['identifier'] for w in ('iPhone 18 Pro', 'iPhone 17 Pro') for t in json.loads(run('xcrun', 'simctl', 'list', '-j', 'devicetypes').stdout)['devicetypes'] if t['name'] == w), rt).stdout.strip(), 'Shutdown'
+    rts = [r['identifier'] for r in json.loads(run('xcrun', 'simctl', 'list', '-j', 'runtimes').stdout)['runtimes'] if r['platform'] == 'iOS' and r['isAvailable']]
+    types = {t['name']: t['identifier'] for t in json.loads(run('xcrun', 'simctl', 'list', '-j', 'devicetypes').stdout)['devicetypes']}
+    for rt in sorted(rts, key=lambda r: ('27-0' not in r, '27-1' not in r, r)):
+        for t in ('iPhone 18 Pro', 'iPhone 17 Pro', 'iPhone 16 Pro'):
+            if t not in types: continue
+            made = run('xcrun', 'simctl', 'create', NAME, types[t], rt); u = made.stdout.strip()
+            print('simulator:', t, rt, u or made.stderr.strip()[:160], flush=True)
+            if re.fullmatch(r'[0-9A-F-]{36}', u): return u, 'Shutdown'
+    sys.exit('no simulator could be made')
 DEV, state = device(); S = lambda *a, **k: run('xcrun', 'simctl', *a, **k)
 if state != 'Booted': print(S('boot', DEV).stderr); S('bootstatus', DEV, '-b', timeout=400)
 S('install', DEV, APP, timeout=200); S('ui', DEV, 'appearance', 'dark'); S('privacy', DEV, 'grant', 'microphone', ID)
@@ -36,7 +43,9 @@ def drawn(limit=60):
 SLOW = bool(os.environ.get('SLOW'))
 if SLOW:
     for i in range(3):
-        S('launch', DEV, ID, '-wipeDefaults', '-onboarded', 'YES', '-noNotificationPrompt', '-demoThread'); print('warm-up', i, round(drawn(120), 1), 's', flush=True); time.sleep(4); S('terminate', DEV, ID); time.sleep(1)
+        S('launch', DEV, ID, '-wipeDefaults', '-onboarded', 'YES', '-noNotificationPrompt', '-demoThread'); took = drawn(120); print('warm-up', i, round(took, 1), 's', flush=True)
+        if i == 2 and took >= 120: sys.exit('the app never drew')
+        time.sleep(4); S('terminate', DEV, ID); time.sleep(1)
     print('tool ready:', getattr(run(*AD, 'open', ID, '--platform', 'ios', '--udid', DEV, '--session', 'review', '--timeout', '400000', timeout=600), 'returncode', None), flush=True)
     ad0 = run(*AD, 'press', '200', '400', '--platform', 'ios', '--udid', DEV, '--session', 'review', timeout=600); print('first press:', ad0.returncode, (ad0.stdout + ad0.stderr)[:200], flush=True)
 TAP = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'taps.json')))
