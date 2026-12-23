@@ -75,7 +75,7 @@ import Foundation
 ///   GET  <server>/app/approvals  [approval frame without "type"], the ones still pending ([] when none); not on every
 ///                   server yet, and a 404 means "can't say", never "none" (design/hillclimb-2026-11-16/server-contract.md)
 ///   GET  <server>/app/brief    brief JSON
-///   GET  <server>/app/history?limit=  [{"dir":"in"|"out","text","ts","id"?,"kind":"terminal"?,"read"?, and on Otto's: "files","voice","reply_to","buttons"?,"src"?,"why"?}]   (X-Otto-Background: 1 from the background refresh)
+///   GET  <server>/app/history?limit=|since=|before=&limit=  [{"dir":"in"|"out","text","ts","id"?,"kind":"terminal"?,"read"?, and on Otto's: "files","voice","reply_to","buttons"?,"src"?,"why"?}]   (X-Otto-Background: 1 from the background refresh)
 ///   GET  <server>/app/file/<id>  a file or voice clip from a message
 ///   POST <server>/app/photo?text=<caption>&id=<uuid>  JPEG body -> 204 once the server has it
 ///   POST <server>/app/voice?id=<uuid>&via=talk?    m4a body -> {"text": "<transcript>"}; an id the Mac already has
@@ -239,10 +239,12 @@ final class LiveBackend: OttoBackend {
     // MARK: OttoBackend
 
     func history(background: Bool, limit: Int, since: Date?) async -> [Message]? {
-        let q = since.map { [URLQueryItem(name: "since", value: $0.formatted(.iso8601.year().month().day().time(includingFractionalSeconds: true)))] }
+        // With its Z: a time without a zone is read as the Mac's own, hours off.
+        let q = since.map { [URLQueryItem(name: "since", value: $0.formatted(.iso8601.year().month().day().timeZone(separator: .omitted).time(includingFractionalSeconds: true)))] }
             ?? [URLQueryItem(name: "limit", value: String(limit))]
         guard let (data, resp) = await fetch("app/history", background: background, query: q),
-              let rows = try? JSONDecoder().decode([WireHistory].self, from: data) else { return nil }
+              let list: [WireHistory?] = RowByRow.list(data) else { return nil }
+        let rows = list.compactMap { $0 }
         // Messages the server took back: a "delete" patch each, so the thread drops its copy.
         let gone = (resp.value(forHTTPHeaderField: "X-Otto-Deleted") ?? "").split(separator: ",").map { id -> Message in
             var m = Message(from: .otto, text: "", date: .distantPast, serverID: String(id)); m.patch = "delete"; return m   // dated nowhere, so the sync cursor never moves for it
@@ -252,11 +254,16 @@ final class LiveBackend: OttoBackend {
         return rows.filter { $0.dir != "in" || $0.id != nil || $0.kind == "terminal" }.map(Self.message) + gone
     }
 
+    func olderHistory(than date: Date) async -> [Message]? {
+        guard let (data, _) = await fetch("app/history", query: [URLQueryItem(name: "before", value: date.ISO8601Format()), URLQueryItem(name: "limit", value: "100")]),
+              let rows: [WireHistory?] = RowByRow.list(data) else { return nil }
+        return rows.compactMap { $0 }.map(Self.message).filter { $0.patch == nil }
+    }
+
     func searchHistory(_ words: String) async -> [Message]? {
-        struct Found: Decodable { let matches: [WireHistory] }
         guard let (data, _) = await fetch("app/history/search", query: [URLQueryItem(name: "q", value: words)]),
-              let found = try? JSONDecoder().decode(Found.self, from: data) else { return nil }
-        return found.matches.map(Self.message).filter { $0.patch == nil }
+              let matches: [WireHistory?] = RowByRow.list(data, in: "matches") else { return nil }
+        return matches.compactMap { $0 }.map(Self.message).filter { $0.patch == nil }
     }
     /// One /app/history row as a message; a pin's copy is one of these too.
     private static func message(_ r: WireHistory) -> Message {
@@ -701,7 +708,7 @@ final class LiveBackend: OttoBackend {
             }
             if k.type == "ack", let id = k.id { lock.withLock { acked.insert(id); if k.gone == true { gone.insert(id) } }; return }
         }
-        guard let f = try? JSONDecoder().decode(WireMessage.self, from: data) else { return }
+        guard let f: WireMessage = RowByRow.one(data) else { return }
         if f.type == "react", let id = f.id, let emoji = f.emoji { reacted.yield((id, emoji)); return }
         if f.type == "edit", let id = f.id, let text = f.text { edited.yield((id, text)); return }
         if f.type == "delete", let id = f.id { deleted.yield(id); return }

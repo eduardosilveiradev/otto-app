@@ -1,6 +1,6 @@
 import Foundation
 
-/// A durable journal: history may arrive after these frames, or omit their source entirely.
+/// A durable journal: history may arrive after these frames. A tap whose message isn't in the thread waits here for it.
 final class DesktopSync: @unchecked Sendable {
     struct Tap: Codable, Equatable {
         let id: String
@@ -25,12 +25,15 @@ final class DesktopSync: @unchecked Sendable {
             for i in messages.indices {
                 for tap in byMessage[messages[i].wireID] ?? [] { messages[i].use(tap.data, label: tap.label, card: tap.card) }
             }
+            // The Mac replays every tap ever made to a new phone: one on a message that isn't in the thread would be a
+            // bubble with nothing around it.
+            let here = Set(messages.map(\.wireID))
             for tap in taps.values where tap.dismissed != true {
                 if let i = messages.firstIndex(where: { $0.wireID == tap.op }) {
                     messages[i].text = tap.label
                     messages[i].pending = nil
                     messages[i].failed = nil
-                } else {
+                } else if here.contains(tap.id) {
                     let m = Message(id: UUID(uuidString: tap.op) ?? UUID(), from: .me, text: tap.label,
                                     date: LiveBackend.date(tap.ts) ?? .distantPast, serverID: tap.op)
                     messages.insert(m, at: messages.lastIndex { $0.date <= m.date }.map { $0 + 1 } ?? 0)

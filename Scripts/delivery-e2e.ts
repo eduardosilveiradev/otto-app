@@ -3,11 +3,11 @@
  * against a throwaway Otto server (otto-core's otto/tests/apptwin.ts) that can be stopped,
  * restarted and asked to reply. Each scenario prints PASS or FAIL.
  *
- *   OTTO_CORE=<otto-core checkout> SIM=<simulator udid> APP=<path to Otto.app> bun Scripts/delivery-e2e.ts [offline|killed|tap|missed|read|wallet|share|edit|gap|approval|tapread|oldedit|photo|lostphoto|corrupt|quiet|all]
+ *   OTTO_CORE=<otto-core checkout> SIM=<simulator udid> APP=<path to Otto.app> bun Scripts/delivery-e2e.ts [offline|killed|tap|missed|read|wallet|share|edit|gap|approval|tapread|oldedit|photo|lostphoto|corrupt|quiet|retry|oddrow|newphone|all]
  *
  * Use a simulator made for it (`xcrun simctl create`): the app is reinstalled, so its thread is wiped.
  */
-import { readFileSync, mkdirSync, writeFileSync } from 'fs'
+import { readFileSync, mkdirSync, writeFileSync, appendFileSync, readdirSync } from 'fs'
 import { join } from 'path'
 const { startTwin, waitFor } = await import(join(process.env.OTTO_CORE!, 'otto/tests/apptwin.ts'))
 type Twin = Awaited<ReturnType<typeof startTwin>>
@@ -203,7 +203,7 @@ if (scenario === 'all' || scenario === 'photo') {
   await Bun.sleep(1500)
   const raw = readFileSync(join(container(), 'Library/Application Support/chat-otto-server.json'), 'utf8')
   const m = JSON.parse(raw).find((x: any) => x.text === 'e2e photo')
-  const { existsSync, readdirSync } = await import('fs')
+  const { existsSync } = await import('fs')
   check('photo: delivered once and no longer pending', twin.delivered.filter((d: any) => d.content === 'e2e photo').length === 1 && !m?.pending)
   check('photo: the thread file keeps a flag, the JPEG lives in its own file', m?.photo === true && m?.image === undefined
     && existsSync(join(container(), `Library/Application Support/images/${m?.id}.jpg`)))
@@ -234,7 +234,6 @@ if (scenario === 'all' || scenario === 'corrupt') {
   writeFileSync(join(dir, 'chat-otto-server.json'), '[{"from":"me","text":')   // cut off mid-write
   launch('-e2eSend', 'after the bad file')
   await waitFor(() => mine('after the bad file'), 20000)
-  const { readdirSync } = await import('fs')
   check('corrupt: an unreadable thread is kept aside, not overwritten', readdirSync(dir).some(f => f.startsWith('chat-otto-server.json.unreadable-')))
 }
 
@@ -298,6 +297,76 @@ if (scenario === 'all' || scenario === 'quiet') {
   check('quiet: catch-up brings both into the thread', otto('quiet from history')?.quiet === true && otto('loud from history') && !otto('loud from history').quiet)
   check('quiet: catch-up banners only the loud one', unread() === u0 + 3, `${u0} -> ${unread()}`)
   mac.close(); proxy.stop(true)
+}
+
+/** Rows put straight into the server's history, as Otto's messages: nothing is pushed for them. */
+const inHistory = (rows: { text: string; extra?: unknown }[]) => appendFileSync(join(twin.state, 'history.jsonl'), rows.map((r, i) =>
+  JSON.stringify({ ts: new Date(Date.now() + i).toISOString(), chat_id: 'app', dir: 'out', kind: 'text', message_id: crypto.randomUUID(), ...r }) + '\n').join(''))
+
+// History answers with an error while the socket is up: what was missed is asked for again, with no reconnect.
+if (scenario === 'all' || scenario === 'retry') {
+  kill()
+  let failing = true, failed = 0, sockets = 0
+  const proxy = Bun.listen<{ up?: any; q: Uint8Array[] }>({ hostname: '127.0.0.1', port: 0, socket: {
+    async open(c) {
+      c.data = { q: [] }
+      c.data.up = await Bun.connect({ hostname: '127.0.0.1', port: twin.port, socket: { data: (_, d) => { c.write(d) }, close: () => { c.end() } } })
+      for (const d of c.data.q) c.data.up.write(d)
+    },
+    data(c, d) {
+      const head = Buffer.from(d).toString('latin1')
+      if (head.startsWith('GET /app?')) sockets++
+      if (failing && head.startsWith('GET /app/history')) { failed++; c.end('HTTP/1.1 500 Down\r\ncontent-length: 0\r\nconnection: close\r\n\r\n'); return }
+      c.data.up ? c.data.up.write(d) : c.data.q.push(new Uint8Array(d))
+    },
+    close(c) { c.data?.up?.end() },
+  } })
+  inHistory([{ text: 'behind a failed read' }])
+  sh('xcrun', 'simctl', 'launch', '--terminate-running-process', DEV, BUNDLE, '-serverURL', `http://127.0.0.1:${proxy.port}`,
+    '-serverToken', twin.token, '-onboarded', 'YES', '-noNotificationPrompt')
+  await waitFor(() => sockets > 0 && failed >= 4, 30000)
+  check('retry: a failed history read is asked for again', failed >= 4 && !thread().some(m => m.text === 'behind a failed read'), String(failed))
+  failing = false
+  await waitFor(() => thread().some(m => m.text === 'behind a failed read'), 20000)
+  check('retry: what was missed arrives on the same socket', thread().some(m => m.text === 'behind a failed read') && sockets === 1, String(sockets))
+  proxy.stop(true)
+}
+
+// One row that doesn't read, from the server and in the saved thread: the others stay.
+if (scenario === 'all' || scenario === 'oddrow') {
+  kill()
+  const dir = join(container(), 'Library/Application Support'), file = join(dir, 'chat-otto-server.json'), has = (text: string) => thread().some(m => m.text === text)
+  inHistory([{ text: 'before the odd one' }, { text: 'the odd one', extra: { recorded: 'not a list' } }, { text: 'after the odd one' }])
+  launch()
+  await waitFor(() => has('after the odd one'), 20000)
+  check('oddrow: a history row with an unreadable card keeps its words, and its neighbours', has('before the odd one') && has('the odd one') && has('after the odd one'))
+  kill()
+  const saved = thread(), aside = () => readdirSync(dir).filter(f => f.startsWith('chat-otto-server.json.unreadable-')).length, before = aside()
+  writeFileSync(file, JSON.stringify(saved.map(m => m.text === 'the odd one' ? { ...m, from: 'nobody' } : m)))
+  launch()
+  await waitFor(() => has('the odd one'), 20000)
+  check('oddrow: a saved row that does not read costs only itself, and comes back from history', thread().length >= saved.length && has('the odd one'), `${saved.length} -> ${thread().length}`)
+  check('oddrow: the file as it was is kept aside', aside() === before + 1)
+}
+
+// A phone paired late: the newest 500, and none of the taps made on other devices before those. Last, since it reinstalls the app.
+if (scenario === 'all' || scenario === 'newphone') {
+  const { anotherDevice, phone } = await import(join(process.env.OTTO_CORE!, 'otto/tests/apptwin.ts'))
+  await twin.call('reply', { chat_id: 'app', text: 'long ago', verbatim: true, buttons: [{ label: 'long ago ✓', data: 'long ago' }] })
+  const rows = await (await fetch(`${twin.url}/app/history`, { headers: { authorization: `Bearer ${twin.token}` } })).json() as any[]
+  const mac = await phone(anotherDevice(twin))
+  mac.send({ type: 'tap', id: rows.find(r => r.text === 'long ago').id, op: crypto.randomUUID(), data: 'long ago', label: 'long ago ✓' })
+  await waitFor(() => count('long ago') > 0, 10000)
+  mac.close()
+  inHistory(Array.from({ length: 510 }, (_, i) => ({ text: `since then ${i}` })))
+  sh('xcrun', 'simctl', 'uninstall', DEV, BUNDLE)
+  sh('xcrun', 'simctl', 'install', DEV, process.env.APP!)
+  twin = anotherDevice(twin)
+  launch()
+  await waitFor(() => thread().some(m => m.text === 'since then 509'), 30000)
+  await Bun.sleep(3000)
+  check('newphone: the newest 500 arrive, not 50', thread().filter(m => m.text?.startsWith('since then ')).length === 500, String(thread().length))
+  check('newphone: no bubble for a tap on a message it does not have', !mine('long ago ✓'))
 }
 
 kill()

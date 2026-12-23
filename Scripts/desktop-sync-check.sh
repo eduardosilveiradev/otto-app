@@ -31,9 +31,11 @@ let restored = DesktopSync(key: key)
 assert(restored.snapshot.read.contains(source))
 var messages: [Message] = []
 restored.snapshot.apply(to: &messages)
-assert(messages.count == 1 && messages[0].wireID == op && messages[0].pending != true)
+// A new phone is sent every tap ever made: one on a message it doesn't have adds nothing, until the message comes.
+assert(messages.isEmpty)
 messages.append(Message(id: local, from: .otto, text: "Pick", buttons: [ActionButton(label: "Choose", data: "choose")], serverID: source, card: Card(blocks: [], actions: [ActionButton(label: "Choose", data: "choose")])))
 restored.snapshot.apply(to: &messages)
+assert(messages.count == 2 && messages[0].wireID == op && messages[0].text == "Chosen" && messages[0].pending != true)
 assert(messages.last!.buttons.isEmpty && messages.last!.card!.actions!.isEmpty)
 let ids = Set(restored.snapshot.notificationIDs(in: messages))
 assert(ids == [source, local.uuidString])
@@ -81,14 +83,14 @@ assert(sync.receive(dismissed))
 for journal in [sync, DesktopSync(key: key)] {
     var rows = [question]
     journal.snapshot.apply(to: &rows)
-    assert(rows.count == 2) // The earlier ordinary tap still adds its reply.
+    assert(rows.count == 1) // Nor does the earlier ordinary tap add one: its message isn't here.
     let kept = rows.first { $0.wireID == dismissedSource }!
     assert(kept.text == question.text && kept.card?.blocks == question.card?.blocks)
     assert(kept.buttons.isEmpty && kept.card?.actions?.isEmpty == true)
     assert(!rows.contains { $0.wireID == dismissedOp })
     assert(journal.receive(dismissed))
     journal.snapshot.apply(to: &rows)
-    assert(rows.count == 2)
+    assert(rows.count == 1)
 }
 // The ordinary tap above has no dismissed field, including in its saved JSON.
 assert(restored.snapshot.taps[op]?.dismissed == nil)
