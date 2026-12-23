@@ -25,7 +25,7 @@ final class BoardModel: ObservableObject {
     var style: KeyStyle { settings.style.followsSystem ? .system(dark: dark) : settings.style }
     /// 44pt, so Ask Otto and dictation are 44×44 to the finger: iOS's own ~17pt strip above the keyboard is outside the
     /// extension and takes no taps, so the old 28pt bar left them 28 tall. The keyboard stands 16pt taller than Apple's.
-    /// Three slots or none, like iOS: blanks keep the dividers where they belong.
+    /// Three slots or none, like iOS: blanks keep each word where it was.
     /// A login code takes the whole row, as iOS's own AutoFill does.
     var paddedSuggestions: [Suggestion] {
         suggestions.isEmpty || suggestions[0].code != nil ? suggestions : Array((suggestions + Array(repeating: Suggestion(text: ""), count: 3)).prefix(3))
@@ -126,7 +126,6 @@ struct TopBar: View {
                 }
                 if let f = m.flash { Text(f).font(Font(s.uiFont(14))).opacity(0.7) }
                 ForEach(Array(m.paddedSuggestions.enumerated()), id: \.offset) { i, sug in
-                    if i > 0 { Rectangle().fill(s.text.color.opacity(0.18)).frame(width: 1, height: 24) }
                     Button { m.pick(sug) } label: {
                         Group {
                             if sug.code != nil {
@@ -142,10 +141,11 @@ struct TopBar: View {
                                 Text(sug.literal ? "“\(sug.text)”" : sug.text).minimumScaleFactor(0.6)
                             }
                         }
-                        .font(Font(s.uiFont(16, weight: sug.primary ? .semibold : .regular)))
-                        .lineLimit(1)
+                        .font(Font(s.uiFont(17, weight: sug.primary ? .semibold : .regular)))
+                        .lineLimit(1).padding(.horizontal, 6)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(sug.primary ? RoundedRectangle(cornerRadius: 8).fill(s.key.color.opacity(0.7)).padding(4) : nil)
+                        // The one space will take, on a capsule of its own; the others are words on the bar, told apart by the room between them.
+                        .background(sug.primary ? Capsule().fill(s.key.color.opacity(0.85)).padding(.vertical, 5).padding(.horizontal, 2) : nil)
                         .contentShape(Rectangle())
                     }
                     // A blank slot is no button: tapped (a finger aiming for the top row lands here), it took the word
@@ -158,9 +158,7 @@ struct TopBar: View {
             }
             .frame(maxWidth: .infinity)   // keeps Otto left and settings right with nothing to suggest
             Button { m.toggleDictation() } label: {
-                Image(systemName: "waveform").font(.system(size: 15, weight: .semibold)).foregroundStyle(.black)
-                    .frame(width: 28, height: 28).background(Circle().fill(.white))
-                    .shadow(color: .black.opacity(0.15), radius: 1, y: 0.5)
+                Image(systemName: "mic").font(.system(size: 18, weight: .medium))
                     .frame(width: 44).padding(.trailing, BoardModel.sheet ? 8 : 0).frame(maxHeight: .infinity)
             }
             .accessibilityLabel("Dictate")
@@ -177,13 +175,7 @@ struct TopBar: View {
             if working {
                 Text("Cleaning it up…").font(Font(s.uiFont(15))).opacity(0.75)
             } else {
-                HStack(spacing: 3) {
-                    ForEach(0..<12, id: \.self) { i in
-                        Capsule().fill(s.accent.color)
-                            .frame(width: 3.5, height: 5 + CGFloat(m.dictLevel) * 22 * CGFloat(0.35 + 0.65 * abs(sin(Double(i) * 1.1))))
-                    }
-                }
-                .animation(.easeOut(duration: 0.12), value: m.dictLevel)
+                Dots(level: CGFloat(m.dictLevel), ink: s.text.color)
                 Text("Listening").font(Font(s.uiFont(15))).opacity(0.75)
             }
             Spacer()
@@ -262,7 +254,6 @@ struct TopBar: View {
                         }
                         .accessibilityLabel(name)
                     }
-                    Rectangle().fill(s.text.color.opacity(0.15)).frame(width: 1, height: 20)
                     ForEach(Self.chips, id: \.0) { title, prompt in
                         Button { m.ask(prompt) } label: {
                             Text(title).font(Font(s.uiFont(14, weight: .medium)))
@@ -297,6 +288,23 @@ struct TopBar: View {
         ("→ PT", "Rewrite: translate it to Brazilian Portuguese."),
         ("Finish it", "Continue this where it stops."),
     ]
+}
+
+/// Your voice as the app draws a voice note: columns of dots, more of them lit the louder it is.
+private struct Dots: View {
+    let level: CGFloat
+    let ink: Color
+    var body: some View {
+        Canvas { ctx, _ in
+            for i in 0..<20 {
+                let reach = Int((3 * min(1, level * 1.6) * CGFloat(0.35 + 0.65 * abs(sin(Double(i) * 1.1)))).rounded())
+                for r in 0..<7 {
+                    ctx.fill(Path(ellipseIn: CGRect(x: CGFloat(i) * 4.5, y: CGFloat(r) * 4.5, width: 3, height: 3)), with: .color(ink.opacity(abs(r - 3) <= reach ? 1 : 0.18)))
+                }
+            }
+        }
+        .frame(width: 88.5, height: 30)
+    }
 }
 
 private struct Caret: View {
@@ -450,7 +458,7 @@ struct SettingsPanel: View {
             .padding(.horizontal, 14).frame(height: 44)
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
-                    section("Languages · pick one or two") {
+                    section("Languages, one or two") {
                         HStack(spacing: 8) {
                             ForEach(Lang.allCases, id: \.self) { l in
                                 let on = m.settings.languages.contains(l)
@@ -516,20 +524,20 @@ struct SettingsPanel: View {
         .background(boardBackground(s))
     }
 
-    /// iOS Settings-style group: a caption, then the rows on a rounded card.
+    /// A part of the settings: its name, then the rows on a panel.
     private func section<C: View>(_ title: String, @ViewBuilder _ c: () -> C) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title.uppercased()).font(.system(size: 12, weight: .regular)).opacity(0.55).padding(.leading, 14)
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.system(size: 16, weight: .semibold)).padding(.leading, 4)
             VStack(alignment: .leading, spacing: 10) { c() }
                 .padding(.horizontal, 14).padding(.vertical, 12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(m.style.key.color.opacity(m.style.seeThrough ? 0.9 : 0.95)))
+                .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(m.style.key.color.opacity(m.style.seeThrough ? 0.9 : 0.95)))
         }
     }
 
     private func toggle(_ title: String, _ kp: WritableKeyPath<KeyboardSettings, Bool>) -> some View {
         Toggle(title, isOn: Binding(get: { m.settings[keyPath: kp] }, set: { v in update { $0[keyPath: kp] = v } }))
-            .font(.system(size: 14)).tint(m.style.accent.color)
+            .font(.system(size: 16)).tint(m.style.accent.color)
     }
 
     private func toggle(_ l: Lang) {

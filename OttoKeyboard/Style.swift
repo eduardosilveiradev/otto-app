@@ -50,13 +50,14 @@ struct KeyStyle: Codable, Equatable {
     /// The default style, resolved for light or dark.
     static func system(dark: Bool) -> KeyStyle {
         dark
-            // iOS 26: every key the same fill, rounder corners, no darker special keys.
-            ? KeyStyle(name: "System", background: [RGBA(0.10, 0.10, 0.11)], key: RGBA(0.27, 0.27, 0.29),
-                       specialKey: RGBA(0.27, 0.27, 0.29), text: RGBA(1, 1, 1), shadow: RGBA(0, 0, 0, 0.35),
-                       accent: RGBA(1, 0.62, 0.24), corner: 8.5, followsSystem: true)
-            : KeyStyle(name: "System", background: [RGBA(0.82, 0.83, 0.86)], key: RGBA(1, 1, 1),
-                       specialKey: RGBA(1, 1, 1), text: RGBA(0, 0, 0), shadow: RGBA(0, 0, 0, 0.12),
-                       accent: RGBA(1, 0.58, 0.2), corner: 8.5, followsSystem: true)
+            // The app's greys, untinted: the letters a step up from the board, the keys that do something else half a step,
+            // told apart by tone and not by a shadow. The accent is the app's Send.
+            ? KeyStyle(name: "System", background: [RGBA(0.09, 0.09, 0.09)], key: RGBA(0.24, 0.24, 0.24),
+                       specialKey: RGBA(0.165, 0.165, 0.165), text: RGBA(1, 1, 1), shadow: RGBA(0, 0, 0, 0),
+                       accent: RGBA(1, 0.56, 0.20), corner: 11, followsSystem: true)
+            : KeyStyle(name: "System", background: [RGBA(0.90, 0.90, 0.90)], key: RGBA(1, 1, 1),
+                       specialKey: RGBA(0.82, 0.82, 0.82), text: RGBA(0.1, 0.1, 0.1), shadow: RGBA(0, 0, 0, 0),
+                       accent: RGBA(1, 0.56, 0.20), corner: 11, followsSystem: true)
     }
 
     static let presets: [KeyStyle] = [

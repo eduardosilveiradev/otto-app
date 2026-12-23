@@ -121,7 +121,7 @@ struct ActivityScreen: View {
                 .buttonStyle(.press)
             }
         }
-        .emptyState(j.jobs.isEmpty, "No background jobs", systemImage: "gearshape.2", "Longer tasks Otto runs on your Mac show up here.")
+        .emptyState(j.jobs.isEmpty, "No background jobs", "Longer tasks Otto runs on your Mac show up here.")
     }
 
     private func triggers(_ t: Triggers) -> some View {
@@ -345,7 +345,7 @@ struct RulesScreen: View {
                 }
             }
             .pageList()
-            .emptyState(r.rules.isEmpty, "Otto asks every time", systemImage: "hand.raised",
+            .emptyState(r.rules.isEmpty, "Otto asks every time",
                         "Choose Always on an approval and it’s listed here, where you can take it back.")
             .refreshable { await reload() }
         }

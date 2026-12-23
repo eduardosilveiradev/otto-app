@@ -53,7 +53,7 @@ private struct LoopsList: View {
         }
         .pageList()
         .emptyState(l.open.isEmpty && l.recent.isEmpty && l.plan.close.isEmpty && l.plan.propose.isEmpty && l.plan.avoidance.isEmpty,
-                    "Nothing open", systemImage: "checklist", "Things you said you’d do show up here.")
+                    "Nothing open", "Things you said you’d do show up here.")
         .refreshable { await reload() }
     }
 
@@ -388,7 +388,7 @@ struct TripsScreen: View {
                     .buttonStyle(.press)
                 }
             }
-            .emptyState(t.trips.isEmpty, "No trips", systemImage: "airplane", "Forward a booking confirmation to Otto.")
+            .emptyState(t.trips.isEmpty, "No trips", "Forward a booking confirmation to Otto.")
             .refreshable { await reload() }
         }
         .pageTitle("Trips")
@@ -509,7 +509,7 @@ struct PackagesList: View {
                 Part("Delivered") { ForEach(delivered) { package($0) } }
             }
         }
-        .emptyState(p.packages.isEmpty, "No packages", systemImage: "shippingbox", "Packages show up here as shipping emails arrive.")
+        .emptyState(p.packages.isEmpty, "No packages", "Packages show up here as shipping emails arrive.")
         .refreshable { await reload() }
     }
 

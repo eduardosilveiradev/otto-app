@@ -61,7 +61,7 @@ struct SettingsView: View {
         .overlay {
             if page == nil && failed {
                 ContentUnavailableView {
-                    Label(store.noNetwork ? "You’re offline" : "Can’t reach your Mac", systemImage: "wifi.slash")
+                    Label { Text(store.noNetwork ? "You’re offline" : "Can’t reach your Mac") } icon: { OttoAvatar(size: 88, asleep: true).padding(.bottom, 8) }
                 } description: {
                     Text(store.noNetwork ? "Connect to Wi-Fi or mobile data."
                          : store.backend is MockBackend ? "This page needs your Mac. You’re looking at sample data."

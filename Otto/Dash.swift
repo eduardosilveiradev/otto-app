@@ -227,7 +227,7 @@ struct Loaded<T: Decodable, Content: View>: View {
             }
             else if failed {
                 ContentUnavailableView {
-                    Label(why.title, systemImage: why.symbol)
+                    Label { Text(why.title) } icon: { OttoAvatar(size: 88, asleep: store.asleep || store.noNetwork).padding(.bottom, 8) }
                 } description: {
                     Text(why.detail)
                 } actions: {
@@ -248,17 +248,17 @@ struct Loaded<T: Decodable, Content: View>: View {
     /// one item), the Mac has nothing for the page (a 404 for a page: no index yet, or an older Otto), it isn't
     /// set up there (501: calls without a callbot), the token was refused, an error; or no answer at all, with
     /// this phone offline or the Mac out of reach.
-    private var why: (title: String, symbol: String, detail: String, stale: String) {
+    private var why: (title: String, detail: String, stale: String) {
         switch store.backend.dashFailure(path) {
-        case 404? where !query.isEmpty: ("No longer on your Mac", "questionmark.folder", "It may have been removed since.", "Your Mac no longer has this.")
-        case 404?: ("Nothing here yet", "tray", "Your Mac has nothing for this page. If its Otto is older than this app, update it there.", "Your Mac has nothing for this page now.")
-        case 501?: ("Not set up on your Mac", "wrench.and.screwdriver", "Otto on your Mac isn’t set up for this yet.", "This isn’t set up on your Mac any more.")
-        case 401?, 403?: ("Your Mac didn’t accept this phone", "lock", "Its token doesn’t open this page. Pair again from the contact card.", "Your Mac didn’t accept this phone.")
-        case let code? where code >= 400: ("Otto hit an error", "exclamationmark.triangle", "Your Mac answered with an error (\(code)). Try again in a moment.", "Otto hit an error (\(code)).")
+        case 404? where !query.isEmpty: ("No longer on your Mac", "It may have been removed since.", "Your Mac no longer has this.")
+        case 404?: ("Nothing here yet", "Your Mac has nothing for this page. If its Otto is older than this app, update it there.", "Your Mac has nothing for this page now.")
+        case 501?: ("Not set up on your Mac", "Otto on your Mac isn’t set up for this yet.", "This isn’t set up on your Mac any more.")
+        case 401?, 403?: ("Your Mac didn’t accept this phone", "Its token doesn’t open this page. Pair again from the contact card.", "Your Mac didn’t accept this phone.")
+        case let code? where code >= 400: ("Otto hit an error", "Your Mac answered with an error (\(code)). Try again in a moment.", "Otto hit an error (\(code)).")
         default:
-            if store.noNetwork { ("You’re offline", "wifi.slash", "Connect to Wi-Fi or mobile data.", "You’re offline.") }
+            if store.noNetwork { ("You’re offline", "Connect to Wi-Fi or mobile data.", "You’re offline.") }
             else {
-                ("Can’t reach your Mac", "wifi.slash",
+                ("Can’t reach your Mac",
                  store.backend is MockBackend ? "This page needs your Mac. You’re looking at sample data."
                  : store.backend.isLive ? "Otto didn’t answer. Try again in a moment." : "Check it’s awake and on Tailscale.",
                  "Couldn’t reach your Mac.")
@@ -288,12 +288,15 @@ extension View {
 }
 
 extension View {
-    /// A screen with nothing in it, drawn the way the system draws one (as "Can't reach your Mac" is), over
+    /// A screen with nothing in it, laid out the way the system lays one out, with Otto for its picture, over
     /// the empty list so pull to refresh still works.
-    func emptyState(_ empty: Bool, _ title: String, systemImage: String, _ description: String? = nil) -> some View {
+    func emptyState(_ empty: Bool, _ title: String, _ description: String? = nil) -> some View {
         overlay {
             if empty {
-                ContentUnavailableView(title, systemImage: systemImage, description: description.map(Text.init))
+                // Otto, breathing and blinking, says the page works and there's nothing in it yet.
+                ContentUnavailableView {
+                    Label { Text(title) } icon: { OttoAvatar(size: 88, pokeable: true).padding(.bottom, 8) }
+                } description: { if let description { Text(description) } }
                     .background(Color.ground)   // the page's own colour
             }
         }

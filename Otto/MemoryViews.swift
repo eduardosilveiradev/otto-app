@@ -126,8 +126,8 @@ private struct MemoryList: View {
     private func topics(_ cs: [DashMemory.Cluster]) -> some View {
         ScrollView(.horizontal) {
             HStack(spacing: 8) {
-                Chip(text: String(localized: "All topics"), on: cluster == nil) { cluster = nil }
-                ForEach(cs.sorted { $0.size > $1.size }) { c in Chip(text: c.label, on: cluster == c.id) { cluster = cluster == c.id ? nil : c.id } }
+                Chip(text: String(localized: "All topics"), on: cluster == nil) { withAnimation(.spring(duration: 0.35, bounce: 0)) { cluster = nil } }
+                ForEach(cs.sorted { $0.size > $1.size }) { c in Chip(text: c.label, on: cluster == c.id) { withAnimation(.spring(duration: 0.35, bounce: 0)) { cluster = cluster == c.id ? nil : c.id } } }
             }
             .padding(.horizontal, 20)
         }
@@ -309,7 +309,7 @@ struct PeopleScreen: View {
                     }
                 }
             }
-            .emptyState(p.cards.isEmpty, "Nobody yet", systemImage: "person.2", "Tell Otto who someone is and they show up here.")
+            .emptyState(p.cards.isEmpty, "Nobody yet", "Tell Otto who someone is and they show up here.")
             .searchable(if: !p.cards.isEmpty, text: $query, prompt: "Search people")
             .refreshable { await reload() }
         }

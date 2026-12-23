@@ -75,10 +75,10 @@ struct DetailsView: View {
                         hero
                         if let s = store.snooze, let until = s.until, until > .now { snoozed(s, until: until) }
                         needsYou
-                        if let b = store.brief, !b.events.isEmpty { DayPanel(events: b.events) }
+                        if let b = store.brief, !b.events.isEmpty { DayPanel(events: b.events).rise(2) }
                     }
-                    if let b = store.brief, !b.loops.isEmpty { openLoops(b.loops) }
-                    pages
+                    if let b = store.brief, !b.loops.isEmpty { openLoops(b.loops).rise(4) }
+                    pages.rise(6)
                     if let b = store.brief { inbox(b); comingUp(b) }
                     ottoRows
                     phoneRows

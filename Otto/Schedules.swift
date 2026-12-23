@@ -181,7 +181,7 @@ struct SchedulesScreen: View {
                 .buttonStyle(.press)
             }
         }
-        .emptyState(t.triggers.isEmpty, "Nothing scheduled", systemImage: "calendar.badge.clock", "Ask Otto to remind you, or to check something on a schedule.")
+        .emptyState(t.triggers.isEmpty, "Nothing scheduled", "Ask Otto to remind you, or to check something on a schedule.")
     }
 
     /// Two across: what sets it off, what it is, and when it's next.

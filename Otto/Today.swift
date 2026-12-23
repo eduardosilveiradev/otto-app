@@ -153,8 +153,11 @@ struct LiveTile<Page: View>: View {
     var line: String? = nil
     var needs = false
     @ViewBuilder let page: () -> Page
+    @Namespace private var zoom
     var body: some View {
-        NavigationLink(destination: page) {
+        // The tile grows into its page and the page shrinks back into the tile: the system's own zoom, which a finger can
+        // catch half way and which is a cross-fade under Reduce Motion.
+        NavigationLink { page().navigationTransition(.zoom(sourceID: "tile", in: zoom)) } label: {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 8) {
                     Image(systemName: symbol).font(size: 16, weight: .medium, relativeTo: .callout).accessibilityHidden(true)
@@ -174,6 +177,7 @@ struct LiveTile<Page: View>: View {
             .padding(16).frame(maxWidth: .infinity, minHeight: 128, maxHeight: .infinity, alignment: .leading)
             .background(Color.panel, in: .rect(cornerRadius: 24, style: .continuous))
             .contentShape(.rect(cornerRadius: 24, style: .continuous))
+            .matchedTransitionSource(id: "tile", in: zoom) { $0.clipShape(.rect(cornerRadius: 24, style: .continuous)) }
         }
         .buttonStyle(.press)
         .accessibilityElement(children: .combine)
@@ -187,13 +191,15 @@ struct Place<Page: View>: View {
     let title: LocalizedStringKey
     @ViewBuilder let page: () -> Page
     @Environment(\.dynamicTypeSize) private var type
+    @Namespace private var zoom
     var body: some View {
-        NavigationLink(destination: page) {
+        NavigationLink { page().navigationTransition(.zoom(sourceID: "place", in: zoom)) } label: {
             let line = type.isAccessibilitySize ? AnyLayout(HStackLayout(spacing: 14)) : AnyLayout(VStackLayout(spacing: 8))
             line {
                 Image(systemName: symbol).font(.system(size: 22, weight: .medium))
                     .frame(maxWidth: type.isAccessibilitySize ? 64 : .infinity, minHeight: 64)
                     .background(Color.panel, in: .rect(cornerRadius: 20, style: .continuous))
+                    .matchedTransitionSource(id: "place", in: zoom) { $0.clipShape(.rect(cornerRadius: 20, style: .continuous)) }
                     .accessibilityHidden(true)
                 Text(title).font(size: 13, weight: .medium, relativeTo: .footnote).lineLimit(1).minimumScaleFactor(0.8)
                     .frame(maxWidth: .infinity, alignment: type.isAccessibilitySize ? .leading : .center)

@@ -88,7 +88,7 @@ struct WhatsNewScreen: View {
                     }
                 }
             }
-            .emptyState(week.isEmpty && log.releases.isEmpty, "Nothing here yet", systemImage: "newspaper",
+            .emptyState(week.isEmpty && log.releases.isEmpty, "Nothing here yet",
                         "The first note lands after the next update.")
             .refreshable { await reload() }
             // Seen once you leave it, so the newest release keeps its dot while you read.

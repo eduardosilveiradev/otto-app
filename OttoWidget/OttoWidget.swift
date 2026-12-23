@@ -42,7 +42,7 @@ struct OttoChatWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "dev.otto.chat", provider: DoorProvider()) { entry in
             ChatDoor(ask: entry.ask)
-                .containerBackground(.background, for: .widget)
+                .containerBackground(Color.ground, for: .widget)
                 // With an approval waiting, straight to its sheet; otherwise the thread.
                 .widgetURL(URL(string: entry.ask == nil ? "otto://chat" : "otto://approval"))
         }
@@ -74,8 +74,8 @@ struct WalkieProvider: TimelineProvider {
     }
 }
 
-/// The small tile: the face and the name, and under them what a tap does, or, when an approval is
-/// waiting, what it asks and until when (tangerine marks what needs you; the rest is the text colours).
+/// The small tile: Otto's face, and under it the field you'd write to it in, or, when an approval is
+/// waiting, what it asks and until when (orange marks what needs you, and Send; the rest is the text colours).
 struct ChatDoor: View {
     var ask: WidgetData.Ask?
     @Environment(\.widgetFamily) private var family
@@ -103,19 +103,28 @@ struct ChatDoor: View {
 
     private var tile: some View {
         VStack(alignment: .leading, spacing: 0) {
-            OttoFace(size: ask == nil ? 48 : 40)
-            Spacer(minLength: 6)
             if let ask {
-                HStack(spacing: 5) {
-                    Circle().fill(Color.tangerine).frame(width: 7, height: 7).widgetAccentable()
+                HStack(alignment: .top) {
+                    OttoFace(size: 38)
+                    Spacer(minLength: 0)
+                    Circle().fill(Color.tangerine).frame(width: 11, height: 11).widgetAccentable()
                         .accessibilityLabel("Otto needs you")
-                    Text("Until \(ask.expires, style: .time)").font(.caption).foregroundStyle(.secondary)
                 }
+                Spacer(minLength: 6)
                 // What it asks (an amount, a payee) is hidden while the phone is locked, as in StandBy.
-                Text(ask.text).font(.subheadline.weight(.semibold)).lineLimit(3).padding(.top, 2).privacySensitive()
+                Text(ask.text).font(.headline).lineLimit(3).minimumScaleFactor(0.85).privacySensitive()
+                Text("Until \(ask.expires, style: .time)").font(.footnote).foregroundStyle(Color.quiet).padding(.top, 2)
             } else {
-                Text("Otto").font(.headline)
-                Text("Message").font(.subheadline).foregroundStyle(.secondary)
+                OttoFace(size: 66)
+                Spacer(minLength: 6)
+                HStack(spacing: 0) {
+                    Text("Message").font(.subheadline).foregroundStyle(Color.quiet).lineLimit(1).minimumScaleFactor(0.7)
+                    Spacer(minLength: 4)
+                    Image(systemName: "arrow.up").font(.system(size: 13, weight: .bold)).foregroundStyle(Color(white: 0.1))
+                        .frame(width: 28, height: 28).background(Color.tangerine, in: .circle).widgetAccentable()
+                }
+                .padding(.leading, 14).padding(.trailing, 5).frame(height: 38)
+                .background(Color.raised, in: .capsule)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
@@ -164,7 +173,7 @@ struct OttoArrivingWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "dev.otto.arriving", provider: ArrivingProvider()) { entry in
             ArrivingDoor(parcels: entry.parcels)
-                .containerBackground(.background, for: .widget)
+                .containerBackground(Color.ground, for: .widget)
                 .widgetURL(URL(string: "otto://packages"))
         }
         .configurationDisplayName("Arriving today")
@@ -173,7 +182,7 @@ struct OttoArrivingWidget: Widget {
     }
 }
 
-/// What's coming today and who brings it; a tap opens Packages, where Mark delivered is. Tangerine marks a day
+/// What's coming today and who brings it; a tap opens Packages, where Mark delivered is. Orange marks a day
 /// with something to stay in for. Item names show while the phone is locked (that glance is the point), tracking
 /// numbers never: the app doesn't hand them over.
 struct ArrivingDoor: View {
@@ -181,40 +190,56 @@ struct ArrivingDoor: View {
     @Environment(\.widgetFamily) private var family
 
     var body: some View {
-        let lock = family == .accessoryRectangular
-        VStack(alignment: .leading, spacing: lock ? 1 : 2) {
-            if !lock {
-                Image(systemName: "shippingbox.fill").font(.title2)
-                    .foregroundStyle(parcels.isEmpty ? AnyShapeStyle(.secondary) : AnyShapeStyle(Color.tangerine))
-                    .widgetAccentable().accessibilityHidden(true)
-                Spacer(minLength: 6)
-            }
+        if family == .accessoryRectangular { lockScreen } else { tile }
+    }
+
+    private var title: String { parcels.isEmpty ? "Packages" : parcels.count > 1 ? "\(parcels.count) arriving today" : "Arriving today" }
+
+    private var lockScreen: some View {
+        VStack(alignment: .leading, spacing: 1) {
             HStack(spacing: 4) {
-                if lock { Image(systemName: "shippingbox.fill").imageScale(.small).accessibilityHidden(true) }
-                Text(parcels.isEmpty ? "Packages" : parcels.count > 2 ? "\(parcels.count) arriving today" : "Arriving today")
+                Image(systemName: "shippingbox.fill").imageScale(.small).accessibilityHidden(true)
+                Text(title)
             }
             .font(.headline).lineLimit(1).minimumScaleFactor(0.75).widgetAccentable()   // shrinks a little at the largest sizes before it's cut
-            if parcels.isEmpty {
-                Text("Nothing today").font(.subheadline).foregroundStyle(.secondary)
-            } else if parcels.count == 1, let p = parcels.first {
-                Text(p.what).font(.subheadline).lineLimit(lock ? 1 : 2)
-                Text(p.out ? "\(p.carrier) · Out for delivery" : p.carrier).font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.75)
+            if let p = parcels.first {
+                Text(parcels.count > 1 ? parcels.map(\.what).joined(separator: ", ") : p.what).font(.subheadline).lineLimit(parcels.count > 1 ? 2 : 1)
+                if parcels.count == 1 { Text(line(p)).font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.75) }
             } else {
-                // One line each. Item and carrier share the width, so a long carrier ("Poste Italiane") can't squeeze the item out.
+                Text("Nothing today").font(.subheadline).foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var tile: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Image(systemName: "shippingbox").font(.system(size: 19, weight: .medium))
+                .foregroundStyle(parcels.isEmpty ? Color.quiet : .tangerine)
+                .frame(width: 42, height: 42).background(Color.raised, in: .rect(cornerRadius: 13, style: .continuous))
+                .widgetAccentable().accessibilityHidden(true)
+            Spacer(minLength: 6)
+            if let p = parcels.first, parcels.count == 1 {
+                // The thing itself leads; when and who are the line under it.
+                Text(p.what).font(.title3.weight(.semibold)).lineLimit(2).minimumScaleFactor(0.8)
+                Text(p.out ? line(p) : "Today with \(p.carrier)").font(.footnote).foregroundStyle(Color.quiet).lineLimit(2).minimumScaleFactor(0.85)
+            } else if parcels.isEmpty {
+                Text("Packages").font(.title3.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.75)
+                Text("Nothing today").font(.footnote).foregroundStyle(Color.quiet)
+            } else {
+                Text(title).font(.headline).lineLimit(1).minimumScaleFactor(0.75)
+                // One line each, then how many more. The carrier is said to VoiceOver; here the item needs the width.
                 ForEach(parcels.prefix(2)) { p in
-                    HStack(spacing: 0) {
-                        Text(p.what).lineLimit(1)
-                        Text(" · \(p.carrier)").foregroundStyle(.secondary).lineLimit(1)
-                    }
-                    .font(.subheadline)
-                    // Read as "Desk lamp, UPS", whole, not the dot as a fragment of its own.
-                    .accessibilityElement(children: .ignore).accessibilityLabel("\(p.what), \(p.carrier)")
+                    Text(p.what).font(.footnote).foregroundStyle(Color.quiet).lineLimit(1).accessibilityLabel("\(p.what), \(p.carrier)")
                 }
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: lock ? nil : .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
     }
+
+    private func line(_ p: WidgetData.Arriving.Parcel) -> String { p.out ? "Out for delivery, \(p.carrier)" : p.carrier }
 }
 
 struct SpendingEntry: TimelineEntry {
@@ -246,7 +271,7 @@ struct OttoSpendingWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "dev.otto.spending", provider: SpendingProvider()) { entry in
             SpendingDoor(entry: entry)
-                .containerBackground(.background, for: .widget)
+                .containerBackground(Color.ground, for: .widget)
                 .widgetURL(URL(string: "otto://money"))
         }
         .configurationDisplayName("This month’s spending")
@@ -257,7 +282,7 @@ struct OttoSpendingWidget: Widget {
 
 /// The month so far: the main currency's total, any others under it as Money writes them, and the category with the
 /// most in the main one. A tap opens Money on this month. The amounts are hidden while the phone is locked (StandBy),
-/// as an approval's are. No tangerine: nothing here needs you.
+/// as an approval's are. No orange: nothing here needs you.
 struct SpendingDoor: View {
     let entry: SpendingEntry
 
@@ -268,10 +293,10 @@ struct SpendingDoor: View {
                 Text("Spent in \(month)")
                 Text(month)   // the largest text sizes
             }
-            .font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+            .font(.footnote.weight(.medium)).foregroundStyle(Color.quiet).lineLimit(1)
             if let s = entry.spending, let main = s.totals.first {
                 Text(main.total, format: .currency(code: main.currency))
-                    .font(.title.weight(.semibold)).monospacedDigit()
+                    .font(.largeTitle.weight(.semibold)).tracking(-1)
                     .lineLimit(1).minimumScaleFactor(0.5).widgetAccentable().privacySensitive()
                     .layoutPriority(2)   // the total keeps its size; the line under it gives way
                 let others = s.totals.dropFirst().map { $0.total.formatted(.currency(code: $0.currency)) }
@@ -283,14 +308,22 @@ struct SpendingDoor: View {
                         if others.count > 1 { Text("plus \(first) and \(others.count - 1) more") }
                         Text("plus \(others.count) more").lineLimit(1)
                     }
-                    .font(.footnote).foregroundStyle(.secondary).privacySensitive()
+                    .font(.footnote).foregroundStyle(Color.quiet).privacySensitive()
                     .layoutPriority(1)   // the room before the gap below takes it
                 }
                 Spacer(minLength: 6)
                 if let top = s.top {
-                    Text(top.category).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                    // The biggest part of it, as a bar of the whole and in words.
+                    GeometryReader { g in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(Color.raised)
+                            Capsule().fill(.primary).frame(width: max(6, g.size.width * min(1, max(0, main.total > 0 ? top.total / main.total : 0)))).widgetAccentable()
+                        }
+                    }
+                    .frame(height: 6).padding(.bottom, 6).privacySensitive().accessibilityHidden(true)
+                    Text(top.category).font(.footnote).foregroundStyle(Color.quiet).lineLimit(1)
                     Text(top.total, format: .currency(code: main.currency))
-                        .font(.subheadline.weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.75).privacySensitive()
+                        .font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.75).privacySensitive()
                 }
             } else {
                 // Read, and nothing yet; or not read since the month began, which a tap (the app coming to the front) fixes.
@@ -322,10 +355,10 @@ struct OttoCallActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: CallActivityAttributes.self) { context in
             HStack(spacing: 12) {
-                OttoFace(size: 40)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Call with Otto").font(.headline)
-                    CallTime(started: context.state.started, alignment: .leading).font(.subheadline).foregroundStyle(.secondary)
+                OttoFace(size: 52)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("Call with Otto").font(.subheadline).foregroundStyle(Color.quiet)
+                    CallTime(started: context.state.started, alignment: .leading).font(.title2.weight(.semibold))
                 }
                 Spacer(minLength: 8)
                 CallButtons(muted: context.state.muted)
@@ -333,7 +366,7 @@ struct OttoCallActivity: Widget {
             .padding(16)
             // Dark in either appearance, as the Phone app's own call is: the buttons are drawn for it.
             .environment(\.colorScheme, .dark)
-            .activityBackgroundTint(.black)
+            .activityBackgroundTint(Color(white: 0x12 / 255.0))
             .activitySystemActionForegroundColor(.white)
         } dynamicIsland: { context in
             DynamicIsland {
@@ -359,16 +392,16 @@ struct OttoTalkActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: TalkActivityAttributes.self) { context in
             HStack(spacing: 12) {
-                OttoFace(size: 40)
+                OttoFace(size: 52)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 8) {
-                        Text(context.state.title).font(.headline).lineLimit(1)
+                        Text(context.state.title).font(.title3.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
                         if context.state.sharing { Sees() }
-                        CallTime(started: context.state.started, alignment: .leading).font(.subheadline).foregroundStyle(.secondary)
+                        CallTime(started: context.state.started, alignment: .leading).font(.subheadline).foregroundStyle(Color.quiet)
                     }
                     // Otto's words can name what it's reading or buying: hidden while the phone is locked.
                     if !context.state.line.isEmpty {
-                        Text(context.state.line).font(.subheadline).foregroundStyle(.secondary).lineLimit(2).privacySensitive()
+                        Text(context.state.line).font(.subheadline).foregroundStyle(Color.quiet).lineLimit(2).privacySensitive()
                     }
                 }
                 Spacer(minLength: 8)
@@ -376,7 +409,7 @@ struct OttoTalkActivity: Widget {
             }
             .padding(16)
             .environment(\.colorScheme, .dark)
-            .activityBackgroundTint(.black)
+            .activityBackgroundTint(Color(white: 0x12 / 255.0))
             .activitySystemActionForegroundColor(.white)
             .widgetURL(URL(string: "otto://walkie"))
         } dynamicIsland: { context in
@@ -425,7 +458,7 @@ struct OttoFlightActivity: Widget {
             .padding(16)
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)   // inside the Lock Screen's 160pt
             .environment(\.colorScheme, .dark)
-            .activityBackgroundTint(.black)
+            .activityBackgroundTint(Color(white: 0x12 / 255.0))
             .activitySystemActionForegroundColor(.white)
             .widgetURL(URL(string: "otto://chat"))
         } dynamicIsland: { context in
@@ -494,9 +527,9 @@ struct FlightStatus: View {
     }
     private var ink: Color {
         switch state.tone {
-        case .ok: Color(red: 0.447, green: 0.839, blue: 0.690)    // #72D6B0
+        case .ok: Color(red: 0.122, green: 0.820, blue: 0.588)    // #1FD196
         case .late: .tangerine                                     // a delay needs you
-        case .bad: Color(red: 0.976, green: 0.439, blue: 0.400)   // #F97066
+        case .bad: Color(red: 1, green: 0.420, blue: 0.420)       // #FF6B6B
         case .quiet: .secondary
         }
     }
@@ -515,8 +548,8 @@ struct FlightFacts: View {
             VStack(alignment: .trailing, spacing: 2) {
                 // The banner's words: "09:25, was 08:45" when it moved.
                 Text(FlightClock.counting(state, over: over) ? state.was.map { "\(state.time), was \($0)" } ?? "Departs \(state.time)" : "Departs")
-                    .font(.caption).foregroundStyle(.secondary)
-                FlightClock(state: state, over: over).font(.title2.weight(.semibold))
+                    .font(.footnote).foregroundStyle(Color.quiet)
+                FlightClock(state: state, over: over).font(.title.weight(.semibold))
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
             .accessibilityElement(children: .combine)
@@ -527,8 +560,8 @@ struct FlightFacts: View {
 
     private func fact(_ title: String, _ value: String?) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(title).font(.caption).foregroundStyle(.secondary)
-            Text(value ?? "—").font(.title2.weight(.semibold))
+            Text(title).font(.footnote).foregroundStyle(Color.quiet)
+            Text(value ?? "—").font(.title.weight(.semibold))
         }
         .fixedSize()
         .accessibilityElement(children: .ignore)
@@ -560,54 +593,45 @@ struct Sees: View {
     }
 }
 
-/// Mute and End for a talk, drawn as the call's are.
+/// Mute and End for a talk. They run in the app, which the talk's audio keeps alive (WidgetData's LiveActivityIntents).
 struct TalkButtons: View {
     let muted: Bool
     var body: some View {
-        HStack(spacing: 12) {
-            Button(intent: MuteOttoTalk()) {
-                Image(systemName: muted ? "mic.slash.fill" : "mic.fill")
-                    .font(.title3).foregroundStyle(muted ? Color.black : Color.white)
-                    .frame(width: 44, height: 44)
-                    .background(muted ? Color.white : Color.white.opacity(0.2), in: .circle)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(muted ? "Unmute" : "Mute")
-            Button(intent: EndOttoTalk()) {
-                Image(systemName: "xmark")
-                    .font(.title3.weight(.semibold)).foregroundStyle(.white)
-                    .frame(width: 44, height: 44)
-                    .background(Color.red, in: .circle)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("End talk")
+        HStack(spacing: 4) {
+            Button(intent: MuteOttoTalk()) { BarCell(symbol: muted ? "mic.slash.fill" : "mic.fill", on: muted) }
+                .buttonStyle(.plain).accessibilityLabel(muted ? "Unmute" : "Mute")
+            Button(intent: EndOttoTalk()) { BarCell(symbol: "phone.down.fill", end: true) }
+                .buttonStyle(.plain).accessibilityLabel("End talk")
         }
+        .padding(4).background(Color.white.opacity(0.1), in: .rect(cornerRadius: 20, style: .continuous))
     }
 }
 
-/// Mute and hang up, as the Phone app draws them: a white disc while muted, red to end. They run in the app,
-/// which the call's audio keeps alive (WidgetData's LiveActivityIntents).
+/// Mute and hang up for a call, the same two cells.
 struct CallButtons: View {
     let muted: Bool
     var body: some View {
-        HStack(spacing: 12) {
-            Button(intent: MuteOttoCall()) {
-                Image(systemName: muted ? "mic.slash.fill" : "mic.fill")
-                    .font(.title3).foregroundStyle(muted ? Color.black : Color.white)
-                    .frame(width: 44, height: 44)
-                    .background(muted ? Color.white : Color.white.opacity(0.2), in: .circle)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(muted ? "Unmute" : "Mute")
-            Button(intent: HangUpOttoCall()) {
-                Image(systemName: "phone.down.fill")
-                    .font(.title3).foregroundStyle(.white)
-                    .frame(width: 44, height: 44)
-                    .background(Color.red, in: .circle)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Hang up")
+        HStack(spacing: 4) {
+            Button(intent: MuteOttoCall()) { BarCell(symbol: muted ? "mic.slash.fill" : "mic.fill", on: muted) }
+                .buttonStyle(.plain).accessibilityLabel(muted ? "Unmute" : "Mute")
+            Button(intent: HangUpOttoCall()) { BarCell(symbol: "phone.down.fill", end: true) }
+                .buttonStyle(.plain).accessibilityLabel("Hang up")
         }
+        .padding(4).background(Color.white.opacity(0.1), in: .rect(cornerRadius: 20, style: .continuous))
+    }
+}
+
+/// One control of the bar the app's own call has: white while it's on, red to end.
+private struct BarCell: View {
+    let symbol: String
+    var on = false
+    var end = false
+    var body: some View {
+        Image(systemName: symbol).font(.system(size: 18, weight: .medium))
+            .foregroundStyle(on ? Color.black : .white)
+            .frame(width: 50, height: 44)
+            .background(end ? Color(red: 0.82, green: 0.21, blue: 0.21) : on ? .white : .clear, in: .rect(cornerRadius: 16, style: .continuous))
+            .contentShape(.rect)
     }
 }
 
@@ -644,8 +668,12 @@ struct OttoFace: View {
 }
 
 extension Color {
-    /// #FF7C1A, the face's own tangerine.
+    /// #FF7C1A, the face's own orange.
     static let tangerine = Color(red: 1, green: 0.486, blue: 0.102)
+    // The app's greys (Theme.swift): the page, a small thing standing on it, and words that aren't the first you read.
+    static let ground = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 0x12 / 255, alpha: 1) : .white })
+    static let raised = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.1) : UIColor(white: 0, alpha: 0.065) })
+    static let quiet = Color(UIColor { UIColor(white: $0.userInterfaceStyle == .dark ? 0.65 : 0.38, alpha: 1) })
 }
 
 /// Two capsule eyes as the header's face draws them on its sphere (measured off a screenshot): about

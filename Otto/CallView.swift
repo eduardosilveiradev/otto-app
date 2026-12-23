@@ -192,6 +192,7 @@ struct CallView: View {
                     .scaleEffect(still ? 1 : 1 + CGFloat(min(1, call.level * 4)) * 0.08)   // remote levels are quiet; boost
                     .animation(.easeOut(duration: 0.12), value: call.level)
             }
+            .background { if call.phase == .connecting { Ringing(size: 176).transition(.opacity) } }
             VStack(spacing: 4) {
                 Text(title).font(size: 32, weight: .semibold, relativeTo: .largeTitle).tracking(-0.6).contentTransition(.opacity)
                 if call.phase == .live, let start = call.startedAt {
@@ -227,7 +228,11 @@ struct CallView: View {
             }
             .animation(.easeOut(duration: 0.2), value: call.error != nil)   // a cross-fade, so Reduce Motion needs nothing else
             .padding(.horizontal, 20).padding(.bottom, 16)
+            .rise(4)
         }
+        // Picked up: the ringing stops and Otto moves up to make room for what's said.
+        .animation(still ? .easeOut(duration: 0.2) : .spring(duration: 0.5, bounce: 0.15), value: call.phase)
+        .animation(still ? .easeOut(duration: 0.2) : .spring(duration: 0.5, bounce: 0.15), value: call.hearing == nil && call.lines.isEmpty)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.ground.ignoresSafeArea())
         .environment(\.colorScheme, .dark)
@@ -252,6 +257,29 @@ struct CallView: View {
         case .idle, .connecting: "Calling Otto"
         case .live: "Otto"
         case .ended: call.error == nil ? "Call ended" : call.dropped ? "Call dropped" : "Call failed"
+        }
+    }
+}
+
+/// Still calling: rings leaving the face and fading, one a second, until it's picked up. Under Reduce Motion the title alone
+/// says so.
+struct Ringing: View {
+    let size: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var still
+    var body: some View {
+        if !still {
+            TimelineView(.animation) { tl in
+                let t = tl.date.timeIntervalSinceReferenceDate / 2
+                ZStack {
+                    ForEach(0..<2, id: \.self) { i in
+                        let p = (t + Double(i) / 2).truncatingRemainder(dividingBy: 1), out = 1 - pow(1 - p, 3)
+                        Circle().strokeBorder(Color.otto.opacity(0.5 * (1 - p)), lineWidth: 3)
+                            .frame(width: size, height: size).scaleEffect(0.96 + 0.62 * out)
+                    }
+                }
+            }
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
         }
     }
 }

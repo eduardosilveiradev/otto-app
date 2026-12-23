@@ -285,6 +285,38 @@ private struct Notices: View {
     }
 }
 
+/// The kind of thing Otto writes, one at a time over its head: each leaves upwards as the next comes in under it.
+private struct Says: View {
+    let on: Bool
+    @Environment(\.accessibilityReduceMotion) private var still
+    @State private var i = 0
+    private let lines = ["Your 11:30 moved to 11:45.", "The bike shop says it’s ready.", "Leave by 14:10 for the dentist."]
+    var body: some View {
+        ZStack {
+            // The tallest of them holds the place, so the face never moves.
+            SpokenBubble(mine: false) { Text(lines[1]) }.hidden()
+            if on {
+                Text(lines[i])
+                    .padding(.horizontal, Bubble.h).padding(.vertical, Bubble.v)
+                    .background(BubbleShape(mine: false, tail: true).fill(Color.card))
+                    .id(i)
+                    .transition(still ? .opacity : .asymmetric(insertion: .offset(y: 18).combined(with: .scale(scale: 0.9, anchor: .bottom)).combined(with: .opacity),
+                                                               removal: .offset(y: -18).combined(with: .opacity)))
+            }
+        }
+        .font(.system(size: 17)).lineLimit(1).minimumScaleFactor(0.8)
+        .animation(still ? .easeOut(duration: 0.25) : .spring(duration: 0.5, bounce: 0.2), value: i)
+        .animation(still ? .easeOut(duration: 0.25) : .spring(duration: 0.5, bounce: 0.2), value: on)
+        .task(id: on) {
+            while on, !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(2.8)) } catch { return }
+                i = (i + 1) % lines.count
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
 /// Asked out loud, answered out loud.
 private struct Asked: View {
     var body: some View {
@@ -324,10 +356,13 @@ private struct HelloPage: View {
     var body: some View {
         Page(title: "Hi, I’m Otto.",
              line: "One chat that keeps track of the rest: your mail, your calendar, what you said you’d do, and what you asked me to remember.") {
-            // Asleep, a tap wakes it; awake, a tap makes it hop and smile.
-            OttoAvatar(size: 196, asleep: !awake, pokeable: awake)
-                .onTapGesture { withAnimation(.spring) { awake = true } }
-                .task { try? await Task.sleep(for: .seconds(1.2)); withAnimation(.spring) { awake = true } }
+            VStack(spacing: 20) {
+                Says(on: awake)
+                // Asleep, a tap wakes it; awake, a tap makes it hop and smile.
+                OttoAvatar(size: 176, asleep: !awake, pokeable: awake)
+                    .onTapGesture { withAnimation(.spring) { awake = true } }
+            }
+            .task { try? await Task.sleep(for: .seconds(1.2)); withAnimation(.spring) { awake = true } }
         } footer: {
             Primary(label: "Get started", action: next)
         }

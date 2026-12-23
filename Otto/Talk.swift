@@ -1665,9 +1665,13 @@ struct TalkView: View {
 
     var body: some View {
         Group {
-            if session.ended { TalkTranscript(session: session, again: { Task { await session.start() } }, done: { dismiss() }) }
-            else { live }
+            // Over: the ring draws in on itself as what was said comes up in its place.
+            if session.ended {
+                TalkTranscript(session: session, again: { Task { await session.start() } }, done: { dismiss() })
+                    .transition(still ? .opacity : .offset(y: 24).combined(with: .opacity))
+            } else { live.transition(still ? .opacity : .scale(scale: 0.8, anchor: UnitPoint(x: 0.5, y: 0.35)).combined(with: .opacity)) }
         }
+        .animation(still ? .easeOut(duration: 0.2) : .spring(duration: 0.45, bounce: 0), value: session.ended)
         .background(Color.ground.ignoresSafeArea())
         .environment(\.colorScheme, .dark)
         .task { await session.start() }

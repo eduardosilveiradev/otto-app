@@ -360,7 +360,7 @@ struct CallsScreen: View {
                     .buttonStyle(.press)
                 }
             }
-            .emptyState(r.calls.isEmpty, "No recent calls", systemImage: "phone",
+            .emptyState(r.calls.isEmpty, "No recent calls",
                         "Calls from the last two hours. Ask Otto to call somewhere and it shows up here while it rings.")
             .refreshable { await reload() }
         }

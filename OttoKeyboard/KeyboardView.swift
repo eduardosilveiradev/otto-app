@@ -320,6 +320,11 @@ final class KeyView: UIView {
         layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: style.corner).cgPath
     }
 
+    /// Otto's own key: his face, at a key's size.
+    private static let face: UIImage? = UIImage(named: "otto-face").map { full in
+        UIGraphicsImageRenderer(size: CGSize(width: 26, height: 26)).image { _ in full.draw(in: CGRect(x: 0, y: 0, width: 26, height: 26)) }
+    }
+
     var isSpecial: Bool {
         switch def.kind {
         case .char, .space: false
@@ -350,7 +355,7 @@ final class KeyView: UIView {
         case .delete: setIcon("delete.left")
         case .globe: setIcon("globe")
         case .emoji: setIcon("face.smiling")
-        case .otto: setIcon("sparkles")
+        case .otto: icon.image = Self.face
         case .space: label.text = spaceTitle; label.font = style.uiFont(14); label.alpha = 0.55
         case .ret:
             switch returnTitle {
@@ -376,9 +381,8 @@ final class KeyView: UIView {
         case .ret: returnTitle
         case .page(let p): p == .letters ? "Letters" : p == .numbers ? "Numbers" : "More symbols"
         }
-        // The default style's accent is Otto's tangerine, which marks Otto (its key), never a button: there Return
-        // is the system's blue with white on it. A style or accent the owner picked colours Return as before.
-        let textColor = returnAccent && def.kind == .ret ? (style.followsSystem ? .white : style.onAccent.ui) : style.text.ui
+        // Return in the accent, where it sends or goes: in the default style that's the app's Send, orange with a dark arrow.
+        let textColor = returnAccent && def.kind == .ret ? style.onAccent.ui : style.text.ui
         label.textColor = textColor
         icon.tintColor = shift == .locked && def.kind == .shift ? style.accent.ui : textColor
         paint()
@@ -387,7 +391,7 @@ final class KeyView: UIView {
 
     private func paint() {
         let base: UIColor
-        if def.kind == .ret, returnAccent { base = style.followsSystem ? .systemBlue : style.accent.ui }
+        if def.kind == .ret, returnAccent { base = style.accent.ui }
         else if def.kind == .shift, shift != .off { base = style.key.ui }
         else { base = isSpecial ? style.specialKey.ui : style.key.ui }
         // Pressed: letters lighten (the popup carries them), specials swap to the key colour, like iOS.

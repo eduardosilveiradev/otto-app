@@ -148,63 +148,66 @@ struct ShareView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                // What's going, then your words, then how it went: one group each.
-                Section {
+            ScrollView {
+                // What's going, then your words, then how it went.
+                VStack(alignment: .leading, spacing: 20) {
                     if model.loading { busy("Getting what you shared…") }
                     if !model.images.isEmpty {
                         ScrollView(.horizontal) {
-                            HStack {
+                            HStack(spacing: 10) {
                                 ForEach(model.images.indices, id: \.self) { i in
                                     Image(uiImage: model.images[i]).resizable().scaledToFill()
-                                        .frame(width: 90, height: 90).clipShape(.rect(cornerRadius: 10, style: .continuous))
+                                        .frame(width: 132, height: 132).clipShape(.rect(cornerRadius: 20, style: .continuous))
                                         .accessibilityLabel("Picture \(i + 1) of \(model.images.count)")
                                 }
                             }
+                            .padding(.horizontal, 20)
                         }
-                        .scrollIndicators(.hidden)
+                        .scrollIndicators(.hidden).padding(.horizontal, -20)
                     }
+                    if !model.text.isEmpty {
+                        Text(model.text).lineLimit(6).foregroundStyle(.secondary)
+                    }
+                    TextField("Add a message", text: $model.note, axis: .vertical)
+                        .focused($focused).font(.title3)
+                        .padding(18).background(Color.primary.opacity(0.07), in: .rect(cornerRadius: 24, style: .continuous))
                     if model.unreadable > 0 {
                         Text(model.unreadable == 1 ? "One item couldn’t be read and won’t be sent." : "\(model.unreadable) items couldn’t be read and won’t be sent.")
-                            .font(.footnote).foregroundStyle(.red)
+                            .font(.subheadline).foregroundStyle(.red)
                     }
                     if model.unsupported > 0 {
                         Text("Otto takes photos, PDFs, links and text. \(model.unsupported == 1 ? "One file of another kind" : "\(model.unsupported) files of another kind") won’t be sent.")
-                            .font(.footnote).foregroundStyle(.red)
+                            .font(.subheadline).foregroundStyle(.red)
                     }
-                    if !model.text.isEmpty {
-                        Text(model.text).font(.callout).foregroundStyle(.secondary).lineLimit(6)
-                    }
-                }
-                Section {
-                    TextField("Add a message", text: $model.note, axis: .vertical)
-                        .focused($focused)
-                }
-                if model.state != .editing {
-                    Section {
-                        switch model.state {
-                        case .editing: EmptyView()
-                        case .sending: busy("Sending to Otto…")
-                        case .sent:
-                            Label { Text("Sent") } icon: { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green) }
-                        case .queued: Label("It goes to Otto next time you open the app.", systemImage: "tray.and.arrow.up").foregroundStyle(.secondary)
-                        case .failed(let problem):
-                            Label(problem.message, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red)
-                            Button("Try again") { model.send() }
+                    switch model.state {
+                    case .editing: EmptyView()
+                    case .sending: busy("Sending to Otto…")
+                    case .sent:
+                        Label { Text("Sent") } icon: { Image(systemName: "checkmark").foregroundStyle(.green) }.font(.title3.weight(.semibold))
+                    case .queued: Label("It goes to Otto next time you open the app.", systemImage: "tray.and.arrow.up").foregroundStyle(.secondary)
+                    case .failed(let problem):
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text(problem.message).foregroundStyle(.red)
+                            Button("Try again") { model.send() }.buttonStyle(.bordered).buttonBorderShape(.capsule)
                         }
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(20)
             }
             .navigationTitle("Otto")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { model.finish() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Send") { model.send() }
+                    // The app's own Send: orange, with a dark arrow.
+                    Button { model.send() } label: { Image(systemName: "arrow.up").fontWeight(.bold).foregroundStyle(Color(white: 0.1)) }
+                        .buttonStyle(.glassProminent).tint(Color(red: 1, green: 0.56, blue: 0.2)).accessibilityLabel("Send")
                         .disabled(model.loading || !model.canSend || (model.text.isEmpty && model.images.isEmpty && model.note.isEmpty))
                 }
             }
         }
+        .tint(.primary)
         .onAppear { focused = true }
         // The keyboard goes, so the outcome isn't hidden behind it; VoiceOver hears it without hunting.
         .onChange(of: model.state) { _, state in
