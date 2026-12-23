@@ -756,6 +756,18 @@ final class OttoStore {
             let args = ProcessInfo.processInfo.arguments
             messages = Card.demoThread(i + 1 < args.count && !args[i + 1].hasPrefix("-") ? args[i + 1] : nil)
         }
+        // `-components <name>`: one of the components the server writes, normal or worst (ComponentSamples.swift). With
+        // `-serviceBack`, a service that's down comes back in its own row after three seconds.
+        if let name = UserDefaults.standard.string(forKey: "components") {
+            messages = Component.demoThread(name)
+            if ProcessInfo.processInfo.arguments.contains("-serviceBack") {
+                Task {
+                    try? await Task.sleep(for: .seconds(3))
+                    guard let i = messages.indices.last else { return }
+                    messages[i].rewrite(Rewrite(id: "", text: "Coding jobs are back.", component: Component.demoThread("service-back").last?.component))
+                }
+            }
+        }
         // `-paymentDemo`: a payment confirmation up over the thread.
         if ProcessInfo.processInfo.arguments.contains("-paymentDemo") {
             approvals = [ApprovalRequest(id: "demo-pay", title: "Pay 17.00 EUR", summary: "Multisala Lux Roma", files: [], branch: nil, stat: nil, expires: demoExpiry,

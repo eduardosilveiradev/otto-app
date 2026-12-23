@@ -137,6 +137,27 @@ shot chat recorded-used 6 "A loop as long as you said it, and cards already used
 for c in long memory done; do
   shot chat "recorded-sheet-$c" 6 "A recorded card's sheet: $c" $B -recordedThread -openRecorded $c
 done
+# What the server writes by itself (ComponentSamples.swift): every kind as it usually is, and at its worst
+for c in code limit down back tidy rules prs restart update advisory service browsers charges week due chapters slower quiet pair done; do
+  shot chat "component-$c" 6 "Component: $c" $B -components $c
+  shot chat "component-$c-worst" 6 "Component, worst case: $c" $B -components $c-worst
+done
+shot chat component-down-limit 6 "Component: down because the limit is used up, with when it's back" $B -components down-limit
+shot chat component-service-back 6 "Component: a service that's back, in the row it was down in" $B -components service-back
+shot chat component-unknown 6 "A kind this build doesn't know, and one whose fields don't read: the text and the buttons" $B -components unknown
+shot chat component-chapters-typing 7 "Typing the chapters into the card: it stays clear of the keyboard" $B -components chapters -componentType
+shot sheet component-rules-all 7 "All fifty rules behind the press" $B -components rules-worst -componentOpen "Rules you don’t use"
+shot sheet component-prs-all 7 "Every pull request behind the press" $B -components prs -componentOpen "Pull requests"
+shot sheet component-service-why 7 "What happened to a service" $B -components service -componentOpen "Coding jobs"
+shot sheet component-back-late 7 "What came late" $B -components back -componentOpen "What came late"
+shot chat notes 6 "What Otto wrote down, one quiet line under its message" $B -components notes
+shot chat notes-worst 6 "Eight notes on one message, an older row, one already forgotten" $B -components notes-worst
+shot sheet note-one 7 "A note pressed: the words and its one action" $B -components notes -openRecorded not0
+shot sheet note-many 7 "Several notes pressed" $B -components notes-worst -openRecorded all0
+shot chat held 6 "The held label over a message that waited" $B -components held
+shot chat held-worst 6 "Held: over a component, a reason this build doesn't know, nothing but the words" $B -components held-worst
+shot sheet why 7 "Why Otto sent it, with the door to the schedule" $B -components why -whyOpen
+shot sheet why-worst 7 "Why, at its longest" $B -components why-worst -whyOpen
 shot chat long-bubbles 6 "Long wrapping bubbles, links, terminal line" $B -seedThread
 shot chat thinking 6 "Otto working with no list: the step in the name's place, no bubble" $B -demoThread -thinking
 shot chat step-short 6 "The server's short step in the header" $B -demoThread -thinking -thinkingShort "Reading ChatView"
@@ -189,8 +210,8 @@ shot media browser-take-over 6 "A page the Mac will hand over: Take over, behind
 shot media browser-holding 6 "The page in your hands: taps go to it, with typing, keys and Hand back" $B -demoThread -thinking -browserTile control -browserOpen -browserHold
 shot chat voice-speed 6 "A voice reply paused part-way: the speed button (1x, 1.5x, 2x) beside its length" $B -demoThread -voicePaused
 shot chat draft-unnamed 6 "A draft the Mac sent without saying who it goes to: the card says so above Send" $B -demoThread -draftBare
-shot chat offline 6 "Server unreachable: Otto asleep, reconnecting" $B -demoThread -offline
-shot chat no-network 6 "This phone has no network at all: the header says so, not that the Mac is out of reach" $B -demoThread -offline -noNetwork
+shot chat offline 9 "Server unreachable: Otto asleep, reconnecting" $B -demoThread -offline
+shot chat no-network 9 "This phone has no network at all: the header says so, not that the Mac is out of reach" $B -demoThread -offline -noNetwork
 shot chat offline-pending 13 "Dead server with a send waiting: Will send when back online" $DEAD $N -longThread b
 shot chat offline-empty 15 "Real dead server: empty thread, asleep" $DEAD $N -emptyThread
 shot chat update-available 6 "Update button in the header" $B -demoThread -fakeUpdate
