@@ -6,7 +6,11 @@ APP, OUT, only = sys.argv[1], sys.argv[2], sys.argv[3:]
 ID, NAME = 'dev.otto.app', os.environ.get('SIM', 'Otto Review Shots')
 AD = os.environ['AGENT_DEVICE'].split() if os.environ.get('AGENT_DEVICE') else ['/opt/homebrew/bin/node', sorted(glob.glob(os.path.expanduser('~/.t3/tools/agent-device/*/node_modules/agent-device/bin/agent-device.mjs')))[-1]]
 os.environ['PATH'] = '/opt/homebrew/bin:' + os.environ['PATH']; os.makedirs(OUT, exist_ok=True)
-run = lambda *a, **k: sp.run(a, capture_output=True, text=True, timeout=k.pop('timeout', 60), **k)
+def run(*a, timeout=240, **k):
+    try: return sp.run(a, capture_output=True, text=True, timeout=timeout, **k)
+    except sp.TimeoutExpired:
+        print('   too slow:', ' '.join(map(str, a))[:120], flush=True)
+        return sp.CompletedProcess(a, 124, '', 'too slow')
 def idle():
     m = re.search(r'"HIDIdleTime" = (\d+)', run('ioreg', '-c', 'IOHIDSystem').stdout); return int(m[1]) / 1e9 if m else 0
 def device():
@@ -23,13 +27,12 @@ def device():
             if re.fullmatch(r'[0-9A-F-]{36}', u): return u, 'Shutdown'
     sys.exit('no simulator could be made')
 DEV, state = device(); S = lambda *a, **k: run('xcrun', 'simctl', *a, **k)
-if state != 'Booted': print(S('boot', DEV).stderr); S('bootstatus', DEV, '-b', timeout=400)
+if state != 'Booted': print(S('boot', DEV).stderr); S('bootstatus', DEV, '-b', timeout=900); print('started', flush=True); time.sleep(60 if os.environ.get('SLOW') else 0)
 S('install', DEV, APP, timeout=200); S('ui', DEV, 'appearance', 'dark'); S('privacy', DEV, 'grant', 'microphone', ID)
 S('status_bar', DEV, 'override', '--time', '9:41', '--batteryLevel', '100', '--batteryState', 'charged', '--cellularBars', '4', '--wifiBars', '3', '--dataNetwork', 'wifi')
 S('launch', DEV, ID, '-onboarded', 'YES', '-noNotificationPrompt'); time.sleep(8); S('terminate', DEV, ID)
 def ad(*a):
-    try: r = run(*AD, *a, '--platform', 'ios', '--udid', DEV, '--session', 'review', timeout=90)
-    except sp.TimeoutExpired: print('   ad', a, 'took too long'); return None
+    r = run(*AD, *a, '--platform', 'ios', '--udid', DEV, '--session', 'review', timeout=90)
     if r.returncode: print('   ad', a, (r.stdout + r.stderr).strip()[:300])
     return r
 def drawn(limit=60):
@@ -83,7 +86,9 @@ try:
         if taps: time.sleep(.8); start = 0
         else: S('launch', DEV, ID, *base, *args); drawn() if SLOW and '-onboarding' not in args else None; start = max(0, time.time() - t0 - .5); time.sleep(lead)
         for s in steps: act(s)
-        n = time.time() - t0; p.send_signal(signal.SIGINT); p.wait(30)
+        n = time.time() - t0; p.send_signal(signal.SIGINT)
+        try: p.wait(120)
+        except sp.TimeoutExpired: p.kill(); print('the recording never closed:', cid, flush=True); continue
         json.dump({'start': round(start, 2), 'len': round(n, 2)}, open(f'{OUT}/{cid}.json', 'w')); print(cid, round(n, 1), 's', os.path.getsize(f) // 1024, 'KB', flush=True)
 finally:
     S('terminate', DEV, ID); run(*AD, 'close', '--session', 'review')
