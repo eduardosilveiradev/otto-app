@@ -1817,7 +1817,7 @@ private struct Row: View {
                 .bubbleMenu(long: longPreview) { bubbleMenu } preview: { shortBubble }
                 .sheet(isPresented: $selecting) {
                     SelectableText(text: message.text)
-                        .presentationDetents([.medium, .large])
+                        .readingSheet()
                         .presentationDragIndicator(.visible)
                 }
                 .alert("Why this?", isPresented: $whyShown, presenting: message.why) { _ in
@@ -2062,7 +2062,7 @@ private struct OlderMatch: ViewModifier {
                     MessagePage(message: m)
                         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { message = nil } } }
                 }
-                .presentationDetents([.medium, .large])
+                .readingSheet()
                 .presentationDragIndicator(.visible)
             }
     }

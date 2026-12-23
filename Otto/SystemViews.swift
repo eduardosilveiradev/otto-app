@@ -364,7 +364,7 @@ struct RulesScreen: View {
         let used = switch r.uses ?? 0 {
         case 0: "never used"
         case 1: "used once" + (r.lastUsed.map { ", \(ago($0))" } ?? "")
-        case let n: "used \(n.formatted()) times" + (r.lastUsed.map { ", last \(ago($0))" } ?? "")
+        case let n: "used \(n.formatted()) times" + (r.lastUsed.map { ", most recently \(ago($0))" } ?? "")
         }
         return [given, used].compactMap { $0 }.joined(separator: ", ")
     }

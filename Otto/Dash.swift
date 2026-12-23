@@ -226,11 +226,7 @@ struct Loaded<T: Decodable, Content: View>: View {
                     .animation(.easeOut(duration: 0.2), value: stale)
             }
             else if failed {
-                ContentUnavailableView {
-                    Label { Text(why.title) } icon: { OttoAvatar(size: 88, asleep: store.asleep || store.noNetwork).padding(.bottom, 8) }
-                } description: {
-                    Text(why.detail)
-                } actions: {
+                NothingHere(title: why.title, line: why.detail, asleep: store.asleep || store.noNetwork) {
                     // Sample data has no Mac to try again: the line above says what the page needs.
                     if !(store.backend is MockBackend) { Button("Try again") { failed = false; Task { await load() } }.quietButton() }
                 }
@@ -287,16 +283,27 @@ extension View {
     }
 }
 
+/// A page with nothing to show, laid out the way the system lays one out, with Otto for its picture: breathing and blinking,
+/// he says the page works; asleep, that he can't be reached.
+struct NothingHere<Actions: View>: View {
+    let title: String
+    var line: String? = nil
+    var asleep = false
+    @ViewBuilder let actions: Actions
+    var body: some View {
+        ContentUnavailableView {
+            Label { Text(title) } icon: { OttoAvatar(size: 88, asleep: asleep, pokeable: true).padding(.bottom, 8) }
+        } description: { if let line { Text(line) } } actions: { actions }
+    }
+}
+
 extension View {
-    /// A screen with nothing in it, laid out the way the system lays one out, with Otto for its picture, over
+    /// A screen with nothing in it (NothingHere), over
     /// the empty list so pull to refresh still works.
     func emptyState(_ empty: Bool, _ title: String, _ description: String? = nil) -> some View {
         overlay {
             if empty {
-                // Otto, breathing and blinking, says the page works and there's nothing in it yet.
-                ContentUnavailableView {
-                    Label { Text(title) } icon: { OttoAvatar(size: 88, pokeable: true).padding(.bottom, 8) }
-                } description: { if let description { Text(description) } }
+                NothingHere(title: title, line: description) { EmptyView() }
                     .background(Color.ground)   // the page's own colour
             }
         }

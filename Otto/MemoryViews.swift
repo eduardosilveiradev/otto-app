@@ -145,19 +145,15 @@ private struct MemoryList: View {
     /// Why there's nothing to list: nothing kept yet, nothing matching the search, or filters that leave nothing.
     @ViewBuilder private var empty: some View {
         if m.items.isEmpty {
-            ContentUnavailableView("No memories yet", systemImage: "text.alignleft",
-                                   description: Text("Tell Otto something worth keeping and it shows up here."))
+            NothingHere(title: "No memories yet", line: "Tell Otto something worth keeping and it shows up here.") { EmptyView() }
         } else if m.items.allSatisfy({ store.forgotten.contains($0.id) }) {
             // The last ones were just forgotten: gone, though the Mac's list hasn't caught up. Not a filter's doing.
-            ContentUnavailableView("Nothing left", systemImage: "checkmark.circle",
-                                   description: Text("Otto has forgotten what was here. Its list catches up overnight."))
+            NothingHere(title: "Nothing left", line: "Otto has forgotten what was here. Its list catches up overnight.") { EmptyView() }
         } else if !typed.isEmpty {
             ContentUnavailableView.search(text: typed)
         } else {
-            ContentUnavailableView {
-                Label("Nothing matches these filters", systemImage: "line.3.horizontal.decrease")
-            } actions: {
-                Button("Show everything") { source = "all"; cluster = nil; needsLook = false }
+            NothingHere(title: "Nothing matches these filters") {
+                Button("Show everything") { source = "all"; cluster = nil; needsLook = false }.quietButton()
             }
         }
     }

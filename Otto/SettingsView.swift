@@ -60,13 +60,10 @@ struct SettingsView: View {
         // Nothing loaded: the state every other card page shows (Loaded), in the same words.
         .overlay {
             if page == nil && failed {
-                ContentUnavailableView {
-                    Label { Text(store.noNetwork ? "You’re offline" : "Can’t reach your Mac") } icon: { OttoAvatar(size: 88, asleep: true).padding(.bottom, 8) }
-                } description: {
-                    Text(store.noNetwork ? "Connect to Wi-Fi or mobile data."
-                         : store.backend is MockBackend ? "This page needs your Mac. You’re looking at sample data."
-                         : store.backend.isLive ? "Otto didn’t answer. Try again in a moment." : "Check it’s awake and on Tailscale.")
-                } actions: {
+                NothingHere(title: store.noNetwork ? "You’re offline" : "Can’t reach your Mac",
+                            line: store.noNetwork ? "Connect to Wi-Fi or mobile data."
+                                : store.backend is MockBackend ? "This page needs your Mac. You’re looking at sample data."
+                                : store.backend.isLive ? "Otto didn’t answer. Try again in a moment." : "Check it’s awake and on Tailscale.", asleep: true) {
                     if !(store.backend is MockBackend) { Button("Try again") { Task { await load() } }.quietButton() }
                 }
                 .background(Color.ground)
