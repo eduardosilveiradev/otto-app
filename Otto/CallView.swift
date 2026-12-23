@@ -201,13 +201,14 @@ struct CallView: View {
                 .allowsHitTesting(false)
 
             VStack(spacing: 0) {
-                Spacer()
+                // The gaps take only what the face leaves, so it keeps its whole 340 wherever that fits.
+                Spacer().layoutPriority(-1)
                 TimelineView(.animation) { _ in
                     OttoAvatar(size: 180, thinking: call.phase == .connecting, listening: call.phase == .live)
                         .scaleEffect(still ? 1 : 1 + CGFloat(min(1, call.level * 4)) * 0.08)   // remote levels are quiet; boost
                         .animation(.easeOut(duration: 0.12), value: call.level)
                 }
-                .frame(height: 340)
+                .frame(minHeight: 200, maxHeight: 340)   // on a short screen the air round the face goes first
 
                 Text("Otto").font(.largeTitle.weight(.semibold)).foregroundStyle(.white)
                     .padding(.top, 8)
@@ -229,7 +230,7 @@ struct CallView: View {
                     Text(e).font(.footnote).foregroundStyle(.white.opacity(0.6)).multilineTextAlignment(.center)   // one status with "call failed"
                         .padding(.top, 8).padding(.horizontal, 40)
                 }
-                Spacer()
+                Spacer().layoutPriority(-1)
 
                 HStack(spacing: 40) {
                     if call.error != nil {
@@ -253,6 +254,9 @@ struct CallView: View {
                 .animation(.easeOut(duration: 0.2), value: call.error != nil)   // a cross-fade, so Reduce Motion needs nothing else
                 .padding(.bottom, 50)
             }
+            // Past the first accessibility size the words and the buttons no longer fit one screen. Not on the whole view:
+            // the transcript's sheet takes the reader's size.
+            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         }
         .onAppear { call.start() }
         .sheet(isPresented: $transcript) { CallTranscript(lines: call.lines + (call.hearing.map { [$0] } ?? []), title: "This call") }

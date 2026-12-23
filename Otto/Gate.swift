@@ -603,7 +603,7 @@ private struct PassView: View {
             if let img = watch.pass {
                 Image(uiImage: img).resizable().scaledToFit().padding(16)
             }
-            HStack(spacing: 10) {
+            HStack(spacing: 6) {   // 10 between the circles, and 16 to the edges
                 Menu {
                     Button("Replace pass", systemImage: "photo") { replacing = true }
                     Button("Remove pass", systemImage: "trash", role: .destructive) { watch.removePass(); dismiss() }
@@ -611,17 +611,19 @@ private struct PassView: View {
                     Image(systemName: "ellipsis").font(.system(size: 15, weight: .semibold))
                         .frame(width: 40, height: 40)
                         .glassEffect(.regular.interactive(), in: .circle)
+                        .frame(width: 44, height: 44).contentShape(.rect)   // 44pt to tap, drawn at 40
                 }
                 .accessibilityLabel("Pass options")
                 Button { dismiss() } label: {
                     Image(systemName: "xmark").font(.system(size: 15, weight: .semibold))
                         .frame(width: 40, height: 40)
                         .glassEffect(.regular.interactive(), in: .circle)
+                        .frame(width: 44, height: 44).contentShape(.rect)   // 44pt to tap, drawn at 40
                 }
                 .accessibilityLabel("Close")
             }
             .tint(.black)
-            .padding(16)
+            .padding(14)
         }
         .onAppear { before = screen?.brightness; screen?.brightness = 1 }
         .onDisappear { if let before { screen?.brightness = before } }

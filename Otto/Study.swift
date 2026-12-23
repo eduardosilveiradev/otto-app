@@ -235,9 +235,7 @@ private struct CardsPane: View {
                 .contentTransition(still ? .opacity : .numericText(value: Double(run.known.count)))
             if let i = queue.first {
                 let c = cards[i]
-                Text(run.flipped ? c.back : c.front)
-                    .font(size: run.flipped ? 20 : 26, weight: run.flipped ? .regular : .semibold, relativeTo: .title2)
-                    .multilineTextAlignment(.center).padding(24)
+                side(run.flipped ? c.back : c.front)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: 24, style: .continuous))
                     .rotation3DEffect(.degrees(run.flipped && !still ? 180 : 0), axis: (0, 1, 0)).scaleEffect(x: run.flipped && !still ? -1 : 1)
@@ -277,6 +275,19 @@ private struct CardsPane: View {
         .padding(.bottom)
         .symbolEffectsRemoved(still)
         .sensoryFeedback(.selection, trigger: run.seen)
+    }
+
+    /// The side that's up, in the middle of the card. One too long for the card scrolls, each side from its top.
+    private func side(_ text: String) -> some View {
+        let words = Text(text)
+            .font(size: run.flipped ? 20 : 26, weight: run.flipped ? .regular : .semibold, relativeTo: .title2)
+            .multilineTextAlignment(.center).padding(24)
+        return ViewThatFits(in: .vertical) {
+            words
+            ScrollView { words.frame(maxWidth: .infinity) }
+                .contentMargins(.vertical, 24, for: .scrollIndicators)   // clear of the card's round corners
+                .id(run.flipped)
+        }
     }
 
     private func next(_ queue: [Int], knew: Bool) {
