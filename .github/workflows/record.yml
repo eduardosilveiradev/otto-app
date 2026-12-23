@@ -13,7 +13,7 @@ jobs:
     env: { DEVELOPER_DIR: /Applications/Xcode_27.app/Contents/Developer }
     steps:
       - uses: actions/checkout@v5
-      - run: xcrun simctl list runtimes; npm i -g agent-device@0.21.31
+      - run: xcrun simctl list runtimes; xcrun simctl io enumerate 2>&1 | head -5; npm i -g agent-device@0.21.31
       - name: Build
         run: |
           set -o pipefail

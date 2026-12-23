@@ -50,7 +50,11 @@ try:
         f = f'{OUT}/{cid}.mov'
         if os.path.exists(f): os.remove(f)
         p = sp.Popen(['xcrun', 'simctl', 'io', DEV, 'recordVideo', '--codec=h264', '--force', f], stderr=sp.PIPE, text=True)
-        while 'Recording started' not in (p.stderr.readline() or 'Recording started'): pass
+        said = []
+        while True:
+            l = p.stderr.readline(); said.append(l)
+            if not l or 'Recording started' in l: break
+        if not said[-1]: print('NO RECORDING', cid, ''.join(said), p.wait()); continue
         t0 = time.time()
         if taps: time.sleep(.8); start = 0
         else: S('launch', DEV, ID, *base, *args); start = time.time() - t0 + lead; time.sleep(lead)
