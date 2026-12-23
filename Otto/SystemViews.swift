@@ -79,7 +79,7 @@ struct ActivityScreen: View {
 
     /// By day, newest first: what Otto changed about itself and what set it off.
     private func changes(_ c: Capabilities) -> some View {
-        let days = Dictionary(grouping: c.entries) { dashDate($0.at).map(Calendar.current.startOfDay) ?? .distantPast }.sorted { $0.key > $1.key }
+        let days = Dictionary(grouping: c.entries) { dashDate($0.at).map(Calendar.current.startOfDay(for:)) ?? .distantPast }.sorted { $0.key > $1.key }
         return PageScroll(spacing: 28) {
             if c.entries.isEmpty { Lead("Nothing changed in the last 30 days.") }
             ForEach(days, id: \.key) { d, entries in

@@ -121,7 +121,7 @@ private struct SummaryPage: View {
                 .accessibilityHint("Opens \(p.rawValue)")
             }
         }
-        if let s = h.today.sleep { Part("Last night") { StageBar(stages: s.stages).panelBox(18) } }
+        if let s = h.today.sleep { Part("Last night") { NightBar(stages: s.stages).panelBox(18) } }
         let beats = h.beats
         if let low = beats.map(\.low).min(), let high = beats.map(\.high).max() {
             Part(h.stale ? "Heart rate, \(day(h.day))" : "Heart rate today") { BeatChart(beats: beats, low: low, high: high).panelBox(18) }
@@ -180,7 +180,7 @@ private struct SleepPage: View {
             }
         }
         if let s {
-            Part("Stages") { StageBar(stages: s.stages).panelBox(18) }
+            Part("Stages") { NightBar(stages: s.stages).panelBox(18) }
             Stats(color: .healthSleep, stats: [
                 Stat("Duration", hm(s.minutes), s.from.flatMap { f in s.to.map { "\(f) to \($0)" } }, spoken: hmSpoken(s.minutes)),
                 s.awakeCount.map { Stat("Woke up", $0 == 0 ? "Not once" : $0 == 1 ? "Once" : $0 == 2 ? "Twice" : "\($0) times") },
@@ -422,7 +422,7 @@ private struct Stats: View {
 
 /// The night as one bar, cut into its four stages by how long each took, deepest first. The watch sends how long, not when,
 /// so there's no timeline to draw.
-private struct StageBar: View {
+private struct NightBar: View {
     let stages: DashHealth.Stages
     @Environment(\.dynamicTypeSize) private var type
 

@@ -3,7 +3,6 @@ import AVFoundation
 import Combine
 import SwiftUI
 import Vapi
-import VoiceGlowKit
 
 /// A Vapi web call to the Otto assistant: audio over the internet instead of the
 /// phone network, so no carrier minutes. Config lives in UserDefaults like the
