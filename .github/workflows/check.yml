@@ -1,0 +1,35 @@
+# Builds the app for the simulator and runs the Scripts checks that read what changed. No simulator is started.
+# A push to ci/<anything> runs it without a pull request, for work done on a machine that has no Xcode.
+name: check
+on:
+  pull_request:
+  push:
+    branches: ['ci/**']
+permissions:
+  contents: read
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  check:
+    runs-on: xcode-27
+    timeout-minutes: 30
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.app/Contents/Developer
+    steps:
+    - uses: actions/checkout@v5
+      with:
+        fetch-depth: 0
+    - name: Checks for what changed
+      run: Scripts/changed-checks.sh origin/main
+    - name: Build
+      if: ${{ !cancelled() }}
+      run: |
+        set -o pipefail
+        xcodebuild -project Otto.xcodeproj -scheme Otto -configuration Debug \
+          -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/dd" \
+          -skipMacroValidation -skipPackagePluginValidation ONLY_ACTIVE_ARCH=YES ARCHS=arm64 \
+          build -quiet > "$RUNNER_TEMP/build.log" 2>&1 && echo "Build succeeded" && exit 0
+        grep -E 'error:|FAILED' "$RUNNER_TEMP/build.log" | sort -u | head -40
+        echo '--- last lines'; tail -20 "$RUNNER_TEMP/build.log"
+        exit 1
