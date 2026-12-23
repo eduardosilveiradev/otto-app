@@ -33,7 +33,7 @@ S('install', DEV, APP, timeout=200); S('ui', DEV, 'appearance', 'dark'); S('priv
 S('status_bar', DEV, 'override', '--time', '9:41', '--batteryLevel', '100', '--batteryState', 'charged', '--cellularBars', '4', '--wifiBars', '3', '--dataNetwork', 'wifi')
 S('launch', DEV, ID, '-onboarded', 'YES', '-noNotificationPrompt'); time.sleep(8); S('terminate', DEV, ID)
 def ad(*a):
-    r = run(AXE, *map(str, a), '--udid', DEV, timeout=60)
+    r = run(AXE, *map(str, a), '--udid', DEV, timeout=30)
     if r.returncode: print('   ad', a, (r.stdout + r.stderr).strip()[:300], flush=True)
     return r
 def drawn(limit=60):
@@ -85,7 +85,7 @@ try:
         base += [] if '-onboarding' in args else ['-onboarded', 'YES']
         if args[0] == 'DEAD': args = ['-serverURL', 'http://127.0.0.1:9', '-serverToken', 'demo-token'] + args[1:]
         taps = any(s[0] != 'wait' for s in steps)
-        if taps: S('launch', DEV, ID, *base, *args); drawn() if SLOW else None; time.sleep(lead)
+        if taps: S('launch', '--terminate-running-process', DEV, ID, *base, *args); drawn() if SLOW else None; time.sleep(lead)
         f = f'{OUT}/{cid}.mov'
         if os.path.exists(f): os.remove(f)
         p = sp.Popen(['xcrun', 'simctl', 'io', DEV, 'recordVideo', '--codec=h264', '--force', f], stderr=sp.PIPE, text=True)
@@ -96,7 +96,7 @@ try:
         if not said[-1]: print('NO RECORDING', cid, ''.join(said), p.wait()); continue
         t0 = time.time()
         if taps: time.sleep(.8); start = 0
-        else: S('launch', DEV, ID, *base, *args); drawn() if SLOW and '-onboarding' not in args else None; start = max(0, time.time() - t0 - .5); time.sleep(lead)
+        else: S('launch', '--terminate-running-process', DEV, ID, *base, *args); drawn() if SLOW and '-onboarding' not in args else None; start = max(0, time.time() - t0 - .5); time.sleep(lead)
         for s in steps: act(s)
         n = time.time() - t0; p.send_signal(signal.SIGINT)
         try: p.wait(120)

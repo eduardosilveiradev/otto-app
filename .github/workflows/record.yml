@@ -37,18 +37,20 @@ jobs:
       fail-fast: false
       matrix:
         include:
-        - batch: tap1
-          ids: send search listen people whatsnew
-        - batch: tap2
-          ids: scroll pins draft memory study
-        - batch: tap3
-          ids: times helpers-sheet approve money
-        - batch: tap4
-          ids: hold browser code health
-        - batch: tap5
-          ids: cards job card trip
-        - batch: tap6
-          ids: photo attach loops settings
+        - batch: b1
+          ids: send search listen
+        - batch: b2
+          ids: people whatsnew health
+        - batch: b3
+          ids: hold browser code
+        - batch: b4
+          ids: scroll pins study
+        - batch: b5
+          ids: approve photo attach
+        - batch: b6
+          ids: loops settings job
+        - batch: b7
+          ids: cards card trip
       max-parallel: 5
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.app/Contents/Developer
