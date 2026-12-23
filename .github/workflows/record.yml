@@ -32,22 +32,42 @@ jobs:
   tap:
     needs: build
     runs-on: xcode-27
-    timeout-minutes: 45
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         include:
-        - batch: c1
+        - batch: d1
           ids: hold browser code listen
-        - batch: c2
+        - batch: d2
           ids: people whatsnew health
-        - batch: c3
+        - batch: d3
           ids: scroll pins study
-        - batch: c4
+        - batch: d4
           ids: approve photo attach
-        - batch: c5
+        - batch: d5
           ids: cards card trip
-      max-parallel: 2
+        - batch: e1
+          ids: hold browser code listen
+        - batch: e2
+          ids: people whatsnew health
+        - batch: e3
+          ids: scroll pins study
+        - batch: e4
+          ids: approve photo attach
+        - batch: e5
+          ids: cards card trip
+        - batch: f1
+          ids: hold browser code listen
+        - batch: f2
+          ids: people whatsnew health
+        - batch: f3
+          ids: scroll pins study
+        - batch: f4
+          ids: approve photo attach
+        - batch: f5
+          ids: cards card trip
+      max-parallel: 4
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.app/Contents/Developer
     steps:
@@ -67,16 +87,19 @@ jobs:
         tar xzf a.tgz; A=$(find "$PWD" -name axe -type f | head -1); chmod +x "$A"; "$A" --version; "$A" draw --help | grep -i duration; dirname "$A" >> "$GITHUB_PATH"
 
         '
+    - name: Is this Mac awake enough
+      timeout-minutes: 4
+      run: perl -e 'alarm 150; exec @ARGV' xcrun simctl list devices available > /dev/null && uptime
     - name: Quiet the Mac
       run: sudo mdutil -a -i off || true; sysctl -n hw.memsize hw.ncpu; uptime
     - name: Start the phone
       env: &id001
         ANYWAY: '1'
         SLOW: '1'
-      timeout-minutes: 16
+      timeout-minutes: 12
       run: python3 -u .review/rec.py boot x; uptime; vm_stat | head -4
     - name: Record
-      timeout-minutes: 27
+      timeout-minutes: 14
       env: *id001
       run: python3 -u .review/rec.py "$RUNNER_TEMP/app/Otto.app" "$RUNNER_TEMP/raw" ${{ matrix.ids }}
     - if: always()

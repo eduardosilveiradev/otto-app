@@ -26,7 +26,7 @@ def device():
             print('simulator:', t, rt, u or made.stderr.strip()[:160], flush=True)
             if re.fullmatch(r'[0-9A-F-]{36}', u): return u, 'Shutdown'
     sys.exit('no simulator could be made')
-def calm(limit=600):
+def calm(limit=420):
     """A first start leaves GitHub's small Macs at a load of 100 to 300 for minutes; launching into that freezes them."""
     t = time.time(); time.sleep(45)
     while time.time() - t < limit and os.getloadavg()[0] > 15: time.sleep(10)
