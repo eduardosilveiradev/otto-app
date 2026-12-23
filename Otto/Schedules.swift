@@ -120,7 +120,7 @@ struct ScheduleDetail: View {
         return PageScroll(spacing: 24) {
             VStack(alignment: .leading, spacing: 10) {
                 GlyphTile(symbol: t.type == "email" ? "envelope.badge" : t.repeating ? "repeat" : "alarm", size: 48)
-                Text(t.gist).font(size: 26, weight: .semibold, relativeTo: .title).tracking(-0.4).accessibilityAddTraits(.isHeader)
+                Text(t.gist.capitalizedFirst).font(size: 26, weight: .semibold, relativeTo: .title).tracking(-0.4).accessibilityAddTraits(.isHeader)
                 if !t.enabled { Pill(text: t.lastFired == nil ? "paused" : "done") }
             }
             VStack(alignment: .leading, spacing: 12) {
@@ -186,13 +186,13 @@ struct SchedulesScreen: View {
 
     /// Two across: what sets it off, what it is, and when it's next.
     private func grid(_ list: [DashTrigger]) -> some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .top), count: type.isAccessibilitySize ? 1 : 2), spacing: 10) {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .top), count: type.isAccessibilitySize || list.count == 1 ? 1 : 2), spacing: 10) {   // one on its own has the row
             ForEach(list) { t in
                 NavigationLink { ScheduleDetail(id: t.id) } label: {
                     VStack(alignment: .leading, spacing: 12) {
                         GlyphTile(symbol: t.icon)
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(t.gist).font(size: 16, weight: .medium, relativeTo: .callout).lineLimit(4)
+                            Text(t.gist.capitalizedFirst).font(size: 16, weight: .medium, relativeTo: .callout).lineLimit(4)
                             Text(t.whenLine.prefix(1).uppercased() + t.whenLine.dropFirst()).font(size: 14, relativeTo: .subheadline).foregroundStyle(Color.quietInk).lineLimit(3)
                         }
                     }

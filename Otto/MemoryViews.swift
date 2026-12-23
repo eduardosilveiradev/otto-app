@@ -109,7 +109,7 @@ private struct MemoryList: View {
                 if let cs = m.graph.clusters, !cs.isEmpty {
                     Picker("Topic", selection: $cluster) {
                         Text("All topics").tag(Int?.none)
-                        ForEach(cs.sorted { $0.size > $1.size }) { c in Text("\(c.label) · \(c.size)").tag(Int?.some(c.id)) }
+                        ForEach(cs.sorted { $0.size > $1.size }) { c in Text("\(c.label), \(c.size)").tag(Int?.some(c.id)) }
                     }
                     .pickerStyle(.menu)
                 }

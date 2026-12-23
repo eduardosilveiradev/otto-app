@@ -619,7 +619,7 @@ private struct StageBar: View {
     }
 }
 
-#Preview("Packages · sample data") {
+#Preview("Packages, sample data") {
     // Sample data for the canvas only.
     let json = """
     {"packages":[

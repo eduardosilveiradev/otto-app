@@ -99,27 +99,15 @@ struct RecordedChip: View {
                 .toolbar {
                     ToolbarItem(placement: .topBarTrailing) { Button("Close", systemImage: "xmark") { open = false }.tint(.primary) }   // not the bubble's ink
                 }
-                // The half-height sheet is glass, with no colour for a bar to fade the text into, so the text fades itself
-                // (as the contact card's does at the top): gone by the button, whole again 20pt above it.
-                .mask {
-                    GeometryReader { g in
-                        VStack(spacing: 0) {
-                            Color.black
-                            if pending != nil {
-                                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 20)
-                                Color.clear.frame(height: g.safeAreaInsets.bottom)
-                            }
-                        }
-                        .ignoresSafeArea()
-                    }
-                }
                 // Always in reach: a loop's title is all of what you said, and the button used to come after the last of it.
+                .scrollEdgeEffectStyle(.soft, for: .bottom)
                 .safeAreaBar(edge: .bottom) {
                     if let a = pending { actionButton(a).font(.headline).controlSize(.large).padding(.horizontal, 16).padding(.vertical, 12) }
                 }
             }
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
+            .presentationBackground(Color.ground)   // solid: the words fade into it at the button
         }
     }
 

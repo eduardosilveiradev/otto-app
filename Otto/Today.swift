@@ -171,7 +171,7 @@ struct LiveTile<Page: View>: View {
                     Text(figure).font(size: 28, weight: .semibold, relativeTo: .title).tracking(-0.6)
                         .lineLimit(1).minimumScaleFactor(0.5).allowsTightening(true).contentTransition(.numericText())
                 }
-                Text(line ?? " ").font(.subheadline).foregroundStyle(Color.quietInk).lineLimit(2, reservesSpace: figure == nil).multilineTextAlignment(.leading)
+                Text(line ?? " ").font(.subheadline).foregroundStyle(Color.quietInk).lineLimit(2, reservesSpace: figure == nil).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                     .contentTransition(.opacity)
             }
             .foregroundStyle(.primary)

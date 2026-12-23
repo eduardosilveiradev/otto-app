@@ -108,14 +108,14 @@ extension CodeJob {
         }
     }
 
-    /// When it started or ended, and its pull request: "Started 14 minutes ago · PR #214".
+    /// When it started or ended, and its pull request: "Started 14 minutes ago, PR #214".
     func meta(now date: Date = .now) -> String {
         var parts: [String] = []
         if let end = LiveBackend.date(endedAt), !working, !needsYou { parts.append(messageWhen(end)) }
         else if let start = LiveBackend.date(startedAt) { parts.append(String(localized: "Started \(start.formatted(.relative(presentation: .named)))")) }
         else if state == "queued" { parts.append(String(localized: "Waiting to start")) }
         if let pr { parts.append("PR #\(pr.n)") }
-        return parts.joined(separator: " · ")
+        return parts.joined(separator: ", ")
     }
 }
 

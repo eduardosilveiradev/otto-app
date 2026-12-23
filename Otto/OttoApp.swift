@@ -1093,11 +1093,11 @@ final class OttoStore {
         if let i = ProcessInfo.processInfo.arguments.firstIndex(of: "-browserTile") {
             let args = ProcessInfo.processInfo.arguments, kind = i + 1 < args.count ? args[i + 1] : ""
             let shot = kind == "private" ? nil : Self.fakePage()
-            let caption = kind == "private" ? "accounts.example.com · signing in"
-                : kind == "long" ? "shop.example-hardware.co.uk · compares the three boiler service plans and picks the cheapest annual"
-                : "boilercare.example.com · opens the service booking page"
+            let caption = kind == "private" ? "accounts.example.com, signing in"
+                : kind == "long" ? "shop.example-hardware.co.uk, compares the three boiler service plans and picks the cheapest annual"
+                : "boilercare.example.com, opens the service booking page"
             // `-browserTile control`: a page the Mac will hand over; with `-browserHold`, already in your hands.
-            browser = LiveBrowser(tile: BrowserTile(image: shot?.jpegData(compressionQuality: 0.8), caption: kind == "control" ? "accounts.example.com · stuck at the sign-in check" : caption,
+            browser = LiveBrowser(tile: BrowserTile(image: shot?.jpegData(compressionQuality: 0.8), caption: kind == "control" ? "accounts.example.com, stuck at the sign-in check" : caption,
                                                     url: "https://example.com/", ts: 1, control: kind == "control",
                                                     held: kind == "control" && ProcessInfo.processInfo.arguments.contains("-browserHold")), shot: shot)
         }

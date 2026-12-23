@@ -145,7 +145,7 @@ struct ActivityScreen: View {
         HStack(alignment: .top, spacing: 12) {
             GlyphTile(symbol: t.icon)
             VStack(alignment: .leading, spacing: 2) {
-                Text(t.gist).font(size: 17, weight: .medium, relativeTo: .body).lineLimit(3)
+                Text(t.gist.capitalizedFirst).font(size: 17, weight: .medium, relativeTo: .body).lineLimit(3)
                 // The same line Schedules shows for it.
                 Text(t.whenLine.capitalizedFirst).font(.subheadline).foregroundStyle(Color.quietInk)
             }
@@ -253,7 +253,7 @@ struct StatusScreen: View {
                     VStack(spacing: 10) {
                         ForEach(bad) { r in
                             VStack(alignment: .leading, spacing: 8) {
-                                Text(r.label).font(size: 20, weight: .semibold, relativeTo: .title3)
+                                if bad.count > 1 { Text(r.label).font(size: 20, weight: .semibold, relativeTo: .title3) }   // alone, the line above has named it
                                 Text(r.detail)
                                 if r.verdict == "down" { Pill(text: r.verdict, tint: .red) } else { NeedsMark(text: r.verdict) }
                             }

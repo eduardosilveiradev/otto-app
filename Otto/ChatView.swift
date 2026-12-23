@@ -3571,7 +3571,10 @@ private struct ScreenGlow: View {
                        cornerRadius: 55, options: {   // roughly the display's own corner
                            var o = VoiceGlowOptions()
                            o.sensitivity = 10; o.attack = 0.12; o.release = 0.5; o.idle = 0.4
-                           o.brightness = 1.4; o.saturation = 1.5
+                           o.brightness = 1.2
+                           // Your side's orange, from ember to amber, and only that: its own rainbow was another app's.
+                           o.colors = [(255, 122, 26), (255, 160, 60), (230, 92, 16), (255, 138, 40), (214, 76, 12), (255, 176, 84), (240, 108, 24)].map { VoiceGlowColor($0.0, $0.1, $0.2) }
+                           o.hueRange = 0
                            return o
                        }())
             .ignoresSafeArea()

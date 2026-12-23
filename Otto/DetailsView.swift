@@ -88,7 +88,7 @@ struct DetailsView: View {
                 .padding(.horizontal, 16).padding(.bottom, 32)
                 .frame(maxWidth: 640).frame(maxWidth: .infinity)
             }
-            .contentMargins(.top, 4, for: .scrollContent)   // the date a short way under the bar
+            .contentMargins(.top, 12, for: .scrollContent)   // the date a short way under the bar, and the face clear of the fade there
             .refreshable { await store.refreshBrief(); await store.setSnooze(nil) }
             .task { await store.refreshBrief() }   // the one from launch can be hours old
             .task {

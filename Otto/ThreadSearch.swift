@@ -153,7 +153,7 @@ struct SearchResults: View {
         .accessibilityElement(children: .combine)
     }
 
-    /// The app's "Couldn't load · Retry", saying what didn't load.
+    /// The app's "Couldn't load, Retry", saying what didn't load.
     private var couldntLoad: some View {
         Button(action: retry) {
             (Text("Couldn’t load older messages. ").foregroundStyle(Color.quietInk) + Text("Try again").fontWeight(.semibold).foregroundStyle(Color.actionInk))

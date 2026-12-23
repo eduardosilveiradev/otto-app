@@ -46,6 +46,6 @@ extension VerticalAlignment {
 }
 
 extension View {
-    /// The title pulled 7pt up the bar, the buttons with it: the face sits right under the island.
-    func liftedTitle() -> some View { padding(.top, -7) }
+    /// The title pulled 5pt up the bar, the buttons with it: the face sits right under the island, and under a sheet's top edge.
+    func liftedTitle() -> some View { padding(.top, -5) }
 }
