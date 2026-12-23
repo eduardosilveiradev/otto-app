@@ -29,50 +29,7 @@ jobs:
         path: ${{ runner.temp }}/app.tgz
         retention-days: 3
         if-no-files-found: error
-  watch:
-    needs: build
-    runs-on: xcode-27
-    timeout-minutes: 28
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-        - batch: watch1
-          ids: launch burst working jobs
-        - batch: watch2
-          ids: pay talk-work bubbles unread
-        - batch: watch3
-          ids: helpers voice talk-cut welcome
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_27.app/Contents/Developer
-    steps:
-    - uses: actions/checkout@v5
-    - uses: actions/download-artifact@v4
-      with:
-        name: app
-        path: ${{ runner.temp }}/app
-    - run: cd "$RUNNER_TEMP/app" && tar xzf app.tgz; npm i -g agent-device@0.21.31
-    - name: Quiet the Mac
-      run: sudo mdutil -a -i off || true; sysctl -n hw.memsize hw.ncpu; uptime
-    - name: Start the phone
-      env: &id001
-        ANYWAY: '1'
-        SLOW: '1'
-        AGENT_DEVICE: agent-device
-      timeout-minutes: 12
-      run: python3 -u .review/rec.py boot x; uptime; vm_stat | head -4
-    - name: Record
-      timeout-minutes: 20
-      env: *id001
-      run: python3 -u .review/rec.py "$RUNNER_TEMP/app/Otto.app" "$RUNNER_TEMP/raw" ${{ matrix.ids }}
-    - if: always()
-      uses: actions/upload-artifact@v4
-      with:
-        name: raw-${{ matrix.batch }}
-        path: ${{ runner.temp }}/raw
-        retention-days: 3
-        overwrite: true
-  probe:
+  tap:
     needs: build
     runs-on: xcode-27
     timeout-minutes: 35
@@ -80,10 +37,19 @@ jobs:
       fail-fast: false
       matrix:
         include:
-        - batch: probe1
-          ids: send hold
-        - batch: probe2
-          ids: times scroll
+        - batch: tap1
+          ids: send search listen people whatsnew
+        - batch: tap2
+          ids: scroll pins draft memory study
+        - batch: tap3
+          ids: times helpers-sheet approve money
+        - batch: tap4
+          ids: hold browser code health
+        - batch: tap5
+          ids: cards job card trip
+        - batch: tap6
+          ids: photo attach loops settings
+      max-parallel: 5
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.app/Contents/Developer
     steps:
@@ -92,22 +58,28 @@ jobs:
       with:
         name: app
         path: ${{ runner.temp }}/app
-    - run: cd "$RUNNER_TEMP/app" && tar xzf app.tgz; npm i -g agent-device@0.21.31
+    - run: 'cd "$RUNNER_TEMP/app" && tar xzf app.tgz
+
+        mkdir -p "$RUNNER_TEMP/axe" && cd "$RUNNER_TEMP/axe"
+
+        curl -sSLf --retry 4 -o a.tgz https://github.com/cameroncooke/AXe/releases/download/v2.3.0/AXe-macOS-v2.3.0-universal.tar.gz
+
+        echo "30ce35792b98bf65374383ff68c764a55241402b4948f8bf660b156ddcb0357a  a.tgz" | shasum -a 256 -c
+
+        tar xzf a.tgz; A=$(find "$PWD" -name axe -type f | head -1); chmod +x "$A"; "$A" --version; "$A" draw --help | grep -i duration; dirname "$A" >> "$GITHUB_PATH"
+
+        '
     - name: Quiet the Mac
       run: sudo mdutil -a -i off || true; sysctl -n hw.memsize hw.ncpu; uptime
     - name: Start the phone
-      env: &id002
+      env: &id001
         ANYWAY: '1'
         SLOW: '1'
-        AGENT_DEVICE: agent-device
       timeout-minutes: 12
       run: python3 -u .review/rec.py boot x; uptime; vm_stat | head -4
-    - name: Build the tapping tool
-      timeout-minutes: 12
-      run: agent-device prepare ios-runner --platform ios --udid "$(xcrun simctl list devices booted | grep -oE "[0-9A-F-]{36}" | head -1)" --timeout 600000 --json; uptime
     - name: Record
       timeout-minutes: 27
-      env: *id002
+      env: *id001
       run: python3 -u .review/rec.py "$RUNNER_TEMP/app/Otto.app" "$RUNNER_TEMP/raw" ${{ matrix.ids }}
     - if: always()
       uses: actions/upload-artifact@v4

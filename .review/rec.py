@@ -4,7 +4,7 @@ Stops by itself when somebody uses the Mac (idle under 60 s) unless ANYWAY=1. Ra
 import json, os, re, signal, subprocess as sp, sys, time, glob
 APP, OUT, only = sys.argv[1], sys.argv[2], sys.argv[3:]
 ID, NAME = 'dev.otto.app', os.environ.get('SIM', 'Otto Review Shots')
-AD = os.environ['AGENT_DEVICE'].split() if os.environ.get('AGENT_DEVICE') else ['/opt/homebrew/bin/node', sorted(glob.glob(os.path.expanduser('~/.t3/tools/agent-device/*/node_modules/agent-device/bin/agent-device.mjs')))[-1]]
+AXE = os.environ.get('AXE', 'axe')
 os.environ['PATH'] = '/opt/homebrew/bin:' + os.environ['PATH']; os.makedirs(OUT, exist_ok=True)
 def run(*a, timeout=240, **k):
     try: return sp.run(a, capture_output=True, text=True, timeout=timeout, **k)
@@ -33,8 +33,8 @@ S('install', DEV, APP, timeout=200); S('ui', DEV, 'appearance', 'dark'); S('priv
 S('status_bar', DEV, 'override', '--time', '9:41', '--batteryLevel', '100', '--batteryState', 'charged', '--cellularBars', '4', '--wifiBars', '3', '--dataNetwork', 'wifi')
 S('launch', DEV, ID, '-onboarded', 'YES', '-noNotificationPrompt'); time.sleep(8); S('terminate', DEV, ID)
 def ad(*a):
-    r = run(*AD, *a, '--platform', 'ios', '--udid', DEV, '--session', 'review', timeout=90)
-    if r.returncode: print('   ad', a, (r.stdout + r.stderr).strip()[:300])
+    r = run(AXE, *map(str, a), '--udid', DEV, timeout=60)
+    if r.returncode: print('   ad', a, (r.stdout + r.stderr).strip()[:300], flush=True)
     return r
 def drawn(limit=60):
     """Seconds until the chat or a screen is up: a black screen, or the dots alone, make a tiny picture."""
@@ -53,18 +53,25 @@ if SLOW:
         time.sleep(4); S('terminate', DEV, ID); time.sleep(1)
         if took < 12: break
     if TAPS:
-        o = run(*AD, 'open', ID, '--platform', 'ios', '--udid', DEV, '--session', 'review', '--timeout', '400000', timeout=600); print('tool ready:', o.returncode, (o.stdout + o.stderr)[-300:], flush=True)
-        p0 = run(*AD, 'press', '200', '400', '--platform', 'ios', '--udid', DEV, '--session', 'review', timeout=300); print('first press:', p0.returncode, (p0.stdout + p0.stderr)[:300], flush=True)
-        if o.returncode or p0.returncode: S('shutdown', DEV); sys.exit('the tapping tool never worked')
+        S('launch', DEV, ID, '-wipeDefaults', '-onboarded', 'YES', '-noNotificationPrompt', '-demoThread'); drawn(120); time.sleep(3)
+        for i in range(4):
+            p0 = ad('tap', '-x', 180, '-y', 820); print('first press:', p0.returncode, (p0.stdout + p0.stderr)[:300], flush=True)
+            if not p0.returncode: break
+            time.sleep(15)
+        else: S('shutdown', DEV); sys.exit('the tapping tool never worked')
+        time.sleep(2); S('io', DEV, 'screenshot', f'{OUT}/first-press-{only[0] if only else "all"}.png')
 TAP = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'taps.json')))
 def act(s):
     k = s[0]
     if k == 'wait': time.sleep(s[1])
-    elif k == 'tap': ad('press', *([TAP[s[1]]] if isinstance(TAP.get(s[1]), str) else [str(x) for x in TAP[s[1]]] if s[1] in TAP else [re.sub(r'=(.*)', r'="\1"', s[1])]))
-    elif k == 'xy': ad('press', str(s[1]), str(s[2]))
-    elif k == 'double': ad('press', str(s[1]), str(s[2]), '--count', '2', '--interval-ms', '80')
-    elif k == 'long': ad('longpress', str(s[1]), str(s[2]), '700')
-    elif k == 'swipe': ad('gesture', 'pan', str(s[1]), str(s[2]), str(s[3] - s[1]), str(s[4] - s[2]), str(s[5]))
+    elif k == 'tap':
+        t = TAP.get(s[1], s[1])
+        if isinstance(t, list): ad('tap', '-x', t[0], '-y', t[1])
+        else: ad('tap', '--label', re.sub(r'^label="?(.*?)"?$', r'\1', t), '--wait-timeout', 6)
+    elif k == 'xy': ad('tap', '-x', s[1], '-y', s[2])
+    elif k == 'double': ad('gesture', 'double-tap', '-x', s[1], '-y', s[2])
+    elif k == 'long': ad('touch', '-x', s[1], '-y', s[2], '--down', '--up', '--delay', .7)
+    elif k == 'swipe': ad('draw', f'{s[1]},{s[2]}', f'{s[3]},{s[4]}', '--duration', s[5] / 1000)
     elif k == 'type': ad('type', s[1])
 try:
     for group, cid, title, note, args, lead, steps in json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'scenes.json'))):
@@ -78,7 +85,7 @@ try:
         base += [] if '-onboarding' in args else ['-onboarded', 'YES']
         if args[0] == 'DEAD': args = ['-serverURL', 'http://127.0.0.1:9', '-serverToken', 'demo-token'] + args[1:]
         taps = any(s[0] != 'wait' for s in steps)
-        if taps: ad('open', ID, '--relaunch', *[x for a in [*base, *args] for x in ('--launch-args', a)]); drawn() if SLOW else None; time.sleep(lead)
+        if taps: S('launch', DEV, ID, *base, *args); drawn() if SLOW else None; time.sleep(lead)
         f = f'{OUT}/{cid}.mov'
         if os.path.exists(f): os.remove(f)
         p = sp.Popen(['xcrun', 'simctl', 'io', DEV, 'recordVideo', '--codec=h264', '--force', f], stderr=sp.PIPE, text=True)
@@ -96,5 +103,5 @@ try:
         except sp.TimeoutExpired: p.kill(); print('the recording never closed:', cid, flush=True); continue
         json.dump({'start': round(start, 2), 'len': round(n, 2)}, open(f'{OUT}/{cid}.json', 'w')); print(cid, round(n, 1), 's', os.path.getsize(f) // 1024, 'KB', flush=True)
 finally:
-    S('terminate', DEV, ID); run(*AD, 'close', '--session', 'review')
+    S('terminate', DEV, ID)
     if not os.environ.get('KEEP'): S('shutdown', DEV)
