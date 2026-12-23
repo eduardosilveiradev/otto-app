@@ -3,6 +3,8 @@ import AudioToolbox
 import CoreSpotlight
 import MWDATCore
 import Network
+import PhotosUI
+import QuickLook
 import SwiftUI
 import ThinkingOrbsKit
 import WidgetKit
@@ -101,6 +103,7 @@ struct OttoApp: App {
         guard d.object(forKey: "onboarded") == nil ? d.string(forKey: "serverURL")?.isEmpty == false : d.bool(forKey: "onboarded") else { return }
         let store = OttoStore.shared
         switch door {
+        case "chat": uncover(store)
         case "walkie": TalkLauncher.shared.open = true   // already open (the island tapped): nothing changes
         case "call": CallLauncher.shared.start()
         // One put off with Later comes back; one not yet answered is already up, over whatever is on screen.
@@ -110,6 +113,31 @@ struct OttoApp: App {
         case "money": store.openPage = "Money this month"
         default: break
         }
+    }
+
+    /// What hides Otto's thread: the contact card, a sheet, a photo, a call. Not an alert or a popover: the thread shows around those.
+    static var cover: UIViewController? {
+        let root = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.rootViewController
+        guard let up = root?.presentedViewController, !(up is UIAlertController), up.modalPresentationStyle != .popover else { return nil }
+        return up
+    }
+
+    /// Down to the thread: the card and any sheet or cover over it close.
+    private static func uncover(_ store: OttoStore) {
+        // Not a talk, a call or a dictation: closing would end the first two and leave the third's microphone on with no
+        // way to stop it. Nor an approval, which only its own buttons close.
+        guard !TalkLauncher.shared.open, !CallLauncher.shared.open, !Dictation.shared.showListening,
+              !(ApprovalPresenter.shared.covering && store.shownApproval != nil) else { return }
+        // Nor a boarding pass or a code when no message was tapped (the flight's Live Activity comes in this way too, at
+        // the gate), or the code when it's its own message that was.
+        if store.landOn == nil, GateWatch.shared.open || OTPDrawer.up != nil { return }
+        if OTPDrawer.up != nil, store.otpDrawer?.wireID == store.landOn { return }
+        // Nor the system's pickers and Quick Look: closed by anything but their own buttons, they may not tell SwiftUI,
+        // and then wouldn't open again.
+        guard var top = cover, !(top is UIDocumentPickerViewController), !(top is PHPickerViewController), !(top is QLPreviewController) else { return }
+        while let next = top.presentedViewController { top = next }
+        // From the top, one at a time, so that each hears it has closed (the card gives the header its face back).
+        while let under = top.presentingViewController { under.dismiss(animated: false); top = under }
     }
 }
 

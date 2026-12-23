@@ -34,7 +34,7 @@ struct ChatView: View {
     /// Calls Otto is placing for you; a live one shows as a banner under the header.
     @State private var calls = CallWatch()
     @State private var gate = GateWatch.shared
-    @State private var showGate = false
+    private var gateOpen: Binding<Bool> { Binding(get: { gate.open }, set: { gate.open = $0 }) }
     @State private var openCall: DashCall?
     /// When the phone button's "hold for Call Otto or Talk" hint last showed; it comes back every two months.
     /// The key keeps the walkie-talkie's name, so the hint doesn't come back early for anyone who saw that one.
@@ -75,7 +75,7 @@ struct ChatView: View {
     }
     private var newestOtto: Message? { store.messages.last(where: { $0.from == .otto }) }
     private var seenDate: Date? {
-        store.foreground && scroller.watchedVisible ? newestOtto?.date : nil
+        store.foreground && scroller.watchedVisible && !showingResults ? newestOtto?.date : nil
     }
     /// The first message laid out. The thread isn't lazy (see below), so a long one laid out whole made every
     /// change cost a pass over all of it; reaching the top lays out another page, and back at the end the pages
@@ -253,16 +253,19 @@ struct ChatView: View {
         }
         .task(id: seenDate) {
             guard let date = seenDate, let live = store.backend as? LiveBackend else { return }
-            do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
+            // Under the card, a sheet or a cover it isn't seen until that has gone. Asked again: nothing says so in one place.
+            repeat {
+                do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
+            } while Doors.cover != nil
             await live.seen(date)
         }
         .modifier(Beats(store: store, hops: $hops, joys: $joys, fails: $fails))
         .modifier(PinsPresenter(sheet: $pinSheet, messages: messages, jump: jump))
         .task(id: store.connected) { await gate.run(store.backend) }
-        .sheet(isPresented: $showGate) { GateSheet(watch: gate) }
+        .sheet(isPresented: gateOpen) { GateSheet(watch: gate) }
         // `-openGate`: open the boarding pass as soon as there is one, for screenshots.
         .onChange(of: gate.card?.key, initial: true) {
-            if ProcessInfo.processInfo.arguments.contains("-openGate"), gate.card != nil { showGate = true }
+            if ProcessInfo.processInfo.arguments.contains("-openGate"), gate.card != nil { gate.open = true }
         }
         // `-openCall`: open the live call as soon as there is one, for screenshots.
         .onChange(of: calls.live?.id) {
@@ -533,6 +536,9 @@ struct ChatView: View {
     private func land() {
         guard let w = store.landOn, let m = store.messages.last(where: { $0.wireID == w || $0.wireID == Message.wire(w) }) else { return }
         store.landOn = nil
+        // What hides the thread but isn't a page over it (Doors closes those).
+        if showingResults { closeSearch(animated: false) }
+        todosOpen = false
         // Otto's newest message is the end of the thread: there, pinned, and lit up.
         if m.id == store.messages.last?.id { scroller.endTapped(); flash(m.id) } else { jump(to: m.id) }
     }
@@ -621,7 +627,7 @@ struct ChatView: View {
                     .transition(still ? .opacity : .move(edge: .top).combined(with: .opacity))
             }
             if let card = gate.visible() {
-                GateBanner(card: card) { showGate = true }
+                GateBanner(card: card) { gate.open = true }
                     .padding(.bottom, 6)
                     .transition(still ? .opacity : .move(edge: .top).combined(with: .opacity))
             }

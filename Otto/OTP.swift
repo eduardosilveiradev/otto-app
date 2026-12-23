@@ -36,6 +36,8 @@ struct OTPChip: View {
 /// the room and type into another device, and a copy that clears itself off the clipboard.
 struct OTPDrawer: View {
     let otp: OTPCode
+    /// The code whose drawer is on screen (Doors).
+    static var up: OTPCode?
     @Environment(\.dismiss) private var dismiss
     @State private var shown = false
     @State private var copied = false
@@ -66,7 +68,8 @@ struct OTPDrawer: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = max(250, $0 + 24) }
         .presentationDetents([.height(height)])
         .presentationDragIndicator(.visible)
-        .onAppear { shown = true }
+        .onAppear { shown = true; Self.up = otp }
+        .onDisappear { if Self.up == otp { Self.up = nil } }   // not once another code has taken its place
         .transaction { if UIAccessibility.isReduceMotionEnabled { $0.animation = nil } }
     }
 
