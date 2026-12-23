@@ -124,8 +124,9 @@ private struct ReleaseSection: View {
     /// The day as this phone writes dates ("6 Dec 2026"), the version after it in grey: "2026-12-06:0.17" read as one
     /// identifier. The server's name as written when the date doesn't parse; then only what's after the last colon is grey.
     private var name: Text {
-        func big(_ s: String) -> Text { Text(verbatim: s).font(size: 24, weight: .semibold, relativeTo: .title2).tracking(-0.3) }
-        func small(_ s: String) -> Text { Text(verbatim: s).font(size: 17, relativeTo: .body).foregroundStyle(Color.quietInk) }
+        // The system's own styles, not a size of ours: they stay a Text, which the two are joined into.
+        func big(_ s: String) -> Text { Text(verbatim: s).font(.title2.weight(.semibold)).tracking(-0.3) }
+        func small(_ s: String) -> Text { Text(verbatim: s).font(.body).foregroundStyle(Color.quietInk) }
         if let d = day {
             let date = big(d.formatted(.dateTime.day().month(.abbreviated).year()))
             return release.version.map { Text("\(date)\(small("  " + $0))") } ?? date
