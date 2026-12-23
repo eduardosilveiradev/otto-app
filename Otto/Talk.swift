@@ -1723,11 +1723,12 @@ struct TalkView: View {
         case .thinking, .working, .starting: (.processing, false)
         default: (.idle, false)
         }
-        let tap = session.tap, muted = session.muted, size: CGFloat = working ? 132 : 236
+        let tap = session.tap, muted = session.muted, size: CGFloat = working ? 132 : 236, face: CGFloat = working ? 76 : 136
         // Otto in the middle of its voice: the ring is whoever is talking, the face is who you're talking to.
         return ZStack {
-            LeaningRing(state: state, source: .level { muted ? 0 : Double(min(1, (otto ? tap.playing : tap.level) * 8)) }, size: size)
-            OttoAvatar(size: working ? 76 : 136, thinking: phase == .working || phase == .thinking, listening: phase == .hearing || phase == .listening)
+            // The package draws its ring at 0.44 of the size it's given: this puts it a quarter wider than the face.
+            LeaningRing(state: state, source: .level { muted ? 0 : Double(min(1, (otto ? tap.playing : tap.level) * 8)) }, size: face * 1.28 / 0.44)
+            OttoAvatar(size: face, thinking: phase == .working || phase == .thinking, listening: phase == .hearing || phase == .listening)
         }
             .frame(width: size, height: size)
             .accessibilityElement(children: .ignore).accessibilityHidden(true)   // the caption under it says the same in words
@@ -1984,7 +1985,8 @@ private struct LeaningRing: View {
                     },
                     state: state, source: source, style: { var s = VoiceStyle(); s.theme = .dark; return s }(),
                     mood: nil, direction: nil, size: size, colourful: false)
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { tilt.box = $0 }
+            // Less the blank the package leaves round the ring, which here reaches almost to the screen's edges.
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { [size] in tilt.box = $0.insetBy(dx: size * 0.2, dy: 0) }
             .onAppear(perform: sync)
             .onDisappear { tilt.stop() }
             .onChange(of: scene) { sync() }

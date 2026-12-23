@@ -129,10 +129,10 @@ private struct MemoryList: View {
                 Chip(text: String(localized: "All topics"), on: cluster == nil) { withAnimation(.spring(duration: 0.35, bounce: 0)) { cluster = nil } }
                 ForEach(cs.sorted { $0.size > $1.size }) { c in Chip(text: c.label, on: cluster == c.id) { withAnimation(.spring(duration: 0.35, bounce: 0)) { cluster = cluster == c.id ? nil : c.id } } }
             }
-            .padding(.horizontal, 20)
+            .padding(.horizontal, 16)
         }
         .scrollIndicators(.hidden)
-        .padding(.horizontal, -20)
+        .padding(.horizontal, -16)
         .sensoryFeedback(.selection, trigger: cluster)
     }
 

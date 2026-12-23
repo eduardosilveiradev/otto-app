@@ -86,7 +86,8 @@ struct DayPanel: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(e.title).font(size: next ? 22 : 17, weight: next ? .semibold : .medium, relativeTo: next ? .title2 : .body)
                     .tracking(next ? -0.3 : 0).foregroundStyle(over ? Color.quietInk : .primary)
-                if !over { Text(next ? "\(e.hours), \(NextUp.soon(e, now))" : e.hours).font(.subheadline).foregroundStyle(Color.quietInk) }
+                // How soon, once that's a matter of minutes; before that its hours say it all.
+                if !over { Text(next && !e.on(now) && e.start.timeIntervalSince(now) < 3600 ? "\(e.hours), \(NextUp.soon(e, now))" : e.hours).font(.subheadline).foregroundStyle(Color.quietInk) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -165,7 +166,7 @@ struct LiveTile<Page: View>: View {
                     Spacer(minLength: 0)
                     if needs { Circle().fill(Color.otto).frame(width: 9, height: 9).accessibilityLabel("Needs you") }
                 }
-                Spacer(minLength: 14)
+                Spacer(minLength: 14).frame(maxHeight: figure == nil ? .infinity : 26)
                 if let figure {
                     Text(figure).font(size: 28, weight: .semibold, relativeTo: .title).tracking(-0.6)
                         .lineLimit(1).minimumScaleFactor(0.5).allowsTightening(true).contentTransition(.numericText())
@@ -174,7 +175,7 @@ struct LiveTile<Page: View>: View {
                     .contentTransition(.opacity)
             }
             .foregroundStyle(.primary)
-            .padding(16).frame(maxWidth: .infinity, minHeight: 128, maxHeight: .infinity, alignment: .leading)
+            .padding(16).frame(maxWidth: .infinity, minHeight: 128, maxHeight: .infinity, alignment: .topLeading)
             .background(Color.panel, in: .rect(cornerRadius: 24, style: .continuous))
             .contentShape(.rect(cornerRadius: 24, style: .continuous))
             .matchedTransitionSource(id: "tile", in: zoom) { $0.clipShape(.rect(cornerRadius: 24, style: .continuous)) }

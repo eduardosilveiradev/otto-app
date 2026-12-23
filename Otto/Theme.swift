@@ -341,7 +341,7 @@ struct PageScroll<Content: View>: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: spacing) { content }
-                .padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 32)
+                .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 32)   // on the edge the page's large name stands on
                 .frame(maxWidth: 640, alignment: .leading).frame(maxWidth: .infinity)
         }
         .scrollEdgeEffectStyle(.soft, for: .top)
@@ -394,7 +394,7 @@ struct MenuCapsule: View {
             Text(text).lineLimit(1)
             Image(systemName: "chevron.down").font(size: 11, weight: .semibold, relativeTo: .caption2).foregroundStyle(Color.quietInk).accessibilityHidden(true)
         }
-        .font(size: 15, weight: .medium, relativeTo: .subheadline).foregroundStyle(.primary)
+        .font(size: 15, weight: .medium, relativeTo: .subheadline).foregroundStyle(Color.primary)   // the colour, not the level: in a menu's label that one is the tint
         .padding(.horizontal, 14).frame(minHeight: 36).background(Color.panel, in: .capsule)
         .padding(.vertical, 4).contentShape(.rect).padding(.vertical, -4)
     }
@@ -422,6 +422,7 @@ extension View {
     func pageList() -> some View {
         listStyle(.insetGrouped)
             .listSectionSpacing(28)
+            .contentMargins(.top, 12, for: .scrollContent)
             .scrollContentBackground(.hidden)
             .background(Color.ground)
             .environment(\.defaultMinListRowHeight, 10)
@@ -432,12 +433,12 @@ extension View {
     /// Rows on the page itself, with nothing drawn round or between them.
     func openRows(_ vertical: CGFloat = 10) -> some View {
         listRowBackground(Color.clear).listRowSeparator(.hidden)
-            .listRowInsets(EdgeInsets(top: vertical, leading: 4, bottom: vertical, trailing: 4))
+            .listRowInsets(EdgeInsets(top: vertical, leading: 0, bottom: vertical, trailing: 0))
     }
     /// Rows that belong together, on one panel.
     func panelRows() -> some View { listRowBackground(Color.panel).listRowSeparatorTint(.hairline) }
     /// A part's title over its rows, on the same edge as they are.
-    func partHeader() -> some View { listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 8, trailing: 4)) }
+    func partHeader() -> some View { listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 8, trailing: 0)) }
     /// What stands on a panel of its own, off a list.
     func panelBox(_ padding: CGFloat = 16, corner: CGFloat = 24) -> some View {
         self.padding(padding).frame(maxWidth: .infinity, alignment: .leading)

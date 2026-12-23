@@ -30,7 +30,7 @@ private struct HealthPages: View {
                 }
                 if !h.stale { SyncedLine(h: h) }
             }
-            .padding(.horizontal, 20).padding(.top, 20).padding(.bottom, 32)
+            .padding(.horizontal, 16).padding(.top, 20).padding(.bottom, 32)
             .frame(maxWidth: 640).frame(maxWidth: .infinity)
         }
         .scrollEdgeEffectStyle(.soft, for: .top)   // the page fades out under the chips, with no line across it
@@ -62,7 +62,7 @@ private struct Pages: View {
         ScrollViewReader { strip in
             ScrollView(.horizontal) {
                 HStack(spacing: 8) { ForEach(HealthPage.allCases) { chip($0) } }
-                    .padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 8)
+                    .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 8)
             }
             .scrollIndicators(.hidden)
             .onAppear { strip.scrollTo(page, anchor: .center) }

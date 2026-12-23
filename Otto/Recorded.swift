@@ -115,7 +115,7 @@ struct RecordedChip: View {
                 }
                 // Always in reach: a loop's title is all of what you said, and the button used to come after the last of it.
                 .safeAreaBar(edge: .bottom) {
-                    if let a = pending { actionButton(a).font(.headline).controlSize(.large).padding(.horizontal, 20).padding(.vertical, 12) }
+                    if let a = pending { actionButton(a).font(.headline).controlSize(.large).padding(.horizontal, 16).padding(.vertical, 12) }
                 }
             }
             .presentationDetents([.medium, .large])

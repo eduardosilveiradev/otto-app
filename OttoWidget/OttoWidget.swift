@@ -395,7 +395,7 @@ struct OttoTalkActivity: Widget {
                 OttoFace(size: 52)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 8) {
-                        Text(context.state.title).font(.title3.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
+                        Text(context.state.title).font(.headline).lineLimit(1).minimumScaleFactor(0.8).layoutPriority(1)
                         if context.state.sharing { Sees() }
                         CallTime(started: context.state.started, alignment: .leading).font(.subheadline).foregroundStyle(Color.quiet)
                     }
@@ -629,7 +629,7 @@ private struct BarCell: View {
     var body: some View {
         Image(systemName: symbol).font(.system(size: 18, weight: .medium))
             .foregroundStyle(on ? Color.black : .white)
-            .frame(width: 50, height: 44)
+            .frame(width: 46, height: 44)
             .background(end ? Color(red: 0.82, green: 0.21, blue: 0.21) : on ? .white : .clear, in: .rect(cornerRadius: 16, style: .continuous))
             .contentShape(.rect)
     }

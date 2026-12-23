@@ -26,7 +26,7 @@ struct ActivityScreen: View {
         .contentMargins(.top, 12, for: .scrollContent)
         .safeAreaBar(edge: .top) {
             Picker("Show", selection: $tab) { ForEach(Tab.allCases, id: \.self) { Text($0.rawValue) } }
-                .pickerStyle(.segmented).controlSize(.large).padding(.horizontal, 20).padding(.bottom, 6)
+                .pickerStyle(.segmented).controlSize(.large).padding(.horizontal, 16).padding(.bottom, 6)
         }
         .pageTitle("Activity")
         .task {

@@ -209,6 +209,7 @@ struct DetailsView: View {
             }
             }
         }
+        .tint(.primary)   // the pages it opens too: a tint inside the stack stops at the first one
     }
 
     // MARK: The day

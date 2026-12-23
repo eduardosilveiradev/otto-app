@@ -276,7 +276,7 @@ private struct Notices: View {
                     }
                     Spacer(minLength: 0)
                 }
-                .padding(12).background(Color.card, in: .rect(cornerRadius: 22, style: .continuous))
+                .padding(12).background(Color.raised, in: .rect(cornerRadius: 22, style: .continuous))
                 .rise(i * 4 + 4)
             }
         }
@@ -298,7 +298,7 @@ private struct Says: View {
             if on {
                 Text(lines[i])
                     .padding(.horizontal, Bubble.h).padding(.vertical, Bubble.v)
-                    .background(BubbleShape(mine: false, tail: true).fill(Color.card))
+                    .background(BubbleShape(mine: false, tail: true).fill(Color.raised))   // a step up from the panel it's on
                     .id(i)
                     .transition(still ? .opacity : .asymmetric(insertion: .offset(y: 18).combined(with: .scale(scale: 0.9, anchor: .bottom)).combined(with: .opacity),
                                                                removal: .offset(y: -18).combined(with: .opacity)))
@@ -336,7 +336,7 @@ private struct Handed: View {
             HStack(spacing: 12) {
                 ForEach(Array(["link", "photo", "doc.text", "receipt"].enumerated()), id: \.offset) { i, symbol in
                     Image(systemName: symbol).font(.system(size: 24, weight: .medium))
-                        .frame(width: 62, height: 62).background(Color.card, in: .rect(cornerRadius: 18, style: .continuous))
+                        .frame(width: 62, height: 62).background(Color.raised, in: .rect(cornerRadius: 18, style: .continuous))
                         .rise(i * 2 + 4)
                 }
             }

@@ -129,6 +129,8 @@ private struct MainRoot: View {
     /// screen's edge. Stopped at the safe area, the blurred bubbles were cut off there in a band.
     private var chat: some View {
         ChatScreen(store: store).ignoresSafeArea(.keyboard).ignoresSafeArea(.container, edges: .top)
+            // Under the home indicator too, where the screen itself stops and the window's black showed as a strip.
+            .background(Color.ground.ignoresSafeArea())
     }
 
     var body: some View {

@@ -280,7 +280,7 @@ struct GateSheet: View {
                 }
             }
             .frame(maxWidth: 440, alignment: .leading)
-            .padding(.top, 36).padding(.horizontal, 20).padding(.bottom, 24)
+            .padding(.top, 36).padding(.horizontal, 16).padding(.bottom, 24)
             .frame(maxWidth: .infinity)
         }
         .tint(.primary)
@@ -411,7 +411,7 @@ struct BoardingPass: View {
             .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.15),
                                          .init(color: .black, location: 0.85), .init(color: .clear, location: 1)],
                                  startPoint: .leading, endPoint: .trailing))
-            .padding(.horizontal, 20)
+            .padding(.horizontal, 16)
             .frame(height: 24)
     }
 

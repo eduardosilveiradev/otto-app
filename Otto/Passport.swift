@@ -60,7 +60,7 @@ struct PassportScreen: View {
                         }
                     }
                 }
-                .padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 32)
+                .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 32)
             } else {
                 ProgressView().padding(.top, 80)
             }

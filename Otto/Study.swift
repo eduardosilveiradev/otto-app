@@ -140,7 +140,7 @@ struct StudyView: View {
             VStack(spacing: 0) {
                 if !set.cards.isEmpty && !set.quiz.isEmpty {
                     Picker("", selection: $progress.mode) { Text("Cards").tag(0); Text("Quiz").tag(1) }
-                        .pickerStyle(.segmented).controlSize(.large).padding(.horizontal, 20).padding(.bottom, 12)
+                        .pickerStyle(.segmented).controlSize(.large).padding(.horizontal, 16).padding(.bottom, 12)
                 }
                 if progress.mode == 0 && !set.cards.isEmpty { CardsPane(cards: set.cards, run: $progress.cards) }
                 else { QuizPane(quiz: set.quiz, run: $progress.quiz) }
@@ -230,7 +230,7 @@ private struct CardsPane: View {
                 Text("\(run.known.count) of \(cards.count) known").font(.subheadline).foregroundStyle(Color.quietInk).monospacedDigit()
                     .contentTransition(still ? .opacity : .numericText(value: Double(run.known.count)))
             }
-            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20)
+            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16)
             if let i = queue.first {
                 let c = cards[i]
                 Text(run.flipped ? c.back : c.front)
@@ -256,7 +256,7 @@ private struct CardsPane: View {
                             }
                         }
                     }
-                    .padding(.horizontal, 20).padding(.bottom, 24)
+                    .padding(.horizontal, 16).padding(.bottom, 24)
                     // The next card comes in from the right and the one done with goes left, like a pile being
                     // worked through; under Reduce Motion they cross-fade.
                     .id(queue.count * 1000 + i)
@@ -268,7 +268,7 @@ private struct CardsPane: View {
                         Button { next(queue, knew: true) } label: { Text("Knew it").frame(maxWidth: .infinity) }
                             .mainButton()
                     }
-                    .font(.headline).controlSize(.large).padding(.horizontal, 20)
+                    .font(.headline).controlSize(.large).padding(.horizontal, 16)
                 } else {
                     Text("Tap to flip").foregroundStyle(Color.quietInk).frame(height: 50)
                 }
@@ -324,7 +324,7 @@ private struct QuizPane: View {
                 .transition(still ? .opacity : .asymmetric(insertion: .offset(x: 40).combined(with: .opacity),
                                                           removal: .offset(x: -40).combined(with: .opacity)))
             }
-            .padding(.horizontal, 20).padding(.vertical, 8)
+            .padding(.horizontal, 16).padding(.vertical, 8)
         }
         .symbolEffectsRemoved(still)
         // On the pane, which is there before any answer: on the Next button, which comes with the answer, it never fired.

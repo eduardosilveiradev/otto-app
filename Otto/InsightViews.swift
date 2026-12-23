@@ -167,7 +167,7 @@ private struct LoopPage: View {
             } label: { Text(closed ? "Reopen" : "Done").font(.headline).frame(maxWidth: .infinity) }
                 .controlSize(.large)
             Group { if closed { flip.quietButton() } else { flip.mainButton() } }
-                .padding(.horizontal, 20).padding(.vertical, 10)
+                .padding(.horizontal, 16).padding(.vertical, 10)
         }
     }
 }
@@ -283,7 +283,7 @@ private struct MoneyList: View {
                 Button { month = month == s.month ? nil : s.month } label: {
                     VStack(spacing: 8) {
                         RoundedRectangle(cornerRadius: 8, style: .continuous).fill(on ? Color.primary : Color.raised)
-                            .frame(maxWidth: 64)
+                            .frame(maxWidth: 48)
                             .frame(height: max(6, top > 0 ? 120 * s.total / top : 6))
                         Text(monthName(s.month).prefix(3)).font(size: 13, relativeTo: .footnote).foregroundStyle(on ? .primary : Color.quietInk)
                             .lineLimit(1).minimumScaleFactor(0.7)
