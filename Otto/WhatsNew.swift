@@ -62,7 +62,7 @@ struct WhatsNewScreen: View {
                     VStack(alignment: .leading, spacing: 16) {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("This week").font(size: 24, weight: .semibold, relativeTo: .title2).tracking(-0.3).accessibilityAddTraits(.isHeader)
-                            Text("Not released yet. On your copy already, everyone else gets it on Sunday.").foregroundStyle(Color.quietInk)
+                            Text("You already have this week’s changes. Everyone else gets them on Sunday.").foregroundStyle(Color.quietInk)
                         }
                         Entries(entries: week)
                     }

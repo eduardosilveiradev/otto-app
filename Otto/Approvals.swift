@@ -922,7 +922,7 @@ struct PrintedReceipt: View {
             .padding(.vertical, 6)
             Barcode(seed: payment.merchant + payment.money(payment.total)).frame(height: 34).padding(.top, 10).padding(.horizontal, 30)
                 .accessibilityHidden(true)
-            Text(payment.test == true ? "TEST, NOTHING CHARGED" : "APPROVED, NOT PAID YET").font(size: 9, design: .monospaced, relativeTo: .caption2)
+            Text(payment.test == true ? "Test only. No charge." : "Approved. Not paid yet.").font(size: 9, design: .monospaced, relativeTo: .caption2)
                 .foregroundStyle(Color(white: 0.5)).frame(maxWidth: .infinity).padding(.top, 4)
         }
         .font(size: 11, weight: .medium, design: .monospaced, relativeTo: .caption2)

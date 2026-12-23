@@ -290,7 +290,7 @@ private struct Says: View {
     let on: Bool
     @Environment(\.accessibilityReduceMotion) private var still
     @State private var i = 0
-    private let lines = ["Your 11:30 moved to 11:45.", "The bike shop says it’s ready.", "Leave by 14:10 for the dentist."]
+    private let lines = ["Your 11:30 moved to 11:45.", "The bike shop says your bike is ready.", "Leave by 14:10 for the dentist."]
     var body: some View {
         ZStack {
             // The tallest of them holds the place, so the face never moves.

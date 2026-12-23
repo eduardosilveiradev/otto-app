@@ -458,7 +458,7 @@ struct SettingsPanel: View {
             .padding(.horizontal, 14).frame(height: 44)
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
-                    section("Languages, one or two") {
+                    section("Choose one or two languages") {
                         HStack(spacing: 8) {
                             ForEach(Lang.allCases, id: \.self) { l in
                                 let on = m.settings.languages.contains(l)

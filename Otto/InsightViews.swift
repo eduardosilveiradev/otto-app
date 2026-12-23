@@ -234,7 +234,7 @@ private struct MoneyList: View {
                     if let r = rates, m.byCurrency.count > 1, m.byCurrency.first?.currency == r.base,
                        let all = ECB.combined(m.byCurrency, in: r) {
                         let on = dashDate(r.date)?.formatted(.dateTime.day().month(.abbreviated)) ?? r.date
-                        Text("About \(money(all, r.base)) in all, at the ECB’s rates of \(on)")
+                        Text("About \(money(all, r.base)) total, using ECB rates from \(on)")
                             .font(.subheadline).foregroundStyle(Color.quietInk)
                             .accessibilityLabel("About \(money(all, r.base)) in all, at European Central Bank rates of \(on)")
                     }

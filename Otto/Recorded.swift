@@ -55,7 +55,7 @@ struct RecordedChip: View {
             HStack(spacing: 12) {
                 GlyphTile(symbol: card.icon, size: 40)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(card.title.replacingOccurrences(of: "-", with: "\u{2011}"))   // "E-MOTION" breaks at a space, not its hyphen
+                    Text(card.titleLine.replacingOccurrences(of: "-", with: "\u{2011}"))   // "E-MOTION" breaks at a space, not its hyphen
                         .font(size: 15, weight: .semibold, relativeTo: .subheadline)
                         .strikethrough(card.kind == "loop" && card.outcome != nil)   // as in the Loops list
                         .foregroundStyle(card.outcome == nil ? Color.primary : Color.quietInk).lineLimit(type.isAccessibilitySize ? nil : 2)
@@ -129,7 +129,7 @@ struct RecordedSheet: View {
 
     @ViewBuilder private func row(_ c: RecordedCard) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(c.title).font(size: 26, weight: .semibold, relativeTo: .title).tracking(-0.4).accessibilityAddTraits(.isHeader)
+            Text(c.titleLine).font(size: 26, weight: .semibold, relativeTo: .title).tracking(-0.4).accessibilityAddTraits(.isHeader)
             if let d = c.detailLine, c.outcome == nil || (d != c.outcome && d != "Open") { Text(d).foregroundStyle(Color.quietInk) }
             if let o = c.outcome { settled(o) }
         }
@@ -184,11 +184,13 @@ struct NotesLine: View {
 /// What Otto wrote down while answering, as one short line under the message: a loop, a memory, a link, a change. Money,
 /// people and places keep their rows in the bubble.
 extension RecordedCard {
-    /// The server's detail in the app's style: bare days as "Sat, Nov 7", sentence case ("Eating out · …").
+    /// The server's detail in the app's style: bare days as "Sat, Nov 7", sentence case ("Eating out, …").
     var detailLine: String? {
         guard let d = detail?.replacing(/\d{4}-\d{2}-\d{2}/, with: { day(String($0.output)) }) else { return nil }
-        return d.prefix(1).uppercased() + d.dropFirst()
+        return (d.prefix(1).uppercased() + d.dropFirst()).replacing(" · ", with: ", ")
     }
+    /// The server's "€49.80 · Linden Café", as the rest of the app would write it.
+    var titleLine: String { title.replacing(" · ", with: ", ") }
 
     var isNote: Bool { !["money", "person", "place"].contains(kind) }
     /// The server's own short titles. Any other title is an older row's, with the whole note in it.

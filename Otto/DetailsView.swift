@@ -240,7 +240,7 @@ struct DetailsView: View {
             // isLive isn't observable, so re-read it every second while the sheet is open.
             TimelineView(.periodic(from: .now, by: 1)) { _ in
                 if let line = store.backend is MockBackend ? "Sample data"
-                    : store.asleep ? (store.noNetwork ? "Otto is asleep. This phone is offline." : "Otto is asleep. Can’t reach your Mac.") : nil {
+                    : store.asleep ? (store.noNetwork ? "This phone is offline." : "This phone can’t reach your Mac.") : nil {
                     Text(line).font(.subheadline).foregroundStyle(Color.quietInk)
                 }
             }
@@ -254,10 +254,10 @@ struct DetailsView: View {
         if !asks.isEmpty || !jobs.isEmpty {
             Rows {
                 ForEach(asks) { a in
-                    waits(a.ask, a.minutesLeft(at: .now).map { "\($0) min left" } ?? "Waiting for your OK") { store.reopenApproval(a.id) }
+                    waits(a.ask, a.minutesLeft(at: .now).map { "\($0) min left" } ?? "Waiting for your approval") { store.reopenApproval(a.id) }
                 }
                 ForEach(jobs) { j in
-                    waits(j.title.isEmpty ? String(localized: "Coding job") : j.title, j.question?.text ?? "Asked you something") { openJob = j.id }
+                    waits(j.title.isEmpty ? String(localized: "Coding job") : j.title, j.question?.text ?? "Waiting for your answer") { openJob = j.id }
                 }
             }
             .sheet(isPresented: Binding(get: { openJob != nil }, set: { if !$0 { openJob = nil } })) {
@@ -330,7 +330,7 @@ struct DetailsView: View {
                          line: open.map { $0.isEmpty ? "Nothing open" : "Still open" }) { LoopsScreen() }
                 let next = store.brief?.triggers.min { $0.next < $1.next }
                 LiveTile(symbol: "calendar.badge.clock", title: "Schedules", figure: next.map { $0.next.formatted(date: .omitted, time: .shortened) },
-                         line: next.map { Calendar.current.isDateInToday($0.next) ? $0.title : "\($0.title), \($0.next.formatted(.relative(presentation: .named)))" } ?? "Nothing armed") { SchedulesScreen() }
+                         line: next.map { Calendar.current.isDateInToday($0.next) ? $0.title : "\($0.title), \($0.next.formatted(.relative(presentation: .named)))" } ?? "Nothing scheduled") { SchedulesScreen() }
                 LiveTile(symbol: "creditcard", title: "Money", figure: spent?.byCurrency.first.map { money($0.total, $0.currency) },
                          line: spent == nil ? nil : "Spent this month") { MoneyScreen() }
                 LiveTile(symbol: "shippingbox", title: "Packages", figure: parcels.map { ($0.arriving().parcels.isEmpty ? $0.packages.filter { $0.status != "delivered" }.count : $0.arriving().parcels.count).formatted() },
@@ -362,7 +362,7 @@ struct DetailsView: View {
                         .padding(.vertical, 10)
                         .accessibilityElement(children: .combine)
                     }
-                    if b.bulk > 0 { Text("And \(b.bulk) not worth naming").font(.subheadline).foregroundStyle(Color.quietInk).padding(.vertical, 8) }
+                    if b.bulk > 0 { Text("\(b.bulk) more in your inbox").font(.subheadline).foregroundStyle(Color.quietInk).padding(.vertical, 8) }
                 }
             }
         }
@@ -467,7 +467,7 @@ struct DetailsView: View {
                 // ever on this tap: the system's prompt is never thrown up unasked.
                 if let allowed, allowed != .yes {
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("Notifications are off, so this phone can’t alert you itself: reminders and approvals reach you only through Bark, if your Mac has it set up.")
+                        Text("Notifications are off on this phone. You’ll only get reminders and approval requests if Bark is set up on your Mac.")
                             .font(.subheadline).foregroundStyle(Color.quietInk)
                         Button(allowed == .no ? "Turn On Notifications in Settings" : "Turn On Notifications") {
                             Task {

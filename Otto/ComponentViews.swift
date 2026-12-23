@@ -177,7 +177,7 @@ private struct Settled: View {
         case "delete": "Asked to delete it"
         case "merge": "Asked to merge it"
         case "close": "Asked to close it"
-        case "keep": "Kept"
+        case "keep": "Asked to keep it"
         default: label
         }
     }
@@ -322,7 +322,7 @@ private struct LimitCard: View {
     let provider: String?, window: String?, left: Double, resets: Date?
     var body: some View {
         CardHead(symbol: "gauge.with.dots.needle.50percent", title: ([provider, window].compactMap { $0 } + ["limit"]).joined(separator: " ").capitalizedFirst,
-                 line: resets.map { $0 > .now ? "Fills up \(said($0))" : "Full again" })
+                 line: resets.map { $0 > .now ? "Resets \(said($0))" : "Past the reset time" })
         VStack(alignment: .leading, spacing: 10) {
             // Rounded down, never up: "1% left" with nothing left would be wrong the one way that matters.
             Text("\(Int((left * 100).rounded(.down)))% left").font(size: 30, weight: .semibold, relativeTo: .largeTitle).monospacedDigit()
@@ -336,11 +336,11 @@ private struct DownCard: View {
     let why: Component.Down, resets: Date?, kept: Bool, detail: String?
     var body: some View {
         let (symbol, title) = switch why {
-        case .limit: ("hourglass", "Otto has used up its limit")
+        case .limit: ("hourglass", "Otto reached its limit")
         case .error: ("exclamationmark.triangle", "Otto hit a problem")
         case .offline: ("wifi.slash", "Otto is offline")
         }
-        let line = [kept ? "Your message is kept." : nil, resets.flatMap { $0 > .now ? "Back \(said($0))." : nil }].compactMap { $0 }.joined(separator: " ")
+        let line = [kept ? "Your message is kept." : nil, resets.flatMap { $0 > .now ? "Limit resets \(said($0))." : nil }].compactMap { $0 }.joined(separator: " ")
         CardHead(symbol: symbol, title: title, line: line)
         if let detail { Behind(label: "What happened", title: "What happened") { Paragraph(detail) } }
     }
@@ -352,9 +352,9 @@ private struct BackCard: View {
         let long = Duration.seconds(to.timeIntervalSince(from)).formatted(.units(allowed: [.days, .hours, .minutes], width: .abbreviated, maximumUnitCount: 2))
         let sameDay = Calendar.current.isDate(from, inSameDayAs: to)
         CardHead(symbol: "checkmark.circle", title: "Otto is back after \(long)",
-                 line: "Out from \(said(from)) to \(sameDay ? to.formatted(date: .omitted, time: .shortened) : said(to))")
+                 line: "Offline from \(said(from)) to \(sameDay ? to.formatted(date: .omitted, time: .shortened) : said(to))")
         if !late.isEmpty {
-            Behind(label: plural(late.count, "thing came late", "things came late"), title: "What came late") {
+            Behind(label: plural(late.count, "delayed item", "delayed items"), title: "Delayed items") {
                 ForEach(Array(late.enumerated()), id: \.offset) { Paragraph($0.element) }
             }
         }
@@ -371,7 +371,7 @@ private struct TidyCard: View {
         // The Mac lists the changes when asked; once it has been, the memories themselves.
         Button { if let see { press(see) } else { store.openPage = "Memory" } } label: {
             HStack(spacing: 8) {
-                CardHead(symbol: "brain", title: "Otto tidied its memory", line: parts.isEmpty ? "Nothing needed changing" : parts.joined(separator: ", "))
+                CardHead(symbol: "brain", title: "Otto tidied its memory", line: parts.isEmpty ? "No changes needed" : parts.joined(separator: ", "))
                 Image(systemName: "chevron.right").font(size: 12, weight: .semibold, relativeTo: .caption).foregroundStyle(Color.faintInk).accessibilityHidden(true)
             }
             .contentShape(.rect)
@@ -431,7 +431,7 @@ private struct PullsCard: View {
     let press: (ActionButton) -> Void
     var body: some View {
         CardHead(symbol: "arrow.triangle.pull", title: count == 1 ? "A pull request is waiting" : "\(count.formatted()) pull requests are waiting",
-                 line: count > items.count ? "The \(items.count) oldest are here" : nil)
+                 line: count > items.count ? "Showing the oldest \(items.count)" : nil)
         FirstFew(items: items, title: "Pull requests") { p in
             VStack(alignment: .leading, spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -473,7 +473,7 @@ private struct PullsCard: View {
 private struct RestartCard: View {
     let steps: [String]
     var body: some View {
-        CardHead(symbol: "arrow.clockwise", title: "Otto needs a restart", line: steps.count == 1 ? nil : "\(steps.count) steps, on your Mac")
+        CardHead(symbol: "arrow.clockwise", title: "Otto needs a restart", line: steps.count == 1 ? nil : "\(steps.count) steps on your Mac")
         VStack(alignment: .leading, spacing: 14) {
             ForEach(Array(steps.enumerated()), id: \.offset) { i, step in Step(n: i + 1, text: step) }
         }
@@ -519,9 +519,9 @@ private struct RestartCard: View {
 private struct UpdateCard: View {
     let why: [String]
     var body: some View {
-        CardHead(symbol: "exclamationmark.triangle", title: "An update didn’t go in")
+        CardHead(symbol: "exclamationmark.triangle", title: "The update failed")
         if !why.isEmpty {
-            Behind(label: why.count == 1 ? "What went wrong" : "\(why.count) things went wrong", title: "What went wrong") {
+            Behind(label: why.count == 1 ? "What went wrong" : "\(why.count) problems", title: "What went wrong") {
                 ForEach(Array(why.enumerated()), id: \.offset) { Paragraph($0.element) }
             }
         }
@@ -532,8 +532,8 @@ private struct AdvisoryCard: View {
     let items: [Component.Advisory]
     let press: (ActionButton) -> Void
     var body: some View {
-        CardHead(symbol: "shield.lefthalf.filled", title: items.count == 1 ? "A package Otto runs has a security hole" : "\(items.count) packages Otto runs have security holes")
-        FirstFew(items: items, title: "Security holes") { a in
+        CardHead(symbol: "shield.lefthalf.filled", title: items.count == 1 ? "Security risk in one package" : "Security risks in \(items.count) packages")
+        FirstFew(items: items, title: "Security risks") { a in
             VStack(alignment: .leading, spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text([a.package, a.version].compactMap { $0 }.joined(separator: " ")).font(size: 16, weight: .semibold, relativeTo: .callout).lineLimit(2)
@@ -563,7 +563,7 @@ private struct ServiceCard: View {
     @Environment(\.accessibilityReduceMotion) private var still
     var body: some View {
         // The name is the title and the state the line, so a plural name reads right in both.
-        let state = up ? "Back" : "Not answering"
+        let state = up ? "Back" : "Not responding"
         HStack(alignment: .top, spacing: 12) {
             GlyphTile(symbol: up ? "checkmark.circle" : "exclamationmark.triangle", tint: up ? .greenInk : .redInk)
                 .contentTransition(still ? .opacity : .symbolEffect(.replace))
@@ -604,9 +604,9 @@ private struct ChargesCard: View {
 
     var body: some View {
         let n = open.reduce(0) { $0 + $1.count }
-        CardHead(symbol: "creditcard", title: open.isEmpty ? "Filed \(plural(filed.count, "place", "places"))" : n == 1 ? "What was this charge?" : "What were these \(n.formatted()) charges?")
+        CardHead(symbol: "creditcard", title: open.isEmpty ? "Sorted charges from \(plural(filed.count, "place", "places"))" : n == 1 ? "What was this charge for?" : "What were these \(n.formatted()) charges for?")
         if !open.isEmpty {
-            FirstFew(items: open, title: "Charges to file") { m in
+            FirstFew(items: open, title: "Charges to sort") { m in
                 let used = message.used?["charges"]
                 row(m.name.capitalizedFirst, m.count > 1 ? "\(m.count.formatted()) charges" : nil) {
                     if used == nil, !categories.isEmpty {
@@ -618,7 +618,7 @@ private struct ChargesCard: View {
             else if !message.buttons.isEmpty || !categories.isEmpty { foot }
         }
         if !filed.isEmpty {
-            Behind(label: "\(plural(filed.count, "place", "places")) filed without asking", title: "Filed without asking") {
+            Behind(label: "Automatically sorted charges from \(plural(filed.count, "place", "places"))", title: "Sorted automatically") {
                 ForEach(filed) { m in
                     row(m.name.capitalizedFirst, m.count > 1 ? "\(m.count.formatted()) charges" : nil) { Text(m.category?.capitalizedFirst ?? "").foregroundStyle(Color.quietInk) }
                 }
@@ -629,13 +629,13 @@ private struct ChargesCard: View {
     @ViewBuilder private var foot: some View {
         if open.count > 1, !categories.isEmpty {
             let same = Set(open.map { picks[$0.id] })
-            row("All of them", nil, bold: true) {
+            row("All charges", nil, bold: true) {
                 choice(same.count == 1 ? (same.first ?? nil) ?? "Choose" : "Mixed") { c in for m in open { picks[m.id] = c } }.accessibilityLabel("All of them")
             }
         }
         HStack(spacing: 8) {
             if !categories.isEmpty {
-                Button(action: file) { Text(picks.isEmpty ? "File" : "File \(picks.count)").frame(maxWidth: .infinity) }.mainButton().disabled(picks.isEmpty)
+                Button(action: file) { Text(picks.isEmpty ? "Save" : "Save \(picks.count)").frame(maxWidth: .infinity) }.mainButton().disabled(picks.isEmpty)
             }
             ForEach(others) { b in Button { press(b) } label: { Text(b.words).frame(maxWidth: .infinity) }.quietButton() }
         }
@@ -758,7 +758,7 @@ private struct ChaptersCard: View {
 private struct SlowerCard: View {
     let title: String, quietRuns: Int?
     var body: some View {
-        CardHead(symbol: "eye", title: "Check “\(title)” less often?", line: quietRuns.map { $0 == 1 ? "Nothing new last time" : "Nothing new \($0.formatted()) times in a row" })
+        CardHead(symbol: "eye", title: "Check “\(title)” less often?", line: quietRuns.map { $0 == 1 ? "Nothing new last time" : "Nothing new in the last \($0.formatted()) checks" })
     }
 }
 
@@ -766,7 +766,7 @@ private struct SlowerCard: View {
 private struct QuietCard: View {
     let now: Component.Span, suggested: Component.Span
     var body: some View {
-        CardHead(symbol: "moon", title: "Move your quiet hours?")
+        CardHead(symbol: "moon", title: "Change your quiet hours?")
         VStack(alignment: .leading, spacing: 6) {
             Canvas { ctx, box in
                 let lane = (box.height - 9) / 2
@@ -790,7 +790,7 @@ private struct QuietCard: View {
         }
         .accessibilityHidden(true)
         VStack(alignment: .leading, spacing: 4) {
-            key("Your nights lately", suggested, .primary)
+            key("Suggested quiet hours", suggested, .primary)
             key("Quiet hours now", now, .faintInk)
         }
     }
@@ -823,7 +823,7 @@ private struct PairCard: View {
     }
     /// The server's words on what it would get, and its warning on its own, which is the part to read.
     private var terms: (gets: String?, warning: String) {
-        let own = "Approve only if this code is on your own screen right now."
+        let own = "Approve only if you see this code on your own screen now."
         guard let all = access?.replacing(" · ", with: ", ") else { return (nil, own) }
         guard let r = all.range(of: "Approve only if") else { return (all, own) }
         let gets = all[..<r.lowerBound].trimmingCharacters(in: .whitespaces.union(.init(charactersIn: ".")))
@@ -851,6 +851,7 @@ private struct PairCard: View {
         }
         .confirmationDialog("Is \(code) on your screen?", isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }), titleVisibility: .visible, presenting: asking) { b in
             Button(b.words) { press(b) }
+            if let deny = buttons.first(where: \.refuses) { Button(deny.words, role: .destructive) { press(deny) } }
             Button("Cancel", role: .cancel) {}
         } message: { _ in Text("If you didn’t start this, deny it.") }
     }

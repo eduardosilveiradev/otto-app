@@ -143,7 +143,7 @@ struct ScheduleDetail: View {
                     HStack(spacing: 8) {
                         // Coloured here, not left to the tint: opened from a chip, the sheet inherits the bubble's ink.
                         Button { ask("change schedule \(name): ") } label: { Text("Change").frame(maxWidth: .infinity) }.quietButton(ink: .actionInk)
-                        Button(role: .destructive) { ask("stop schedule \(name)") } label: { Text(t.repeating ? "Stop It" : "Cancel It").frame(maxWidth: .infinity) }.quietButton(ink: .redInk)
+                        Button(role: .destructive) { ask("stop schedule \(name)") } label: { Text(t.repeating ? "Stop it" : "Cancel it").frame(maxWidth: .infinity) }.quietButton(ink: .redInk)
                     }
                     .font(.headline).controlSize(.large)
                     Text("Opens the chat with the words ready. Nothing changes until you send them.").font(.subheadline).foregroundStyle(Color.quietInk)

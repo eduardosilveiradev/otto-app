@@ -302,6 +302,7 @@ struct CallTranscript: View {
                 .padding(16)
             }
             .defaultScrollAnchor(.bottom, for: .initialOffset)   // a long one opens at its end; a short one still starts under the title
+            .scrollEdgeEffectStyle(.soft, for: .top)
             .overlay { if lines.isEmpty { ContentUnavailableView("Nothing was written down", systemImage: "text.bubble", description: Text("The call service sent no transcript for this call.")) } }
             .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }

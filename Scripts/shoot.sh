@@ -149,7 +149,7 @@ shot chat component-chapters-typing 7 "Typing the chapters into the card: it sta
 shot sheet component-rules-all 7 "All fifty rules behind the press" $B -components rules-worst -componentOpen "Rules you don’t use"
 shot sheet component-prs-all 7 "Every pull request behind the press" $B -components prs -componentOpen "Pull requests"
 shot sheet component-service-why 7 "What happened to a service" $B -components service -componentOpen "Coding jobs"
-shot sheet component-back-late 7 "What came late" $B -components back -componentOpen "What came late"
+shot sheet component-back-late 7 "What came late" $B -components back -componentOpen "Delayed items"
 shot chat notes 6 "What Otto wrote down, one quiet line under its message" $B -components notes
 shot chat notes-worst 6 "Eight notes on one message, an older row, one already forgotten" $B -components notes-worst
 shot sheet note-one 7 "A note pressed: the words and its one action" $B -components notes -openRecorded not0

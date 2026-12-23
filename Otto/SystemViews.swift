@@ -49,15 +49,15 @@ struct ActivityScreen: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(sent > 0 ? (Double(engaged) / Double(sent)).formatted(.percent.precision(.fractionLength(0))) : "0")
                         .font(size: 56, weight: .semibold, relativeTo: .largeTitle).tracking(-1.8)
-                    Text(sent > 0 ? "of what Otto said unasked got a reply: \(engaged) of \(sent) messages in the last 30 days."
-                         : "Otto hasn’t written unasked in the last 30 days.")
+                    Text(sent > 0 ? "of the messages Otto sent on its own got a reply (\(engaged) out of \(sent) in the last 30 days)."
+                         : "Otto hasn’t sent any messages on its own in the last 30 days.")
                         .font(size: 20, relativeTo: .title3).foregroundStyle(Color.quietInk).fixedSize(horizontal: false, vertical: true)
                 }
                 .accessibilityElement(children: .combine)
                 if sent > 0 { Dots(on: engaged, of: sent) }
             }
             if !p.stats.isEmpty {
-                Part("What set them off") {
+                Part("Why Otto wrote") {
                     ForEach(p.stats.sorted { $0.sent > $1.sent }) { s in
                         VStack(alignment: .leading, spacing: 10) {
                             HStack(alignment: .firstTextBaseline, spacing: 12) {
@@ -65,7 +65,7 @@ struct ActivityScreen: View {
                                 Text("\(s.engaged) of \(s.sent)").monospacedDigit().foregroundStyle(Color.quietInk).accessibilityLabel("\(s.engaged) of \(s.sent) answered")
                             }
                             Meter(share: s.sent > 0 ? Double(s.engaged) / Double(s.sent) : 0)
-                            if s.engaged == 0 && s.sent >= 3 { NeedsMark(text: String(localized: "Never answered")) }
+                            if s.engaged == 0 && s.sent >= 3 { NeedsMark(text: String(localized: "No replies")) }
                             Text([s.engaged > 0 && s.silentStreak > 1 ? "The last \(s.silentStreak) went unanswered" : nil, s.lastSent.map { "sent \(ago($0))" }].compactMap { $0 }.joined(separator: ", ").capitalizedFirst)
                                 .font(.subheadline).foregroundStyle(Color.quietInk)
                         }
@@ -128,8 +128,8 @@ struct ActivityScreen: View {
         let on = t.triggers.filter(\.enabled).sorted { ($0.nextRun ?? .infinity) < ($1.nextRun ?? .infinity) }
         let off = t.triggers.filter { !$0.enabled }
         return PageScroll {
-            if on.isEmpty { Lead("Nothing armed.") } else {
-                Part("Armed", count: on.count) { VStack(alignment: .leading, spacing: 18) { ForEach(on) { trig($0) } }.panelBox() }
+            if on.isEmpty { Lead("Nothing scheduled.") } else {
+                Part("Active", count: on.count) { VStack(alignment: .leading, spacing: 18) { ForEach(on) { trig($0) } }.panelBox() }
             }
             if !off.isEmpty {
                 NavigationLink {
@@ -191,7 +191,7 @@ private struct BackgroundJob: View {
             if let r = job.result { MarkdownText(text: r).textSelection(.enabled) }
             if let e = job.error { Part("What went wrong", spacing: 8) { Text(e).textSelection(.enabled) } }
             if job.result == nil && job.error == nil, job.state == "queued" || job.state == "running" {
-                Text(job.state == "running" ? "Otto is still on it. The answer lands here and in the chat." : "Waiting to start.").foregroundStyle(Color.quietInk)
+                Text(job.state == "running" ? "Otto is working on it. The answer will appear here and in the chat." : "Waiting to start.").foregroundStyle(Color.quietInk)
             }
         }
         .navigationTitle("").navigationBarTitleDisplayMode(.inline)

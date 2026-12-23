@@ -198,7 +198,7 @@ struct MemoryTile: View {
             Spacer(minLength: 0)
             VStack(alignment: .leading, spacing: 4) {
                 if item.badge == "never" { NeedsMark(text: String(localized: "Never recalled")) }
-                else if item.badge == "stale" { NeedsMark(text: String(localized: "Stale")) }
+                else if item.badge == "stale" { NeedsMark(text: String(localized: "May be outdated")) }
                 Text(asked ? "Asked Otto to forget" : [item.kind.prefix(1).uppercased() + item.kind.dropFirst(), item.status, item.due.map { "due \(day($0))" }, ago(item.updated)].compactMap { $0 }.joined(separator: ", "))
                     .font(size: 14, relativeTo: .subheadline).foregroundStyle(Color.quietInk).lineLimit(2)
             }
