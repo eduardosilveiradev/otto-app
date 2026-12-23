@@ -3,7 +3,7 @@
 Stops by itself when somebody uses the Mac (idle under 60 s) unless ANYWAY=1. Raw clips: <outdir>/<id>.mov, start in <id>.json"""
 import json, os, re, signal, subprocess as sp, sys, time, glob
 APP, OUT, only = sys.argv[1], sys.argv[2], sys.argv[3:]
-ID, NAME = 'dev.otto.app', 'otto-review'
+ID, NAME = 'dev.otto.app', os.environ.get('SIM', 'Otto Review Shots')
 AD = os.environ['AGENT_DEVICE'].split() if os.environ.get('AGENT_DEVICE') else ['/opt/homebrew/bin/node', sorted(glob.glob(os.path.expanduser('~/.t3/tools/agent-device/*/node_modules/agent-device/bin/agent-device.mjs')))[-1]]
 os.environ['PATH'] = '/opt/homebrew/bin:' + os.environ['PATH']; os.makedirs(OUT, exist_ok=True)
 run = lambda *a, **k: sp.run(a, capture_output=True, text=True, timeout=k.pop('timeout', 60), **k)
@@ -11,7 +11,7 @@ def idle():
     m = re.search(r'"HIDIdleTime" = (\d+)', run('ioreg', '-c', 'IOHIDSystem').stdout); return int(m[1]) / 1e9 if m else 0
 def device():
     for l in run('xcrun', 'simctl', 'list', 'devices', 'available').stdout.splitlines():
-        m = re.match(rf'\s+{NAME} \(([0-9A-F-]+)\) \((\w+)\)', l)
+        m = re.match(rf'\s+{re.escape(NAME)} \(([0-9A-F-]+)\) \((\w+)\)', l)
         if m: return m[1], m[2]
     rt = [r for r in json.loads(run('xcrun', 'simctl', 'list', '-j', 'runtimes').stdout)['runtimes'] if r['platform'] == 'iOS' and r['isAvailable']][-1]['identifier']
     return run('xcrun', 'simctl', 'create', NAME, next(t['identifier'] for w in ('iPhone 18 Pro', 'iPhone 17 Pro') for t in json.loads(run('xcrun', 'simctl', 'list', '-j', 'devicetypes').stdout)['devicetypes'] if t['name'] == w), rt).stdout.strip(), 'Shutdown'
@@ -21,18 +21,33 @@ S('install', DEV, APP, timeout=200); S('ui', DEV, 'appearance', 'dark'); S('priv
 S('status_bar', DEV, 'override', '--time', '9:41', '--batteryLevel', '100', '--batteryState', 'charged', '--cellularBars', '4', '--wifiBars', '3', '--dataNetwork', 'wifi')
 S('launch', DEV, ID, '-onboarded', 'YES', '-noNotificationPrompt'); time.sleep(8); S('terminate', DEV, ID)
 def ad(*a):
-    r = run(*AD, *a, '--platform', 'ios', '--udid', DEV, '--session', 'review', timeout=45)
+    try: r = run(*AD, *a, '--platform', 'ios', '--udid', DEV, '--session', 'review', timeout=90)
+    except sp.TimeoutExpired: print('   ad', a, 'took too long'); return None
     if r.returncode: print('   ad', a, (r.stdout + r.stderr).strip()[:300])
     return r
+def drawn(limit=60):
+    """Seconds until the chat or a screen is up: a black screen, or the dots alone, make a tiny picture."""
+    t = time.time(); time.sleep(2) # the home screen is still there for a moment
+    while time.time() - t < limit:
+        S('io', DEV, 'screenshot', '/tmp/look.png')
+        if os.path.exists('/tmp/look.png') and os.path.getsize('/tmp/look.png') > 200_000: return time.time() - t
+        time.sleep(.25)
+    print('   never drew'); return limit
+SLOW = bool(os.environ.get('SLOW'))
+if SLOW:
+    for i in range(3):
+        S('launch', DEV, ID, '-wipeDefaults', '-onboarded', 'YES', '-noNotificationPrompt', '-demoThread'); print('warm-up', i, round(drawn(120), 1), 's', flush=True); time.sleep(4); S('terminate', DEV, ID); time.sleep(1)
+    print('tool ready:', getattr(run(*AD, 'open', ID, '--platform', 'ios', '--udid', DEV, '--session', 'review', '--timeout', '400000', timeout=600), 'returncode', None), flush=True)
+    ad0 = run(*AD, 'press', '200', '400', '--platform', 'ios', '--udid', DEV, '--session', 'review', timeout=600); print('first press:', ad0.returncode, (ad0.stdout + ad0.stderr)[:200], flush=True)
 TAP = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'taps.json')))
 def act(s):
     k = s[0]
     if k == 'wait': time.sleep(s[1])
     elif k == 'tap': ad('press', *([TAP[s[1]]] if isinstance(TAP.get(s[1]), str) else [str(x) for x in TAP[s[1]]] if s[1] in TAP else [re.sub(r'=(.*)', r'="\1"', s[1])]))
     elif k == 'xy': ad('press', str(s[1]), str(s[2]))
-    elif k == 'double': ad('press', str(s[1]), str(s[2]), '--double-tap')
+    elif k == 'double': ad('press', str(s[1]), str(s[2]), '--count', '2', '--interval-ms', '80')
     elif k == 'long': ad('longpress', str(s[1]), str(s[2]), '700')
-    elif k == 'swipe': ad('swipe', *map(str, s[1:5]), str(s[5]))
+    elif k == 'swipe': ad('gesture', 'pan', str(s[1]), str(s[2]), str(s[3] - s[1]), str(s[4] - s[2]), str(s[5]))
     elif k == 'type': ad('type', s[1])
 try:
     for group, cid, title, note, args, lead, steps in json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'scenes.json'))):
@@ -46,7 +61,7 @@ try:
         base += [] if '-onboarding' in args else ['-onboarded', 'YES']
         if args[0] == 'DEAD': args = ['-serverURL', 'http://127.0.0.1:9', '-serverToken', 'demo-token'] + args[1:]
         taps = any(s[0] != 'wait' for s in steps)
-        if taps: S('launch', DEV, ID, *base, *args); time.sleep(lead); ad('open', ID, '--foreground') if os.environ.get('AD_OPEN') else None
+        if taps: ad('open', ID, '--relaunch', *[x for a in [*base, *args] for x in ('--launch-args', a)]); drawn() if SLOW else None; time.sleep(lead)
         f = f'{OUT}/{cid}.mov'
         if os.path.exists(f): os.remove(f)
         p = sp.Popen(['xcrun', 'simctl', 'io', DEV, 'recordVideo', '--codec=h264', '--force', f], stderr=sp.PIPE, text=True)
@@ -57,7 +72,7 @@ try:
         if not said[-1]: print('NO RECORDING', cid, ''.join(said), p.wait()); continue
         t0 = time.time()
         if taps: time.sleep(.8); start = 0
-        else: S('launch', DEV, ID, *base, *args); start = time.time() - t0 + lead; time.sleep(lead)
+        else: S('launch', DEV, ID, *base, *args); drawn() if SLOW and '-onboarding' not in args else None; start = max(0, time.time() - t0 - .5); time.sleep(lead)
         for s in steps: act(s)
         n = time.time() - t0; p.send_signal(signal.SIGINT); p.wait(30)
         json.dump({'start': round(start, 2), 'len': round(n, 2)}, open(f'{OUT}/{cid}.json', 'w')); print(cid, round(n, 1), 's', os.path.getsize(f) // 1024, 'KB', flush=True)

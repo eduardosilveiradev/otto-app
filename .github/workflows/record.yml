@@ -9,7 +9,7 @@ concurrency:
 jobs:
   build:
     runs-on: xcode-27
-    timeout-minutes: 40
+    timeout-minutes: 110
     env: { DEVELOPER_DIR: /Applications/Xcode_27.app/Contents/Developer }
     steps:
       - uses: actions/checkout@v5
@@ -17,5 +17,10 @@ jobs:
         run: |
           xcodebuild -project Otto.xcodeproj -scheme Otto -configuration Debug -destination "generic/platform=iOS Simulator" -derivedDataPath "$RUNNER_TEMP/dd" -skipMacroValidation -skipPackagePluginValidation ONLY_ACTIVE_ARCH=YES ARCHS=arm64 build -quiet 2>&1 | grep -E "error|FAILED" | head -40 || true
           cd "$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator" && tar czf "$RUNNER_TEMP/app.tgz" Otto.app
-      - uses: actions/upload-artifact@v4
-        with: { name: app, path: "${{ runner.temp }}/app.tgz", retention-days: 3, compression-level: 0 }
+      - run: npm i -g agent-device@0.21.31
+      - name: Record
+        env: { ANYWAY: "1", SLOW: "1", AGENT_DEVICE: agent-device }
+        run: python3 -u .review/rec.py "$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/Otto.app" "$RUNNER_TEMP/raw" $(cat .review/only.txt 2>/dev/null)
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: raw, path: "${{ runner.temp }}/raw", retention-days: 3 }
