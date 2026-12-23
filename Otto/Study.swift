@@ -140,7 +140,7 @@ struct StudyView: View {
             VStack(spacing: 0) {
                 if !set.cards.isEmpty && !set.quiz.isEmpty {
                     Picker("", selection: $progress.mode) { Text("Cards").tag(0); Text("Quiz").tag(1) }
-                        .pickerStyle(.segmented).controlSize(.large).padding(.horizontal, 16).padding(.bottom, 12)
+                        .pickerStyle(.segmented).controlSize(.large).padding(.horizontal, 16).padding(.bottom, 18)
                 }
                 if progress.mode == 0 && !set.cards.isEmpty { CardsPane(cards: set.cards, run: $progress.cards) }
                 else { QuizPane(quiz: set.quiz, run: $progress.quiz) }

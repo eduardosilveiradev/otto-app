@@ -322,7 +322,7 @@ private struct Asked: View {
     var body: some View {
         VStack(spacing: 8) {
             SpokenBubble(mine: true) { Text("What’s next today?") }.rise(4)
-            SpokenBubble(mine: false) { Text("The dentist at 14:30. Leave in twenty minutes.") }.rise(12)
+            SpokenBubble(mine: false, other: .raised) { Text("The dentist at 14:30. Leave in twenty minutes.") }.rise(12)
         }
         .font(.system(size: 17)).padding(.horizontal, 24)
         .accessibilityHidden(true)

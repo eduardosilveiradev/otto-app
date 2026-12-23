@@ -192,9 +192,10 @@ struct GateBanner: View {
 
     private var subtitle: String {
         let route = [card.from, card.to].compactMap { $0 }.joined(separator: " → ")
-        // Short enough that "was 08:45", the reason for the line, never truncates.
+        // The time first: "was 08:45", the reason for the line, never truncates, and the route may.
         let time = card.departsEst.map { "\($0), was \(card.departs)" } ?? "departs \(card.departs)"
-        return route.isEmpty ? time : "\(route), \(time)"
+        let line = route.isEmpty ? time : "\(time), \(route)"
+        return line.prefix(1).uppercased() + line.dropFirst()
     }
 
     static func countdown(to d: Date, from now: Date) -> String {
@@ -284,8 +285,7 @@ struct GateSheet: View {
             .frame(maxWidth: .infinity)
         }
         .tint(.primary)
-        .presentationBackground(Color.ground)
-        .presentationDetents([.medium, .large])
+        .readingSheet()
         .presentationDragIndicator(.visible)
         .fullScreenCover(isPresented: $showPass) { PassView(watch: watch) }
     }

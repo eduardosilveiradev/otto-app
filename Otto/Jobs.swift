@@ -273,7 +273,7 @@ struct JobSheet: View {
                 ToolbarItem(placement: .topBarTrailing) { Button("Close", systemImage: "xmark") { dismiss() } }
             }
         }
-        .presentationDetents([.medium, .large])
+        .readingSheet()
         .presentationDragIndicator(.visible)
         .sensoryFeedback(.impact(weight: .light), trigger: answered)
         .sensoryFeedback(.error, trigger: refused)
@@ -372,7 +372,7 @@ struct JobSheet: View {
         } else if job.conflicts {
             Button { Task { await act(.resolve) } } label: { label("Resolve conflicts", .resolve) }.mainButton()
         }
-        if let url { Link(destination: url) { Text("Open on GitHub").font(.headline).frame(maxWidth: .infinity) }.quietButton() }
+        if let url { Link(destination: url) { Text("Open").font(.headline).frame(maxWidth: .infinity) }.quietButton().accessibilityLabel("Open on GitHub") }
     }
 
     private func steps(_ steps: [CodeJob.Step]) -> some View {

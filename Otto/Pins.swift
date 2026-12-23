@@ -195,7 +195,7 @@ struct PinsPresenter: ViewModifier {
                 if let id = landing { landing = nil; jump(id) }
             }) { s in
                 PinsSheet(start: s, messages: messages) { id in landing = id; sheet = nil }
-                    .presentationDetents([.medium, .large])
+                    .readingSheet()
                     .presentationDragIndicator(.visible)
             }
             #if DEBUG

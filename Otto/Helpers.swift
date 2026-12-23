@@ -329,7 +329,7 @@ struct HelperSheet: View {
                 ToolbarItem(placement: .topBarTrailing) { Button("Close", systemImage: "xmark") { dismiss() } }
             }
         }
-        .presentationDetents([.medium, .large])
+        .readingSheet()
         .presentationDragIndicator(.visible)
         .onChange(of: failed.map(\.id), initial: true) {
             kept += failed.filter { f in !kept.contains { $0.id == f.id } }

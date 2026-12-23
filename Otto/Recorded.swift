@@ -105,9 +105,8 @@ struct RecordedChip: View {
                     if let a = pending { actionButton(a).font(.headline).controlSize(.large).padding(.horizontal, 16).padding(.vertical, 12) }
                 }
             }
-            .presentationDetents([.medium, .large])
+            .readingSheet()
             .presentationDragIndicator(.visible)
-            .presentationBackground(Color.ground)   // solid: the words fade into it at the button
         }
     }
 

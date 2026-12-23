@@ -418,6 +418,9 @@ struct Chip: View {
 }
 
 extension View {
+    /// A sheet of words that stops half way up. The system's is glass there, and the thread's bubbles showed through it as
+    /// smudges under what you're reading; this one is the page's own colour, however far it's pulled.
+    func readingSheet() -> some View { presentationDetents([.medium, .large]).presentationBackground(Color.ground) }
     /// A list as one of the pages behind the header: its name large at the top, its parts on the page itself.
     func pageList() -> some View {
         listStyle(.insetGrouped)

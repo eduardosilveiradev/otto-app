@@ -157,13 +157,15 @@ struct CallBarButton: View {
 /// Something said out loud, in the thread's own bubble: yours on the trailing side.
 struct SpokenBubble<Content: View>: View {
     let mine: Bool
+    /// Otto's side, where the page's own grey isn't what's behind it (on a panel).
+    var other: Color = .incomingBubble
     @ViewBuilder let content: Content
     var body: some View {
         content
             .foregroundStyle(mine ? Color.onMine : .primary)
             .multilineTextAlignment(.leading)
             .padding(.horizontal, Bubble.h).padding(.vertical, Bubble.v)
-            .background(BubbleShape(mine: mine, tail: true).fill(mine ? Color.mine : .incomingBubble))
+            .background(BubbleShape(mine: mine, tail: true).fill(mine ? Color.mine : other))
             .padding(mine ? .leading : .trailing, 40)
             .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
     }

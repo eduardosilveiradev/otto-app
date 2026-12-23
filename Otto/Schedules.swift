@@ -98,7 +98,7 @@ struct ScheduleChip: View {
             }
             .buttonStyle(.automatic)   // not the chip's plain style, which would come down into its sheet
             .environment(store)
-            .presentationDetents(Self.shot ? [.large] : [.medium, .large])
+            .presentationDetents(Self.shot ? [.large] : [.medium, .large]).presentationBackground(Color.ground)
         }
     }
 }

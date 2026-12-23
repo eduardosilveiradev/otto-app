@@ -1723,7 +1723,7 @@ struct TalkView: View {
         case .thinking, .working, .starting: (.processing, false)
         default: (.idle, false)
         }
-        let tap = session.tap, muted = session.muted, size: CGFloat = working ? 132 : 236, face: CGFloat = working ? 76 : 136
+        let tap = session.tap, muted = session.muted, size: CGFloat = working ? 108 : 236, face: CGFloat = working ? 72 : 136
         // Otto in the middle of its voice: the ring is whoever is talking, the face is who you're talking to.
         return ZStack {
             // The package draws its ring at 0.44 of the size it's given: this puts it a quarter wider than the face.
@@ -1879,7 +1879,7 @@ struct TalkView: View {
         }
         .frame(maxWidth: 520, alignment: .leading)
         .padding(.horizontal, 20)
-        .padding(.top, 20)
+        .padding(.top, 14)
         .transition(.opacity)
     }
 
@@ -2218,7 +2218,7 @@ private struct TalkTranscript: View {
             .font(size: 17, weight: .semibold, relativeTo: .body)
             .padding(.horizontal, 20).padding(.vertical, 12)
             .frame(maxWidth: 640)
-            .background(Color.ground)
+            .bottomBarFade()
         }
     }
 
