@@ -107,7 +107,10 @@ struct OnboardingFlow: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if step != .hello && step != .done { dots.padding(.top, 12) }
+            // Held on every step, so the picture stands at the same height on all of them.
+            Segments(on: step.rawValue, of: Step.allCases.count - 2).padding(.top, 14).padding(.bottom, 14).padding(.horizontal, 24)
+                .opacity(step == .hello || step == .done ? 0 : 1)
+                .animation(.easeOut(duration: 0.2), value: step)
             ZStack {
                 page(step)
                     .id(step)
@@ -117,8 +120,8 @@ struct OnboardingFlow: View {
             }
             .frame(maxHeight: .infinity)
         }
-        .padding(.horizontal, 24)
-        .background(Color(.systemBackground))
+        .background(Color.ground)
+        .tint(.primary)
         // A pairing link tapped outside the app goes straight to the pairing step, which asks about it by name.
         .onChange(of: PairInbox.shared.link, initial: true) { _, link in
             if link != nil, step != .connect { forward = true; withAnimation { step = .connect } }
@@ -130,17 +133,6 @@ struct OnboardingFlow: View {
             if let s = Step(rawValue: n) { step = s }
         }
         #endif
-    }
-
-    private var dots: some View {
-        HStack(spacing: 6) {
-            ForEach(Step.allCases.dropFirst().dropLast(), id: \.self) { s in
-                Capsule()
-                    .fill(s == step ? Color.primary : Color(.tertiarySystemFill))
-                    .frame(width: s == step ? 18 : 6, height: 6)
-            }
-        }
-        .animation(.snappy, value: step)
     }
 
     private func go(_ s: Step) {
@@ -164,38 +156,43 @@ struct OnboardingFlow: View {
 
 // MARK: - Shared pieces
 
-/// The page's picture, the headline and a line under it, then anything the page asks of you, and the
-/// button that moves on. A form or a list comes after the words that explain it, for the eye and VoiceOver.
+/// The page's picture on a panel across the top, the headline and a line under it, then anything the page asks of you,
+/// and the button that moves on. A form or a list comes after the words that explain it, for the eye and VoiceOver.
 private struct Page<Hero: View, Content: View, Footer: View>: View {
     let title: String
     let line: String
+    /// How much of the page the picture takes.
+    var share: CGFloat = 0.44
     @ViewBuilder let hero: Hero
     @ViewBuilder let content: Content
     @ViewBuilder let footer: Footer
 
     var body: some View {
-        // Fills the page as before; scrolls only once large text no longer fits on it.
+        // Fills the page; scrolls only once large text no longer fits on it.
         GeometryReader { g in
             ScrollView {
-                VStack(spacing: 0) {
-                    // A fixed start, not a centring spacer: the picture and headline sit at the same height on every step.
-                    Color.clear.frame(height: max(24, g.size.height * 0.15))
-                    if Hero.self != EmptyView.self { hero.padding(.bottom, 32) }
-                    VStack(spacing: 10) {
-                        Text(title).font(size: 28, weight: .bold, relativeTo: .title).multilineTextAlignment(.center)
+                VStack(alignment: .leading, spacing: 0) {
+                    ZStack { hero }
+                        .frame(maxWidth: .infinity).frame(height: max(150, g.size.height * share))
+                        .background(Color.panel, in: .rect(cornerRadius: 36, style: .continuous))
+                        .clipShape(.rect(cornerRadius: 36, style: .continuous))
+                        .padding(.horizontal, 12)
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(title).font(size: 34, weight: .bold, relativeTo: .largeTitle).tracking(-0.9)
                             .accessibilityAddTraits(.isHeader)
-                        Text(line).font(size: 16, relativeTo: .callout).foregroundStyle(Color.quietInk)
-                            .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                        Text(line).font(size: 17, relativeTo: .body).foregroundStyle(Color.quietInk)
                     }
-                    if Content.self != EmptyView.self { content.padding(.top, 24) }
-                    Spacer(minLength: 32)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 24).padding(.top, 28)
+                    if Content.self != EmptyView.self { content.padding(.horizontal, 24).padding(.top, 24) }
+                    Spacer(minLength: 28)
                     // Room for one link under the button on every step, so the button doesn't jump between them:
                     // a hidden button and link set the height, at whatever size the text is.
                     ZStack(alignment: .top) {
                         VStack(spacing: 6) { Primary(label: " ") {}; Secondary(label: " ") {} }.hidden()
                         VStack(spacing: 6) { footer }
                     }
-                    .padding(.bottom, 8)
+                    .padding(.horizontal, 24).padding(.bottom, 8)
                 }
                 .frame(maxWidth: .infinity, minHeight: g.size.height)
             }
@@ -205,8 +202,8 @@ private struct Page<Hero: View, Content: View, Footer: View>: View {
 }
 
 extension Page where Content == EmptyView {
-    init(title: String, line: String, @ViewBuilder hero: () -> Hero, @ViewBuilder footer: () -> Footer) {
-        self.init(title: title, line: line, hero: hero, content: { EmptyView() }, footer: footer)
+    init(title: String, line: String, share: CGFloat = 0.44, @ViewBuilder hero: () -> Hero, @ViewBuilder footer: () -> Footer) {
+        self.init(title: title, line: line, share: share, hero: hero, content: { EmptyView() }, footer: footer)
     }
 }
 
@@ -218,13 +215,12 @@ private struct Primary: View {
         Button(action: action) {
             ZStack {
                 Text(label).opacity(busy ? 0 : 1)
-                if busy { ProgressView().tint(.white) }
+                if busy { ProgressView() }
             }
             .font(size: 17, weight: .semibold, relativeTo: .headline)
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity, minHeight: 32)
         }
-        // The one button that moves on is the system's blue; orange never fills a button.
-        .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).controlSize(.large)
+        .mainButton().controlSize(.large)
         .disabled(busy)
     }
 }
@@ -234,25 +230,88 @@ private struct Secondary: View {
     let action: () -> Void
     var body: some View {
         Button(label, action: action)
-            .font(size: 15, weight: .medium, relativeTo: .subheadline)
-            .foregroundStyle(.secondary)
+            .font(size: 16, weight: .medium, relativeTo: .callout)
+            .foregroundStyle(Color.quietInk).frame(maxWidth: .infinity)
             // As tall as its words, 44pt to tap: up across the 6pt to the button and no further, the rest down.
             // (At a full 44 it held the page's one button 92pt off the bottom edge.)
             .padding(.top, 6).padding(.bottom, 18).contentShape(.rect).padding(.top, -6).padding(.bottom, -18)
     }
 }
 
-/// A big SF Symbol on a soft tinted disc: each page's picture.
-private struct Glyph: View {
-    let name: String
+// MARK: - The pictures: the app's own pieces, each showing what its page is about
+
+/// The Mac and this phone, with the line between them. Lit, dots run along it, both ways.
+private struct Line: View {
+    var lit = false
     @Environment(\.accessibilityReduceMotion) private var still
     var body: some View {
-        Image(systemName: name)
-            .font(.system(size: 52, weight: .regular))
-            .foregroundStyle(.primary)   // white in dark, black in light, on a plain disc
-            .frame(width: 128, height: 128)
-            .background(Color(.tertiarySystemFill), in: .circle)
-            .symbolEffect(.bounce, options: .nonRepeating, isActive: !still)
+        HStack(spacing: 18) {
+            Image(systemName: "macbook").font(.system(size: 76, weight: .thin))
+            TimelineView(.animation(minimumInterval: 1 / 30, paused: !lit || still)) { tl in
+                let t = tl.date.timeIntervalSinceReferenceDate * 5
+                HStack(spacing: 7) {
+                    ForEach(0..<6, id: \.self) { i in
+                        let on = lit ? (still ? 1 : 0.25 + 0.75 * pow(max(0, cos(t - Double(i) * 0.9)), 3)) : 0.25
+                        Circle().fill(lit ? Color.otto : .primary).opacity(on).frame(width: 7, height: 7)
+                    }
+                }
+            }
+            Image(systemName: "iphone").font(.system(size: 64, weight: .thin))
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// What a notification from Otto looks like, a few of them landing one after another.
+private struct Notices: View {
+    private let lines = ["Leave by 14:10 for the dentist.", "The electric bill is due tomorrow.", "Your package is out for delivery."]
+    var body: some View {
+        VStack(spacing: 10) {
+            ForEach(Array(lines.enumerated()), id: \.offset) { i, line in
+                HStack(spacing: 12) {
+                    OttoAvatar(size: 36)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Otto").font(.system(size: 15, weight: .semibold))
+                        Text(line).font(.system(size: 15)).lineLimit(1).minimumScaleFactor(0.8)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(12).background(Color.card, in: .rect(cornerRadius: 22, style: .continuous))
+                .rise(i * 4 + 4)
+            }
+        }
+        .padding(.horizontal, 24)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Asked out loud, answered out loud.
+private struct Asked: View {
+    var body: some View {
+        VStack(spacing: 8) {
+            SpokenBubble(mine: true) { Text("What’s next today?") }.rise(4)
+            SpokenBubble(mine: false) { Text("The dentist at 14:30. Leave in twenty minutes.") }.rise(12)
+        }
+        .font(.system(size: 17)).padding(.horizontal, 24)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Things from other apps, on their way to Otto.
+private struct Handed: View {
+    var body: some View {
+        VStack(spacing: 22) {
+            HStack(spacing: 12) {
+                ForEach(Array(["link", "photo", "doc.text", "receipt"].enumerated()), id: \.offset) { i, symbol in
+                    Image(systemName: symbol).font(.system(size: 24, weight: .medium))
+                        .frame(width: 62, height: 62).background(Color.card, in: .rect(cornerRadius: 18, style: .continuous))
+                        .rise(i * 2 + 4)
+                }
+            }
+            Image(systemName: "arrow.down").font(.system(size: 18, weight: .semibold)).foregroundStyle(Color.quietInk).rise(14)
+            OttoAvatar(size: 72)
+        }
+        .accessibilityHidden(true)
     }
 }
 
@@ -266,7 +325,7 @@ private struct HelloPage: View {
         Page(title: "Hi, I’m Otto.",
              line: "One chat that keeps track of the rest: your mail, your calendar, what you said you’d do, and what you asked me to remember.") {
             // Asleep, a tap wakes it; awake, a tap makes it hop and smile.
-            OttoAvatar(size: 148, asleep: !awake, pokeable: awake)
+            OttoAvatar(size: 196, asleep: !awake, pokeable: awake)
                 .onTapGesture { withAnimation(.spring) { awake = true } }
                 .task { try? await Task.sleep(for: .seconds(1.2)); withAnimation(.spring) { awake = true } }
         } footer: {
@@ -298,7 +357,7 @@ private struct ConnectPage: View {
     /// Right under what it's about (the fields, or the command and Paste), not under a link or down by the
     /// buttons. Its line is always held, so the page doesn't re-centre and jump when an error arrives.
     private var problemLine: some View {
-        Text(problem ?? " ").font(.footnote).foregroundStyle(Color.redInk).multilineTextAlignment(.center)
+        Text(problem ?? " ").font(.subheadline).foregroundStyle(Color.redInk).frame(maxWidth: .infinity, alignment: .leading)
             .opacity(problem == nil ? 0 : 1)
             .accessibilityHidden(problem == nil)
     }
@@ -306,8 +365,9 @@ private struct ConnectPage: View {
     var body: some View {
         Page(title: "Connect to your Mac",
              line: manual ? "The server address and the app token from your Mac."
-                          : "In your Otto folder on your Mac, run this, then scan the code it opens.") {
-            if !manual { Glyph(name: "qrcode.viewfinder") }
+                          : "In your Otto folder on your Mac, run this, then scan the code it opens.",
+             share: 0.2) {
+            Line(lit: checking)
         } content: {
             VStack(spacing: 12) {
                 if manual {
@@ -316,13 +376,13 @@ private struct ConnectPage: View {
                         TextField("https://your-mac.your-tailnet.ts.net", text: $server)
                             .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
                             .accessibilityLabel("Server address")   // the placeholder is an example, not a name
-                            .padding(14)
-                        Divider().padding(.leading, 14)
+                            .padding(16)
+                        Rectangle().fill(Color.hairline).frame(height: 0.5).padding(.leading, 16)
                         SecureField("App token", text: $token)
-                            .padding(14)
+                            .padding(16)
                     }
                     .textFieldStyle(.plain)
-                    .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: 14, style: .continuous))
+                    .background(Color.panel, in: .rect(cornerRadius: 20, style: .continuous))
                     problemLine
                     Secondary(label: "Scan a code instead") { withAnimation { manual = false; problem = nil } }
                 } else {
@@ -333,10 +393,10 @@ private struct ConnectPage: View {
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 14).padding(.vertical, 10)
-                        .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: 12, style: .continuous))
+                        .padding(16)
+                        .background(Color.panel, in: .rect(cornerRadius: 20, style: .continuous))
                     Text("Put your Mac’s own address in place of the last line: Tailscale’s menu on the Mac shows it. Tailscale has to be on, on the Mac and on this phone.")
-                        .font(.footnote).foregroundStyle(.secondary)
+                        .font(.subheadline).foregroundStyle(Color.quietInk)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     // The same pairing link, pasted: with the command it pairs, not down among the buttons.
                     if canPaste {
@@ -346,7 +406,7 @@ private struct ConnectPage: View {
                         }
                         .buttonBorderShape(.capsule)
                         .labelStyle(.titleAndIcon)
-                        .tint(.outgoingBubble)   // beside the blue button, not a second one
+                        .tint(Color(white: 0.32))   // the system draws it filled, with white words: a grey, beside the main button
                     }
                     problemLine
                     // The other way in, beside the one it replaces; with no camera it's the big button instead.
@@ -483,7 +543,7 @@ private struct NotifyPage: View {
     var body: some View {
         Page(title: "Let me tap you on the shoulder",
              line: "Replies, reminders you set, and the odd thing that can’t wait. Everything else waits for a quiet moment.") {
-            Glyph(name: "bell.badge")
+            Notices()
         } footer: {
             Primary(label: "Allow notifications") {
                 UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in
@@ -499,18 +559,14 @@ private struct TalkPage: View {
     let next: () -> Void
     var body: some View {
         Page(title: "Talk to me anywhere",
-             line: "You don’t have to open the app.") {
-            Glyph(name: "person.wave.2.fill")
+             line: "You don’t have to open the app.", share: 0.3) {
+            Asked()
         } content: {
-            VStack(spacing: 0) {
-                row("mic.fill", "\u{201C}Hey Siri, ask Otto\u{2026}\u{201D}", "I answer out loud.")
-                Divider().padding(.leading, 52)
+            VStack(alignment: .leading, spacing: 18) {
+                row("mic", "\u{201C}Hey Siri, ask Otto\u{2026}\u{201D}", "I answer out loud.")
                 row("button.horizontal.top.press", "The Action Button", "Settings → Action Button → Shortcut → Message Otto.")
-                Divider().padding(.leading, 52)
                 row("waveform", "Talk", "Hold the phone button in the chat, then Talk.")
             }
-            .padding(.vertical, 4)
-            .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: 18, style: .continuous))
         } footer: {
             Primary(label: "Continue", action: next)
         }
@@ -518,15 +574,14 @@ private struct TalkPage: View {
 
     private func row(_ icon: String, _ title: String, _ detail: String) -> some View {
         HStack(alignment: .top, spacing: 14) {
-            // The text colour, as the onboarding glyphs are, and scaled with the title beside it.
-            Image(systemName: icon).font(size: 18, relativeTo: .callout).foregroundStyle(.primary).frame(width: 24)
+            GlyphTile(symbol: icon, size: 40)
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(size: 16, weight: .semibold, relativeTo: .callout)
-                Text(detail).font(size: 14, relativeTo: .subheadline).foregroundStyle(.secondary)
+                Text(title).font(size: 17, weight: .semibold, relativeTo: .headline)
+                Text(detail).font(.subheadline).foregroundStyle(Color.quietInk)
             }
-            Spacer(minLength: 0)
+            .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
         }
-        .padding(.horizontal, 14).padding(.vertical, 12)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -535,7 +590,7 @@ private struct SharePage: View {
     var body: some View {
         Page(title: "Send me anything",
              line: "Links, photos, PDFs, a receipt. Share from any app and pick Otto. If it isn’t in the row, tap More and add it.") {
-            Glyph(name: "square.and.arrow.up")
+            Handed()
         } footer: {
             Primary(label: "Continue", action: next)
         }
@@ -549,7 +604,7 @@ private struct AwakePage: View {
     var body: some View {
         Page(title: "Stay connected",
              line: "Keeps the line to your Mac open in the background, so messages arrive the moment I send them. Costs a little battery. Without it, iOS lets me check in now and then, and anything urgent comes through Bark if your Mac has it set up.") {
-            Glyph(name: "bolt.horizontal.fill")
+            Line(lit: true)
         } footer: {
             // Asked like notifications are: a yes and a not now, no switch to read first.
             Primary(label: "Stay connected") { stayAwake = true; next() }
@@ -567,7 +622,7 @@ private struct DonePage: View {
              line: server.isEmpty ? "You’re on sample data. Pair with your Mac any time from my contact card."
                                   : "Say hi whenever. I’ll be here.") {
             // Set up at last: a beat of joy as the page lands (once; the user's taps can have more).
-            OttoAvatar(size: 148, joys: cheered, pokeable: true)
+            OttoAvatar(size: 196, joys: cheered, pokeable: true)
                 .task { try? await Task.sleep(for: .seconds(0.5)); cheered = 1 }
         } footer: {
             Primary(label: "Say hi", action: finish)

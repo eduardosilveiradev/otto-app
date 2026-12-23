@@ -118,15 +118,15 @@ struct SearchResults: View {
                 .padding(.bottom, bottomInset)
             } else {
                 ScrollView {
-                    LazyVStack(spacing: 14) {
+                    LazyVStack(spacing: 8) {
                         // Where the older ones go: above the rest.
                         if loading { searchingOlder } else if failed { couldntLoad }
                         else if let reach {
                             Text("From your newest \(reach) messages. Search doesn’t reach further back yet.")
-                                .font(size: 13, relativeTo: .footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                                .font(size: 14, relativeTo: .subheadline).foregroundStyle(Color.quietInk).multilineTextAlignment(.center).padding(.bottom, 8)
                         } else if full {
                             Text("These are the newest matches. Add a word to find older ones.")
-                                .font(size: 13, relativeTo: .footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                                .font(size: 14, relativeTo: .subheadline).foregroundStyle(Color.quietInk).multilineTextAlignment(.center).padding(.bottom, 8)
                         }
                         ForEach(hits) { m in
                             SearchHit(message: m, query: query, who: who(m)) { open(m) }
@@ -148,26 +148,27 @@ struct SearchResults: View {
             ProgressView()
             Text("Searching older messages…")
         }
-        .font(size: 13, relativeTo: .footnote)
-        .foregroundStyle(.secondary)
+        .font(size: 14, relativeTo: .subheadline)
+        .foregroundStyle(Color.quietInk)
         .accessibilityElement(children: .combine)
     }
 
     /// The app's "Couldn't load · Retry", saying what didn't load.
     private var couldntLoad: some View {
         Button(action: retry) {
-            (Text("Couldn’t load older messages\u{00A0}· ").foregroundStyle(.secondary) + Text("Try again").foregroundStyle(Color.actionInk))
+            (Text("Couldn’t load older messages. ").foregroundStyle(Color.quietInk) + Text("Try again").fontWeight(.semibold).foregroundStyle(Color.actionInk))
                 .multilineTextAlignment(.center)
                 .hitSlop()
         }
         .buttonStyle(.plain)
-        .font(size: 13, relativeTo: .footnote)
+        .font(size: 14, relativeTo: .subheadline)
         .padding(.horizontal, 16)
         .accessibilityLabel("Couldn’t load older messages. Retry")
     }
 }
 
-/// One result: the message's bubble with each match bold on yellow, its date above it.
+/// One result: who said it and when, then its words with each match lit up. Not a bubble: these are pieces of the
+/// conversation out of their order, and a page of bubbles read as the conversation itself.
 private struct SearchHit: View {
     let message: Message
     let query: String
@@ -180,9 +181,9 @@ private struct SearchHit: View {
         var a = AttributedString(shown)
         for r in ThreadSearch.ranges(of: query, in: shown) {
             guard let lit = Range(r, in: a) else { continue }
-            // Black on yellow reads on both bubbles in both appearances; bold keeps it from resting on colour alone.
-            a[lit].backgroundColor = .yellow
-            a[lit].foregroundColor = .black
+            // Your bubble's orange with its own ink, in both appearances; bold keeps it from resting on colour alone.
+            a[lit].backgroundColor = .mine
+            a[lit].foregroundColor = .onMine
             a[lit].inlinePresentationIntent = .stronglyEmphasized
         }
         return a
@@ -190,25 +191,25 @@ private struct SearchHit: View {
 
     var body: some View {
         Button(action: open) {
-            VStack(alignment: mine ? .trailing : .leading, spacing: 4) {
-                Text(messageWhen(message.date))
-                    .font(size: 11, relativeTo: .caption2)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 4)
-                Text(text)
-                    .font(.body.leading(.tight))
-                    .lineLimit(8)
-                    .multilineTextAlignment(.leading)
-                    .foregroundStyle(mine ? .white : .primary)
-                    .padding(.horizontal, 14).padding(.vertical, 9.5)
-                    .background(BubbleShape(mine: mine, tail: true).fill(mine ? .outgoingBubble : .incomingBubble))
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(who).font(size: 15, weight: .semibold, relativeTo: .subheadline)
+                    Spacer(minLength: 0)
+                    Text(messageWhen(message.date)).font(size: 14, relativeTo: .subheadline).foregroundStyle(Color.quietInk)
+                }
+                Text(text).font(size: 16, relativeTo: .callout).lineLimit(4).multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
-            .padding(mine ? .leading : .trailing, 89)
+            .foregroundStyle(.primary)
+            .padding(14)
+            .background(Color.panel, in: .rect(cornerRadius: 18, style: .continuous))
             .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.press)
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isButton)
         .accessibilityLabel("\(who), \(message.date.formatted(date: .long, time: .shortened)): \(message.draft?.body ?? message.text)")
         .accessibilityHint("Shows it in the conversation")
+        .accessibilityAction(.default, open)
     }
 }

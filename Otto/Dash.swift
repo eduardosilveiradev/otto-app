@@ -212,14 +212,13 @@ struct Loaded<T: Decodable, Content: View>: View {
                         if stale {
                             HStack(spacing: 8) {
                                 Text("\(why.stale) This is from \(loadedAt.formatted(date: Calendar.current.isDateInToday(loadedAt) ? .omitted : .abbreviated, time: .shortened)).")
-                                    .font(.footnote).foregroundStyle(.secondary)
+                                    .font(.subheadline)
                                     .frame(maxWidth: .infinity, alignment: .leading)
-                                Button("Try again") { Task { await load() } }.font(.footnote.weight(.semibold))
+                                Button("Try again") { Task { await load() } }.font(.subheadline.weight(.semibold)).quietButton()
                             }
-                            .padding(.horizontal, 14).padding(.vertical, 10)
+                            .padding(.leading, 16).padding(.trailing, 10).padding(.vertical, 10)
                             // Solid, not glass: rows scrolled under it would read through its words.
-                            .background(Color(.tertiarySystemGroupedBackground), in: .rect(cornerRadius: 17, style: .continuous))
-                            .overlay { RoundedRectangle(cornerRadius: 17, style: .continuous).strokeBorder(Color(.separator), lineWidth: 0.5) }
+                            .background(Color.card, in: .rect(cornerRadius: 24, style: .continuous))
                             .padding(.horizontal, 16).padding(.bottom, 8)
                             .transition(.opacity)
                         }
@@ -233,13 +232,13 @@ struct Loaded<T: Decodable, Content: View>: View {
                     Text(why.detail)
                 } actions: {
                     // Sample data has no Mac to try again: the line above says what the page needs.
-                    if !(store.backend is MockBackend) { Button("Try again") { failed = false; Task { await load() } } }
+                    if !(store.backend is MockBackend) { Button("Try again") { failed = false; Task { await load() } }.quietButton() }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color(.systemGroupedBackground))
+                .background(Color.ground)
             } else {
-                // The grouped grey the list lands on, so light mode doesn't flash white first.
-                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity).background(Color(.systemGroupedBackground))
+                // The colour the page lands on, so nothing flashes first.
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.ground)
             }
         }
         .task(id: query) { await load() }
@@ -295,24 +294,24 @@ extension View {
         overlay {
             if empty {
                 ContentUnavailableView(title, systemImage: systemImage, description: description.map(Text.init))
-                    .background(Color(.systemGroupedBackground))   // the list's own grey, not white, in light mode
+                    .background(Color.ground)   // the page's own colour
             }
         }
     }
 }
 
 extension View {
-    /// Behind a sheet's bottom bar: the sheet's grey, eased in over the 36pt above it, so rows scrolled under
+    /// Behind a sheet's bottom bar: the sheet's own colour, eased in over the 36pt above it, so rows scrolled under
     /// dissolve instead of reading through the buttons (the thread's treatment; a short straight ramp cut a line in half).
     /// `fade`: how much of the ramp shows, 0 to 1. Nothing under the bar, nothing to dissolve: at 0 the last row stays whole.
     func bottomBarFade(_ fade: Double = 1) -> some View {
         background {
             VStack(spacing: 0) {
-                LinearGradient(stops: [(0.0, 0.0), (0.1, 0.18), (0.32, 0.38), (0.6, 0.55), (0.85, 0.72), (0.97, 0.88), (1.0, 1.0)].map { .init(color: Color(.systemGroupedBackground).opacity($0.0), location: $0.1) },
+                LinearGradient(stops: [(0.0, 0.0), (0.1, 0.18), (0.32, 0.38), (0.6, 0.55), (0.85, 0.72), (0.97, 0.88), (1.0, 1.0)].map { .init(color: Color.ground.opacity($0.0), location: $0.1) },
                                startPoint: .top, endPoint: .bottom)
                     .frame(height: 36)
                     .opacity(fade)
-                Color(.systemGroupedBackground)
+                Color.ground
             }
             .padding(.top, -36)
             .ignoresSafeArea(edges: .bottom)
@@ -381,36 +380,21 @@ enum ECB {
     }
 }
 
-/// A grey rounded square with a symbol, the way the contact card draws its rows.
-struct RowIcon: View {
-    let symbol: String
-    var tint: Color = .secondary
-    var body: some View {
-        Image(systemName: symbol)
-            .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(tint)
-            .frame(width: 26, height: 26)
-            .background(Color(.tertiarySystemFill), in: .rect(cornerRadius: 7, style: .continuous))
-    }
-}
-
 /// A small capsule label: "Open", "never recalled", "down".
 struct Pill: View {
     let text: String
     var tint: Color = .secondary
-    @Environment(\.colorScheme) private var scheme
     var body: some View {
-        // Tangerine is the "needs you" mark: a dot and a word, never a tinted capsule.
+        // Orange is the "needs you" mark: a dot and a word, never a tinted capsule.
         if tint == .orange { NeedsMark(text: text) } else { capsule }
     }
 
     private var capsule: some View {
         Text(text.prefix(1).uppercased() + text.dropFirst())   // one case for every badge: "Running", "Live"
-            .font(.caption.weight(.medium))
-            // Any tint as small text: as is in dark mode, 40% toward black in light, so green, red and
-            // orange all clear 4.5:1 on their pale capsule.
-            .foregroundStyle(tint == .secondary ? Color.secondary : scheme == .dark ? tint : tint.mix(with: .black, by: 0.4))
-            .padding(.horizontal, 8).padding(.vertical, 3)
-            .background(tint == .secondary ? Color(.tertiarySystemFill) : tint.opacity(0.15), in: .capsule)
+            .font(size: 13, weight: .medium, relativeTo: .footnote)
+            .foregroundStyle(tint == .secondary ? Color.quietInk : tint == .red ? .redInk : tint == .green ? .greenInk : tint)
+            .padding(.horizontal, 9).padding(.vertical, 4)
+            .background(tint == .red ? Color.redTint : tint == .green ? .greenTint : .raised, in: .capsule)
+            .fixedSize()
     }
 }

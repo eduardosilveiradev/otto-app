@@ -16,15 +16,14 @@ struct OTPChip: View {
     var body: some View {
         if let otp = message.otp {
             Button { store.otpDrawer = message } label: {
-                HStack(spacing: 10) {
-                    GlyphDisc(symbol: "key.fill")
+                HStack(spacing: 12) {
+                    GlyphTile(symbol: "key.fill", size: 40)
                     Text(String(repeating: "•", count: otp.code.count))
                         .font(size: 17, weight: .semibold, design: .rounded, relativeTo: .headline).foregroundStyle(.primary)
                     Spacer(minLength: 4)
-                    Text("Show").font(size: 15, relativeTo: .subheadline).foregroundStyle(Color.actionInk)
+                    Text("Show").font(size: 15, weight: .semibold, relativeTo: .subheadline).foregroundStyle(Color.actionInk)
                 }
-                .padding(10)
-                .background(Color.chip, in: .rect(cornerRadius: 8, style: .continuous))   // concentric: 14pt in from the bubble's 19
+                .chipBox()
             }
             .buttonStyle(.press)
             .accessibilityLabel("Verification code\(otp.sender.map { " from \($0)" } ?? ""). Show")
@@ -40,12 +39,13 @@ struct OTPDrawer: View {
     @State private var shown = false
     @State private var copied = false
     /// Fits what's in it, so a large text size grows the drawer instead of clipping the button.
-    @State private var height: CGFloat = 250
+    @State private var height: CGFloat = 260
 
     var body: some View {
         VStack(spacing: 20) {
             Text(otp.sender.map { "Code from \($0)" } ?? "Verification code")
-                .font(.headline)
+                .font(size: 22, weight: .semibold, relativeTo: .title2)
+                .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: tiles > 6 ? 6 : 8) {
                 ForEach(Array(otp.code.enumerated()), id: \.offset) { i, ch in tile(ch, at: i) }
             }
@@ -57,13 +57,13 @@ struct OTPDrawer: View {
                     .contentTransition(.symbolEffect(.replace))
                     .frame(maxWidth: .infinity, minHeight: 30)
             }
-            .buttonStyle(.borderedProminent)
+            .mainButton()
             .controlSize(.large)
             .sensoryFeedback(.success, trigger: copied)
         }
         .padding(.horizontal, 20)
-        .padding(.top, 24)
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = max(250, $0 + 24) }
+        .padding(.top, 32)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = max(260, $0 + 24) }
         .presentationDetents([.height(height)])
         .presentationDragIndicator(.visible)
         .onAppear { shown = true }
@@ -73,13 +73,11 @@ struct OTPDrawer: View {
     private var tiles: Int { otp.code.count }
 
     private func tile(_ ch: Character, at i: Int) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
         return Text(String(ch))
-            .font(.system(size: tiles > 6 ? 28 : 34, weight: .semibold, design: .rounded).monospacedDigit())
-            .frame(maxWidth: 52, minHeight: 64)
-            .frame(maxWidth: .infinity)
-            .background(Color(.secondarySystemBackground), in: shape)
-            .overlay(shape.strokeBorder(Color.primary.opacity(0.06)))
+            .font(.system(size: tiles > 6 ? 30 : 38, weight: .semibold).monospacedDigit())
+            .frame(maxWidth: .infinity, minHeight: 76)
+            .background(Color.panel, in: shape)
             // Each tile settles in a beat after the one before it.
             .opacity(shown ? 1 : 0)
             .offset(y: shown ? 0 : 10)

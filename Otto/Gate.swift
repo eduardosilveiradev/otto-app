@@ -179,27 +179,11 @@ struct GateBanner: View {
 
     var body: some View {
         Button(action: open) {
-            HStack(spacing: 10) {
-                Image(systemName: "airplane.departure")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .frame(width: 28, height: 28)
-                    .background(Color(.tertiarySystemFill), in: .circle)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(card.gate.map { "\(card.flightLabel) · Gate \($0)" } ?? card.flightLabel)
-                        .font(.subheadline.weight(.semibold))
-                    Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                }
-                Spacer(minLength: 8)
+            BannerRow(symbol: "airplane.departure", title: card.gate.map { "\(card.flightLabel), gate \($0)" } ?? card.flightLabel, line: subtitle) {
                 if let d = card.departure {
-                    TimelineView(.periodic(from: .now, by: 30)) { tl in
-                        Text(Self.countdown(to: d, from: tl.date))
-                    }
-                    .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                    TimelineView(.periodic(from: .now, by: 30)) { tl in Text(Self.countdown(to: d, from: tl.date)) }
                 }
             }
-            .padding(.leading, 8).padding(.trailing, 14).padding(.vertical, 8)
-            .glassEffect(.regular.interactive(), in: .capsule)
         }
         .tint(.primary)
         .padding(.horizontal, 16)
@@ -210,7 +194,7 @@ struct GateBanner: View {
         let route = [card.from, card.to].compactMap { $0 }.joined(separator: " → ")
         // Short enough that "was 08:45", the reason for the line, never truncates.
         let time = card.departsEst.map { "\($0), was \(card.departs)" } ?? "departs \(card.departs)"
-        return route.isEmpty ? time : "\(route) · \(time)"
+        return route.isEmpty ? time : "\(route), \(time)"
     }
 
     static func countdown(to d: Date, from now: Date) -> String {
@@ -242,28 +226,18 @@ struct GateStatus: Equatable {
 
     var fill: Color {
         switch tone {
-        case .ok: Color(light: 0xE7F9F3, dark: 0x12271F)
-        case .late: Color(light: 0xFDEFE2, dark: 0x2C1E10)
-        case .bad: Color(light: 0xFDE8E8, dark: 0x2E1414)
-        case .quiet: Color(light: 0xF0F0F2, dark: 0x26262A)
+        case .ok: .greenTint
+        case .late, .quiet: .raised
+        case .bad: .redTint
         }
     }
     var ink: Color {
         switch tone {
-        case .ok: Color(light: 0x216E55, dark: 0x72D6B0)
-        case .late: Color(light: 0xC56511, dark: 0xF2A764)
-        case .bad: Color(light: 0xB42318, dark: 0xF97066)
-        case .quiet: Color(light: 0x6B6B73, dark: 0xA1A1AA)
+        case .ok: .greenInk
+        case .late: .ottoInk
+        case .bad: .redInk
+        case .quiet: .quietInk
         }
-    }
-}
-
-private extension Color {
-    init(light: UInt32, dark: UInt32) {
-        func ui(_ v: UInt32) -> UIColor {
-            UIColor(red: CGFloat(v >> 16 & 0xFF) / 255, green: CGFloat(v >> 8 & 0xFF) / 255, blue: CGFloat(v & 0xFF) / 255, alpha: 1)
-        }
-        self.init(uiColor: UIColor { $0.userInterfaceStyle == .dark ? ui(dark) : ui(light) })
     }
 }
 
@@ -275,31 +249,43 @@ struct GateSheet: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 20) {
+            VStack(alignment: .leading, spacing: 24) {
                 if let card = watch.card {
+                    // What you'd open it for: where to go and by when.
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(card.gate.map { "Gate \($0)" } ?? card.flightLabel).font(size: 48, weight: .semibold, relativeTo: .largeTitle).tracking(-1.4)
+                            .contentTransition(.numericText()).accessibilityAddTraits(.isHeader)
+                        if let time = card.departsEst ?? card.departs {
+                            Text(card.toCity.map { "Leaves for \($0) at \(time)" } ?? "Leaves at \(time)").font(size: 20, relativeTo: .title3).foregroundStyle(Color.quietInk)
+                        }
+                    }
                     BoardingPass(card: card, watch: watch, showPass: $showPass)
                     if !card.notes.isEmpty {
-                        VStack(alignment: .leading, spacing: 6) {
+                        VStack(alignment: .leading, spacing: 10) {
                             ForEach(card.notes, id: \.self) { n in
-                                Label(n, systemImage: "exclamationmark.triangle.fill")
-                                    .font(.footnote).foregroundStyle(Color.ottoInk)
+                                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                                    Image(systemName: "exclamationmark.circle").foregroundStyle(Color.ottoInk).accessibilityHidden(true)
+                                    Text(n)
+                                }
                             }
                         }
-                        .frame(maxWidth: 340, alignment: .leading)
+                        .panelBox(18)
                     }
                     if let at = watch.fetchedAt {
                         Group {
                             if Date.now.timeIntervalSince(at) < 60 { Text("Checked just now") }
                             else { Text("Checked \(at, format: .relative(presentation: .named))") }
                         }
-                        .font(.caption).foregroundStyle(.tertiary)
+                        .font(.subheadline).foregroundStyle(Color.quietInk)
                     }
                 }
             }
-            .padding(.top, 28).padding(.horizontal, 16).padding(.bottom, 24)
+            .frame(maxWidth: 440, alignment: .leading)
+            .padding(.top, 36).padding(.horizontal, 20).padding(.bottom, 24)
             .frame(maxWidth: .infinity)
         }
-        .background(Color(.systemGroupedBackground))
+        .tint(.primary)
+        .presentationBackground(Color.ground)
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
         .fullScreenCover(isPresented: $showPass) { PassView(watch: watch) }
@@ -331,17 +317,14 @@ struct BoardingPass: View {
             perforation
             bottom
         }
-        .frame(maxWidth: 340)
-        // A printed pass, like Wallet's: four cells across 340pt hold their words up to this size.
+        .frame(maxWidth: .infinity)
+        // A printed pass, like Wallet's: four cells across a phone hold their words up to this size.
         // The banner over the chat, and VoiceOver, carry the larger sizes.
         .dynamicTypeSize(...DynamicTypeSize.xLarge)
         .background {
             let shape = TicketShape(notchY: topHeight + 12)
-            shape.cutFill(Color(.secondarySystemGroupedBackground))
-                .overlay { Grain().opacity(scheme == .dark ? 0.07 : 0.05).clipShape(shape) }
-                .overlay { shape.stroke(Color.primary.opacity(0.06), lineWidth: 1) }
-                .shadow(color: .black.opacity(0.06), radius: 16, y: 8)
-                .shadow(color: .black.opacity(0.04), radius: 1.5, y: 1)
+            shape.cutFill(Color.card)
+                .overlay { Grain().opacity(scheme == .dark ? 0.06 : 0.04).clipShape(shape) }
         }
         .photosPicker(isPresented: $picking, selection: $item, matching: .images)
         .onChange(of: item) {
@@ -365,17 +348,16 @@ struct BoardingPass: View {
     private var top: some View {
         VStack(spacing: 16) {
             HStack(spacing: 12) {
-                Text("\(card.flightLabel) · \(Self.day(card.date))")
-                    .font(size: 12, relativeTo: .caption).foregroundStyle(.secondary).lineLimit(1)
+                Text("\(card.flightLabel), \(Self.day(card.date))")
+                    .font(size: 15, weight: .medium, relativeTo: .subheadline).lineLimit(1)
                 Spacer(minLength: 0)
                 Group {
                     if status.tone == .late { NeedsMark(text: status.label) } else {
                         Text(status.label)
-                            .font(size: 11, weight: .medium, relativeTo: .caption2)
-                            .padding(.horizontal, 6).frame(minHeight: 18)
+                            .font(size: 13, weight: .medium, relativeTo: .footnote)
+                            .padding(.horizontal, 9).frame(minHeight: 24)
                             .foregroundStyle(status.ink)
                             .background(status.fill, in: .capsule)
-                            .overlay { Capsule().strokeBorder(status.ink.opacity(0.14), lineWidth: 1) }
                     }
                 }
                     .id(status.label)
@@ -393,13 +375,13 @@ struct BoardingPass: View {
 
     private func end(code: String?, city: String?, time: String?, leading: Bool) -> some View {
         VStack(alignment: leading ? .leading : .trailing, spacing: 0) {
-            Text(code ?? "—").font(size: 40, weight: .medium, relativeTo: .largeTitle).frame(minHeight: 48)
-            Text(city ?? " ").font(size: 12, relativeTo: .caption).foregroundStyle(.secondary).lineLimit(1)
+            Text(code ?? "—").font(size: 44, weight: .semibold, relativeTo: .largeTitle).tracking(-1).frame(minHeight: 52)
+            Text(city ?? " ").font(size: 14, relativeTo: .subheadline).foregroundStyle(Color.quietInk).lineLimit(1)
             if let time {
                 Text(time)
-                    .monospacedDigit().font(size: 13, relativeTo: .footnote)
+                    .monospacedDigit().font(size: 17, weight: .semibold, relativeTo: .headline)
                     .contentTransition(.numericText())
-                    .animation(.spring(response: 0.5, dampingFraction: 0.62), value: time)
+                    .animation(.spring(duration: 0.45, bounce: 0.15), value: time)
                     .padding(.top, 8)
             }
         }
@@ -416,7 +398,7 @@ struct BoardingPass: View {
                 Circle().strokeBorder(Color.secondary.opacity(0.7), lineWidth: 1.5).frame(width: 6, height: 6)
             }
             if let m = card.durationMinutes {
-                Text("\(m / 60)h \(m % 60)m").font(size: 12, relativeTo: .caption).foregroundStyle(.secondary)
+                Text("\(m / 60)h \(m % 60)m").font(size: 14, relativeTo: .subheadline).foregroundStyle(Color.quietInk)
             }
         }
         .frame(maxWidth: .infinity)
@@ -442,20 +424,15 @@ struct BoardingPass: View {
                 cell("Seat", card.seat)
                 cell("Class", card.cabin)
             }
-            LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: Color.primary.opacity(0.08), location: 0.2),
-                                   .init(color: Color.primary.opacity(0.08), location: 0.8), .init(color: .clear, location: 1)],
-                           startPoint: .leading, endPoint: .trailing)
-                .frame(height: 1)
             HStack(spacing: 12) {
                 Text(card.carrier)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(Color(light: 0x222A54, dark: 0xD8E8F3))
-                    .frame(width: 32, height: 32)
-                    .background(Color(light: 0xD8E8F3, dark: 0x2C3352), in: .circle)
+                    .font(.system(size: 14, weight: .semibold))
+                    .frame(width: 36, height: 36)
+                    .background(Color.raised, in: .rect(cornerRadius: 11, style: .continuous))
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(card.booking.map { "Booking \($0)" } ?? card.flightLabel).font(size: 13, relativeTo: .footnote).lineLimit(1)
+                    Text(card.booking.map { "Booking \($0)" } ?? card.flightLabel).font(size: 15, weight: .medium, relativeTo: .subheadline).lineLimit(1)
                     Text(watch.pass == nil ? "No pass saved" : "Pass saved on this phone")
-                        .font(size: 12, relativeTo: .caption).foregroundStyle(.secondary).lineLimit(1)
+                        .font(size: 13, relativeTo: .footnote).foregroundStyle(Color.quietInk).lineLimit(1)
                 }
                 Spacer(minLength: 0)
                 cta
@@ -466,11 +443,11 @@ struct BoardingPass: View {
 
     private func cell(_ title: String, _ value: String?) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(title).font(size: 12, relativeTo: .caption).foregroundStyle(.secondary)
+            Text(title).font(size: 13, relativeTo: .footnote).foregroundStyle(Color.quietInk).lineLimit(1).minimumScaleFactor(0.8)
             Text(value ?? "—")
-                .monospacedDigit().font(size: 13, relativeTo: .footnote).lineLimit(1)
+                .monospacedDigit().font(size: 17, weight: .semibold, relativeTo: .headline).lineLimit(1).minimumScaleFactor(0.6)
                 .contentTransition(.numericText())
-                .animation(.spring(response: 0.5, dampingFraction: 0.62), value: value)
+                .animation(.spring(duration: 0.45, bounce: 0.15), value: value)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -498,13 +475,12 @@ struct BoardingPass: View {
                     .id(label)
                     .transition(.blurReplace)
             }
-            .font(size: 13, weight: .medium, relativeTo: .footnote)
+            .font(size: 15, weight: .semibold, relativeTo: .subheadline)
             .lineLimit(1)
-            .padding(.leading, action == .add ? 12 : 10).padding(.trailing, 12)
-            .frame(minHeight: 36)
-            .foregroundStyle(action == .show ? Color.primary : Color.white)
-            .background(action == .show ? Color(uiColor: .label).opacity(scheme == .dark ? 0.07 : 0.04) : Color.blue, in: .capsule)
-            .shadow(color: .black.opacity(action == .show ? 0 : (scheme == .dark ? 0.4 : 0.2)), radius: 1, y: 1)
+            .padding(.leading, action == .add ? 14 : 12).padding(.trailing, 14)
+            .frame(minHeight: 40)
+            .foregroundStyle(Color.onMain)
+            .background(Color.main, in: .capsule)
             .animation(.spring(response: 0.3, dampingFraction: 0.85), value: action)
         }
         .buttonStyle(.press)
@@ -576,7 +552,7 @@ private struct Spinner: View {
     var body: some View {
         Circle()
             .trim(from: 0.1, to: 1)
-            .stroke(AngularGradient(colors: [.clear, .primary], center: .center), style: StrokeStyle(lineWidth: 2, lineCap: .round))
+            .stroke(AngularGradient(colors: [.clear, .onMain], center: .center), style: StrokeStyle(lineWidth: 2, lineCap: .round))
             .frame(width: 13, height: 13)
             .rotationEffect(.degrees(spin && !still ? 360 : 0))
             .opacity(spin && still ? 0.35 : 1)

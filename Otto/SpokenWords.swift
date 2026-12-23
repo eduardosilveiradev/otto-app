@@ -83,7 +83,7 @@ struct SpokenWordsView: View {
     @State private var place = ScrollPosition(edge: .top)
     @State private var reading = false
     private static let lines: CGFloat = 5
-    private static let top: CGFloat = 10
+    private static let top: CGFloat = 14
 
     var body: some View {
         let height = min(max(tall, line), line * Self.lines)
@@ -122,7 +122,7 @@ struct SpokenWordsView: View {
                 Color.black
             }
         }
-        .padding(.horizontal, 14).padding(.top, Self.top)
+        .padding(.leading, 4).padding(.trailing, 18).padding(.top, Self.top)
         // Opens from nothing with the field, and cut to what's open so far: the first words would be over the time.
         .frame(height: row, alignment: .top)
         .clipped()

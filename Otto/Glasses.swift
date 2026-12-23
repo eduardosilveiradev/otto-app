@@ -107,39 +107,43 @@ struct GlassesScreen: View {
     @AppStorage("glassesReceiver") private var receiver = ""
 
     var body: some View {
-        List {
+        PageScroll(spacing: 24) {
             // No black box before there's a camera to show: the connect button leads until then.
-            if g.session != nil || g.frame != nil { Section {
-                ZStack {
-                    Color.black
-                    if let f = g.frame { Image(uiImage: f).resizable().scaledToFit() }
-                    else if g.session != nil { ProgressView().tint(.white) }
+            if g.session != nil || g.frame != nil {
+                VStack(alignment: .leading, spacing: 10) {
+                    ZStack {
+                        Color.black
+                        if let f = g.frame { Image(uiImage: f).resizable().scaledToFit() }
+                        else if g.session != nil { ProgressView().tint(.white) }
+                    }
+                    .aspectRatio(9 / 16, contentMode: .fit)
+                    .clipShape(.rect(cornerRadius: 24, style: .continuous))
+                    if g.stream == .streaming { Text(receiver.isEmpty ? "Preview only" : "\(g.sent) frames sent").foregroundStyle(Color.quietInk) }
                 }
-                .aspectRatio(9 / 16, contentMode: .fit)
-                .clipShape(.rect(cornerRadius: 12, style: .continuous))
-                .listRowInsets(EdgeInsets())
-            } footer: {
-                if g.stream == .streaming { Text(receiver.isEmpty ? "Preview only" : "\(g.sent) frames sent") }
-            } }
-            Section {
+            } else {
+                Image(systemName: "eyeglasses").font(.system(size: 84, weight: .light))
+                    .frame(maxWidth: .infinity, minHeight: 200).background(Color.panel, in: .rect(cornerRadius: 24, style: .continuous))
+                    .accessibilityHidden(true)
+            }
+            Group {
                 if g.registration != .registered {
-                    Button("Connect glasses") { Task { await g.register() } }
+                    Button { Task { await g.register() } } label: { Text("Connect glasses").frame(maxWidth: .infinity) }.mainButton()
                         .disabled(g.registration == .registering)
                 } else if g.session == nil {
-                    Button("Start streaming") { Task { await g.start() } }
+                    Button { Task { await g.start() } } label: { Text("Start streaming").frame(maxWidth: .infinity) }.mainButton()
                 } else {
-                    Button("Stop", role: .destructive) { g.stop() }
+                    Button(role: .destructive) { g.stop() } label: { Text("Stop").frame(maxWidth: .infinity) }.quietButton(ink: .redInk)
                 }
             }
-            Section {
+            .font(.headline).controlSize(.large)
+            if let e = g.error { Text(e).foregroundStyle(Color.redInk) }
+            Part("Send frames to") {
                 TextField("http://your-mac.local:8787", text: $receiver)
                     .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
-            } header: { Text("Send frames to") } footer: {
-                Text("The Mac’s receiver. Empty keeps it on the phone.")
+                    .panelBox()
+                Text("The Mac’s receiver. Empty keeps it on the phone.").font(.subheadline).foregroundStyle(Color.quietInk)
             }
-            if let e = g.error { Section { Text(e).foregroundStyle(.secondary) } }
         }
-        .navigationTitle("Glasses")
-        .navigationBarTitleDisplayMode(.inline)
+        .pageTitle("Glasses")
     }
 }

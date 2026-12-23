@@ -306,7 +306,7 @@ struct LaunchOverlay: View {
         let size = plan.seated?.sx ?? 60
 
         ZStack(alignment: .topLeading) {
-            Color(.systemBackground).opacity(cover)
+            Color.ground.opacity(cover)
             // Each line's letters are drawn, not laid out as views, so the line is one element and is never read letter by letter.
             Canvas { ctx, _ in
                 for k in plan.w.indices {

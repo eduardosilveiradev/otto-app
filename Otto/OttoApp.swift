@@ -201,10 +201,10 @@ private struct Connecting: View {
     var body: some View {
         VStack(spacing: 14) {
             MorphingOrb(state: .connecting, size: .px64, displaySize: 96)
-            Text("Connecting…").font(.footnote).foregroundStyle(.secondary)
+            Text("Connecting…").font(.subheadline).foregroundStyle(Color.quietInk)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(.systemBackground))
+        .background(Color.ground)
     }
 }
 
@@ -1471,7 +1471,7 @@ final class OttoStore {
     /// the fact that the server has it after all.
     /// Back in front: a socket iOS froze in the background looks alive but dropped what was sent into it
     /// (a tapback, an edit, a reply), and no reconnect means no catch-up. One history read fills it in.
-    func resync(probe: Bool = true) { Task { if probe { await backend.probe() }; await catchUp(notify: false) }; Task { await syncApprovals() }; Task { await syncArriving(); await syncSpending() }; Task { await rereadPins() } }
+    func resync(probe: Bool = true) { Task { if probe { await backend.probe() }; await catchUp(notify: false) }; Task { await syncApprovals() }; Task { await syncArriving(); await syncSpending() }; Task { await rereadPins() }; Task { await refreshBrief() } }
 
     /// Otto deleted these (a live "delete" frame, or history on reconnect): out of the thread and the
     /// saved copy, with what pointed at them. An id that isn't here changes nothing.

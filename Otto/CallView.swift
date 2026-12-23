@@ -181,79 +181,56 @@ struct CallView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var call = CallManager()
     @State private var transcript = false
-    /// Reduce Motion: the face keeps its size and the glow its idle level; the caption and the timer say the call is live.
+    /// Reduce Motion: the face keeps its size; the title and the timer say the call is live.
     @Environment(\.accessibilityReduceMotion) private var still
 
     var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()   // plain black: nothing glows behind the face
-
-            // The same glow as a recording voice note, rising from the screen's edge with either voice.
-            Color.clear
-                .voiceGlow(type: .mobile, levelProvider: { [call, still] in still ? 0 : Double(min(1, call.anyLevel * 4)) },
-                           active: call.phase == .live, theme: .dark, cornerRadius: 55, options: {
-                               var o = VoiceGlowOptions()
-                               o.sensitivity = 10; o.attack = 0.12; o.release = 0.5; o.idle = 0.4
-                               o.brightness = 1.4; o.saturation = 1.5
-                               return o
-                           }())
-                .ignoresSafeArea()
-                .allowsHitTesting(false)
-
-            VStack(spacing: 0) {
-                Spacer()
-                TimelineView(.animation) { _ in
-                    OttoAvatar(size: 180, thinking: call.phase == .connecting, listening: call.phase == .live)
-                        .scaleEffect(still ? 1 : 1 + CGFloat(min(1, call.level * 4)) * 0.08)   // remote levels are quiet; boost
-                        .animation(.easeOut(duration: 0.12), value: call.level)
-                }
-                .frame(height: 340)
-
-                Text("Otto").font(.largeTitle.weight(.semibold)).foregroundStyle(.white)
-                    .padding(.top, 8)
-                status.font(.headline).foregroundStyle(.white.opacity(0.6)).padding(.top, 4)
-                // What's being said, in words, for a noisy street or ears that didn't catch it: the last line,
-                // and the whole call behind it.
-                if let line = call.hearing ?? call.lines.last {
-                    Button { transcript = true } label: {
-                        Text((line.otto ? "" : "You: ") + line.text)
-                            .font(.subheadline).foregroundStyle(.white.opacity(0.85)).multilineTextAlignment(.center).lineLimit(3)
-                            .padding(.horizontal, 32).padding(.vertical, 10).contentShape(.rect)
-                    }
-                    .buttonStyle(.press)
-                    .accessibilityLabel((line.otto ? "Otto said: " : "You said: ") + line.text)
-                    .accessibilityHint("Shows everything said so far")
-                    .transition(.opacity)
-                }
-                if let e = call.error {
-                    Text(e).font(.footnote).foregroundStyle(.white.opacity(0.6)).multilineTextAlignment(.center)   // one status with "call failed"
-                        .padding(.top, 8).padding(.horizontal, 40)
-                }
-                Spacer()
-
-                HStack(spacing: 40) {
-                    if call.error != nil {
-                        // A failed call keeps its screen with the two ways on, as FaceTime does.
-                        RoundButton(symbol: "xmark", fill: .white.opacity(0.18), tint: .white, label: "Close") { dismiss() }
-                        RoundButton(symbol: "phone.fill", fill: .blue, tint: .white, label: "Try again") { call.start() }
-                    } else {
-                        RoundButton(symbol: call.speaker ? "speaker.wave.3.fill" : "speaker.fill",
-                                    fill: call.speaker ? .white : .white.opacity(0.18),
-                                    tint: call.speaker ? .black : .white,
-                                    label: "Speaker") { call.toggleSpeaker() }
-                        RoundButton(symbol: call.muted ? "mic.slash.fill" : "mic.fill",
-                                    fill: call.muted ? .white : .white.opacity(0.18),
-                                    tint: call.muted ? .black : .white,
-                                    label: "Mute") { call.toggleMute() }
-                        RoundButton(symbol: "phone.down.fill", fill: .red, tint: .white, label: "End") {
-                            call.hangUp(); dismiss()
-                        }
-                    }
-                }
-                .animation(.easeOut(duration: 0.2), value: call.error != nil)   // a cross-fade, so Reduce Motion needs nothing else
-                .padding(.bottom, 50)
+        VStack(spacing: 0) {
+            Spacer(minLength: 24)
+            TimelineView(.animation) { _ in
+                OttoAvatar(size: 176, thinking: call.phase == .connecting, listening: call.phase == .live)
+                    .scaleEffect(still ? 1 : 1 + CGFloat(min(1, call.level * 4)) * 0.08)   // remote levels are quiet; boost
+                    .animation(.easeOut(duration: 0.12), value: call.level)
             }
+            VStack(spacing: 4) {
+                Text(title).font(size: 32, weight: .semibold, relativeTo: .largeTitle).tracking(-0.6).contentTransition(.opacity)
+                if call.phase == .live, let start = call.startedAt {
+                    Text(start, style: .timer).font(size: 20, relativeTo: .title3).monospacedDigit().foregroundStyle(Color.quietInk)
+                }
+                if let e = call.error { Text(e).font(size: 17, relativeTo: .body).foregroundStyle(Color.quietInk) }
+            }
+            .multilineTextAlignment(.center).padding(.top, 28).padding(.horizontal, 32)
+            // What's being said, in words, for a noisy street or ears that didn't catch it: the last line,
+            // and the whole call behind it.
+            if let line = call.hearing ?? call.lines.last {
+                Button { transcript = true } label: {
+                    SpokenBubble(mine: !line.otto) { Text(line.text).lineLimit(4) }.contentShape(.rect)
+                }
+                .buttonStyle(.press)
+                .padding(.horizontal, 20).padding(.top, 32)
+                .accessibilityLabel((line.otto ? "Otto said: " : "You said: ") + line.text)
+                .accessibilityHint("Shows everything said so far")
+                .transition(.opacity)
+            }
+            Spacer(minLength: 24)
+
+            CallBar {
+                if call.error != nil {
+                    // A failed call keeps its screen with the two ways on, as FaceTime does.
+                    CallBarButton(symbol: "xmark", label: "Close") { dismiss() }
+                    CallBarButton(symbol: "phone.fill", label: "Try again", on: true) { call.start() }
+                } else {
+                    CallBarButton(symbol: call.speaker ? "speaker.wave.3.fill" : "speaker.fill", label: "Speaker", on: call.speaker) { call.toggleSpeaker() }
+                    CallBarButton(symbol: call.muted ? "mic.slash.fill" : "mic.fill", label: "Mute", on: call.muted) { call.toggleMute() }
+                    CallBarButton(symbol: "phone.down.fill", label: "End call", end: true) { call.hangUp(); dismiss() }
+                }
+            }
+            .animation(.easeOut(duration: 0.2), value: call.error != nil)   // a cross-fade, so Reduce Motion needs nothing else
+            .padding(.horizontal, 20).padding(.bottom, 16)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color.ground.ignoresSafeArea())
+        .environment(\.colorScheme, .dark)
         .onAppear { call.start() }
         .sheet(isPresented: $transcript) { CallTranscript(lines: call.lines + (call.hearing.map { [$0] } ?? []), title: "This call") }
         #if DEBUG
@@ -270,14 +247,11 @@ struct CallView: View {
         .onDisappear { if call.phase != .ended { call.hangUp() } }
     }
 
-    @ViewBuilder private var status: some View {
+    private var title: String {
         switch call.phase {
-        case .idle, .connecting: Text("calling…")
-        case .ended: Text(call.error == nil ? "call ended" : call.dropped ? "call dropped" : "call failed")
-        case .live:
-            if let start = call.startedAt {
-                Text(start, style: .timer).monospacedDigit()
-            }
+        case .idle, .connecting: "Calling Otto"
+        case .live: "Otto"
+        case .ended: call.error == nil ? "Call ended" : call.dropped ? "Call dropped" : "Call failed"
         }
     }
 }
@@ -290,17 +264,15 @@ struct CallTranscript: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 10) {
-                    ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(line.otto ? "Otto" : "You").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
-                            Text(line.text).textSelection(.enabled)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .accessibilityElement(children: .combine)
+                LazyVStack(spacing: 6) {
+                    ForEach(Array(lines.enumerated()), id: \.offset) { i, line in
+                        SpokenBubble(mine: !line.otto) { Text(line.text).textSelection(.enabled) }
+                            .padding(.top, i > 0 && lines[i - 1].otto != line.otto ? 8 : 0)
+                            .accessibilityElement(children: .combine)
+                            .accessibilityLabel((line.otto ? "Otto: " : "You: ") + line.text)
                     }
                 }
-                .padding(20)
+                .padding(16)
             }
             .defaultScrollAnchor(.bottom, for: .initialOffset)   // a long one opens at its end; a short one still starts under the title
             .overlay { if lines.isEmpty { ContentUnavailableView("Nothing was written down", systemImage: "text.bubble", description: Text("The call service sent no transcript for this call.")) } }
@@ -316,24 +288,3 @@ struct CallTranscript: View {
 /// it shows, through the tap's own action, to test the retry where nothing can tap (a headless simulator).
 var labTryAgain = ProcessInfo.processInfo.arguments.contains("-tryAgainOnce")
 #endif
-
-private struct RoundButton: View {
-    let symbol: String
-    let fill: Color
-    let tint: Color
-    let label: String
-    let action: () -> Void
-    var body: some View {
-        VStack(spacing: 8) {
-            Button(action: action) {
-                Image(systemName: symbol).font(.system(size: 28, weight: .semibold))
-                    .frame(width: 76, height: 76)
-                    .background(fill, in: .circle)
-                    .foregroundStyle(tint)
-            }
-            .accessibilityLabel(label)   // what the caption says, not the symbol's name
-            .accessibilityAddTraits(fill == .white ? .isSelected : [])   // a white fill is a toggle that's on
-            Text(label).font(.footnote).foregroundStyle(.white.opacity(0.7)).accessibilityHidden(true)
-        }
-    }
-}

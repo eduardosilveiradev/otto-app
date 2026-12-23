@@ -1668,7 +1668,7 @@ struct TalkView: View {
             if session.ended { TalkTranscript(session: session, again: { Task { await session.start() } }, done: { dismiss() }) }
             else { live }
         }
-        .background(Color.black.ignoresSafeArea())
+        .background(Color.ground.ignoresSafeArea())
         .environment(\.colorScheme, .dark)
         .task { await session.start() }
         .onDisappear { session.end() }
@@ -1684,15 +1684,9 @@ struct TalkView: View {
 
     private var live: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 6) {
-                Text("Otto").font(size: 17, weight: .semibold, relativeTo: .headline)
-                Text(session.started, style: .timer).font(size: 17, relativeTo: .headline).monospacedDigit().foregroundStyle(.secondary)
-            }
-            .accessibilityElement(children: .combine)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            // Over the row, not in it: the row keeps its height as sharing comes and goes.
-            .overlay(alignment: .trailing) { if session.sharing { sees } }
-            .padding(.horizontal, 20).padding(.top, 12)
+            // The row keeps its height as sharing comes and goes.
+            Color.clear.frame(height: 44).overlay(alignment: .trailing) { if session.sharing { sees } }
+                .padding(.horizontal, 20)
 
             Spacer(minLength: 12)
             VStack(spacing: 0) {
@@ -1709,7 +1703,7 @@ struct TalkView: View {
                     if let note = session.shareNote { stopped(note).containerRelativeFrame(.horizontal).frame(height: 0, alignment: .bottom).offset(y: -20) }
                 }
                 .animation(.easeOut(duration: 0.2), value: session.shareNote)
-                .padding(.bottom, 16)
+                .padding(.horizontal, 20).padding(.bottom, 16)
         }
         .onChange(of: session.shareNote) { _, note in if let note { AccessibilityNotification.Announcement(note).post() } }
         // Past the first accessibility size the working state (steps and the page) no longer fits one screen.
@@ -1725,8 +1719,12 @@ struct TalkView: View {
         case .thinking, .working, .starting: (.processing, false)
         default: (.idle, false)
         }
-        let tap = session.tap, muted = session.muted, size: CGFloat = working ? 120 : 220
-        return LeaningRing(state: state, source: .level { muted ? 0 : Double(min(1, (otto ? tap.playing : tap.level) * 8)) }, size: size)
+        let tap = session.tap, muted = session.muted, size: CGFloat = working ? 132 : 236
+        // Otto in the middle of its voice: the ring is whoever is talking, the face is who you're talking to.
+        return ZStack {
+            LeaningRing(state: state, source: .level { muted ? 0 : Double(min(1, (otto ? tap.playing : tap.level) * 8)) }, size: size)
+            OttoAvatar(size: working ? 76 : 136, thinking: phase == .working || phase == .thinking, listening: phase == .hearing || phase == .listening)
+        }
             .frame(width: size, height: size)
             .accessibilityElement(children: .ignore).accessibilityHidden(true)   // the caption under it says the same in words
     }
@@ -1739,29 +1737,38 @@ struct TalkView: View {
             case .noMic:
                 problem("Otto can’t hear you", "Turn on Microphone for Otto in Settings, then come back.") {
                     Button("Open Settings") { if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) } }
-                        .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).controlSize(.large)
+                        .font(.headline).mainButton().controlSize(.large)
                     Button("Type instead") { dismiss() }.tint(.actionInk).frame(minHeight: 44)
                 }
             case .failed:
                 problem("Couldn’t start the microphone", "Something else may be using it.") {
                     Button("Try again") { Task { await session.resume() } }
-                        .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).controlSize(.large)
+                        .font(.headline).mainButton().controlSize(.large)
                 }
             case .paused:
                 problem("Paused", "A call or Siri needed the microphone.") {
                     Button("Carry on") { Task { await session.resume() } }
-                        .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).controlSize(.large)
+                        .font(.headline).mainButton().controlSize(.large)
                 }
             default:
-                Text(label).font(size: 15, relativeTo: .subheadline).foregroundStyle(.secondary)
-                    .contentTransition(.opacity)
-                    .animation(.easeOut(duration: 0.2), value: label)
-                said
+                VStack(spacing: 4) {
+                    Text(label).font(size: working ? 24 : 32, weight: .semibold, relativeTo: .largeTitle).tracking(-0.5)
+                        .lineLimit(1).minimumScaleFactor(0.7)
+                        .contentTransition(.opacity)
+                    HStack(spacing: 8) {
+                        Text(session.started, style: .timer).monospacedDigit()
+                        if let hint { Text(hint).contentTransition(.opacity) }
+                    }
+                    .font(size: 17, relativeTo: .body).foregroundStyle(Color.quietInk)
+                }
+                .animation(.easeOut(duration: 0.2), value: label)
+                .accessibilityElement(children: .combine)
+                said.padding(.top, 14)
             }
         }
         .multilineTextAlignment(.center)
-        .padding(.horizontal, 28)
-        .padding(.top, working ? 12 : 28)
+        .padding(.horizontal, 20)
+        .padding(.top, working ? 12 : 24)
         .frame(maxWidth: 520)
     }
 
@@ -1771,68 +1778,77 @@ struct TalkView: View {
         if session.muted && (phase == .listening || phase == .thinking) { return "Muted" }
         return switch phase {
         case .starting: "Starting"
-        case .hearing: session.cutIn ? "You cut in, so Otto stopped" : "Hearing you"
-        case .speaking: "Otto · talk to cut in"
+        case .hearing: "Hearing you"
+        case .speaking: "Otto is talking"
         case .waiting: "Waiting for you"
         case .thinking: "Thinking"
-        case .working: "Working · talk any time"
+        case .working: "Working"
         default: "Listening"
         }
     }
 
-    @ViewBuilder private var said: some View {
-        let big = Font.Weight.regular
+    /// Beside the clock: that you can talk now, where the title doesn't say so.
+    private var hint: String? {
         switch phase {
-        case .speaking:
-            if let id = session.saying { Lit(text: session.text(id), fraction: session.said).font(size: 20, weight: big, relativeTo: .title3) }
-        case .hearing:
-            if session.cutIn, let cut = session.lines.last(where: \.otto) {
-                Text(Lit.head(session.text(cut.id), cut.cut ?? 0) + "—")
-                    .font(size: 16, relativeTo: .callout).foregroundStyle(.secondary).lineLimit(3)
-            }
-            // Your words as the Mac hears them, the newest in view; the last one is its guess until it settles.
-            if let you = session.lines.last(where: { !$0.otto }), case let words = session.text(you.id), !words.isEmpty {
-                Heard(text: words, settled: session.guessing != you.id).font(size: 20, relativeTo: .title3)
-            } else if !session.cutIn {
-                Text("Otto answers when you pause.").font(size: 20, relativeTo: .title3).foregroundStyle(.secondary)
-            }
-        case .thinking:
-            if let id = session.undelivered {
-                Button { session.retry() } label: {
-                    Text("\(Text("Not delivered · ").foregroundStyle(Color.redInk))\(Text("Try again").foregroundStyle(Color.actionInk))")
-                        .font(size: 17, relativeTo: .body).frame(minHeight: 44)
+        case .hearing where session.cutIn: "You cut in, so Otto stopped"
+        case .speaking: "Talk to cut in"
+        case .working: "Talk any time"
+        default: nil
+        }
+    }
+
+    /// What there's nobody's words for: the screen's own.
+    private func aside(_ text: String) -> some View {
+        Text(text).font(size: 20, relativeTo: .title3).foregroundStyle(Color.quietInk).padding(.horizontal, 12)
+    }
+
+    @ViewBuilder private var said: some View {
+        VStack(spacing: 8) {
+            switch phase {
+            case .speaking:
+                if let id = session.saying { SpokenBubble(mine: false) { Lit(text: session.text(id), fraction: session.said) } }
+            case .hearing:
+                if session.cutIn, let cut = session.lines.last(where: \.otto) {
+                    SpokenBubble(mine: false) { Text(Lit.head(session.text(cut.id), cut.cut ?? 0) + "—").foregroundStyle(Color.quietInk).lineLimit(3) }
                 }
-                .buttonStyle(.press)
-                .id(id)
-            } else if let you = session.lines.last(where: { !$0.otto }) {
-                Text(session.text(you.id)).font(size: 20, relativeTo: .title3).lineLimit(5)
-            }
-        case .working:
-            // Otto's answer to what you last said; until it has one, what you said (its last line answered something older).
-            if let line = session.lines.last, !session.text(line.id).isEmpty {
-                Text(session.text(line.id)).font(size: 20, weight: line.otto ? .semibold : .regular, relativeTo: .title3).lineLimit(4)
-            }
-        case .waiting:
-            Text("Otto needs your OK. Approve it on this iPhone, not by voice.").font(size: 20, relativeTo: .title3).foregroundStyle(.secondary)
-        default:
-            if store.asleep {
-                Text("What you say waits here and goes when your Mac is back.").font(size: 20, relativeTo: .title3).foregroundStyle(.secondary)
-            } else if session.muted {
-                Text("Otto can’t hear you. Unmute to talk.").font(size: 20, relativeTo: .title3).foregroundStyle(.secondary)
-            } else if session.missed {
-                Text("Your Mac didn’t catch that. Say it again.").font(size: 20, relativeTo: .title3).foregroundStyle(.secondary)
-            } else if let otto = session.lines.last(where: \.otto) {
-                Text(session.text(otto.id)).font(size: 20, relativeTo: .title3).lineLimit(5)
-            } else {
-                Text("Talk whenever you like. Talk over Otto to cut in.").font(size: 20, relativeTo: .title3).foregroundStyle(.secondary)
+                // Your words as the Mac hears them, the newest in view; the last one is its guess until it settles.
+                if let you = session.lines.last(where: { !$0.otto }), case let words = session.text(you.id), !words.isEmpty {
+                    SpokenBubble(mine: true) { Heard(text: words, settled: session.guessing != you.id) }
+                } else if !session.cutIn {
+                    aside("Otto answers when you pause.")
+                }
+            case .thinking:
+                if let id = session.undelivered {
+                    Button { session.retry() } label: {
+                        Text("\(Text("Not delivered").foregroundStyle(Color.redInk))  \(Text("Try again").fontWeight(.semibold).foregroundStyle(Color.actionInk))")
+                            .font(size: 17, relativeTo: .body).frame(minHeight: 44)
+                    }
+                    .buttonStyle(.press)
+                    .id(id)
+                } else if let you = session.lines.last(where: { !$0.otto }) {
+                    SpokenBubble(mine: true) { Text(session.text(you.id)).lineLimit(5) }
+                }
+            case .working:
+                // Otto's answer to what you last said; until it has one, what you said (its last line answered something older).
+                if let line = session.lines.last, !session.text(line.id).isEmpty {
+                    SpokenBubble(mine: !line.otto) { Text(session.text(line.id)).lineLimit(4) }
+                }
+            case .waiting: aside("Otto needs your OK. Approve it on this iPhone, not by voice.")
+            default:
+                if store.asleep { aside("What you say waits here and goes when your Mac is back.") }
+                else if session.muted { aside("Otto can’t hear you. Unmute to talk.") }
+                else if session.missed { aside("Your Mac didn’t catch that. Say it again.") }
+                else if let otto = session.lines.last(where: \.otto) { SpokenBubble(mine: false) { Text(session.text(otto.id)).lineLimit(5) } }
+                else { aside("Talk whenever you like. Talk over Otto to cut in.") }
             }
         }
+        .font(size: 17, relativeTo: .body)
     }
 
     private func problem(_ title: String, _ detail: String, @ViewBuilder actions: () -> some View) -> some View {
         VStack(spacing: 10) {
-            Text(title).font(size: 22, weight: .semibold, relativeTo: .title2)
-            Text(detail).font(size: 17, relativeTo: .body).foregroundStyle(.secondary)
+            Text(title).font(size: 28, weight: .semibold, relativeTo: .title).tracking(-0.4)
+            Text(detail).font(size: 20, relativeTo: .title3).foregroundStyle(Color.quietInk)
             VStack(spacing: 8) { actions() }.padding(.top, 14)
         }
     }
@@ -1846,13 +1862,14 @@ struct TalkView: View {
                     let newest = i == min(session.steps.count, 4) - 1
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
                         Text(Duration.seconds(step.at).formatted(.time(pattern: .minuteSecond)))
-                            .font(size: 13, relativeTo: .footnote).monospacedDigit().foregroundStyle(.secondary)
-                        Text(step.text).font(size: 15, relativeTo: .subheadline)
-                            .foregroundStyle(newest ? .primary : .secondary).lineLimit(2)
+                            .font(size: 15, relativeTo: .subheadline).monospacedDigit().foregroundStyle(Color.quietInk)
+                        Text(step.text).font(size: 16, weight: newest ? .medium : .regular, relativeTo: .callout)
+                            .foregroundStyle(newest ? Color.primary : .quietInk).lineLimit(2)
                     }
                     .accessibilityElement(children: .combine)
                 }
             }
+            .panelBox()
             if let b = store.browser { BrowserTileView(browser: b, full: true) }
         }
         .frame(maxWidth: 520, alignment: .leading)
@@ -1867,9 +1884,9 @@ struct TalkView: View {
     private var sees: some View {
         Button { session.stopSharing() } label: {
             Label("Sees your screen", systemImage: "iphone")
-                .font(size: 13, weight: .semibold, relativeTo: .footnote)
-                .padding(.horizontal, 12).frame(height: 30)
-                .background(.white.opacity(0.12), in: .capsule)
+                .font(size: 15, weight: .medium, relativeTo: .subheadline)
+                .padding(.horizontal, 14).frame(height: 34)
+                .background(Color.raised, in: .capsule)
                 .frame(minHeight: 44).contentShape(.rect)
         }
         .buttonStyle(.press)
@@ -1880,9 +1897,9 @@ struct TalkView: View {
     /// Why sharing just stopped, above the controls for a few seconds.
     private func stopped(_ note: String) -> some View {
         Label(note, systemImage: "iphone.slash")
-            .font(size: 13, relativeTo: .footnote).foregroundStyle(.secondary)
-            .padding(.horizontal, 14).padding(.vertical, 8)
-            .background(.white.opacity(0.12), in: .rect(cornerRadius: 16, style: .continuous))
+            .font(size: 15, relativeTo: .subheadline)
+            .padding(.horizontal, 16).padding(.vertical, 10)
+            .background(Color.card, in: .rect(cornerRadius: 20, style: .continuous))
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 20)
             .transition(.opacity)
@@ -1891,28 +1908,23 @@ struct TalkView: View {
     // MARK: Controls
 
     private var controls: some View {
-        HStack(spacing: 40) {
+        CallBar {
             let on = session.mic == .on
-            TalkButton(symbol: session.muted ? "mic.slash.fill" : "mic.fill",
-                       label: on ? (session.muted ? "Unmute" : "Mute") : "Mic off",
-                       fill: session.muted ? .white : .white.opacity(0.16), tint: session.muted ? .black : .white) {
+            CallBarButton(symbol: session.muted ? "mic.slash.fill" : "mic.fill", label: on ? (session.muted ? "Unmute" : "Mute") : "Mic off", on: session.muted) {
                 session.muted.toggle()
             }
             .disabled(!on)
-            .accessibilityAddTraits(session.muted ? .isSelected : [])
             let sharing = session.sharing, can = session.canShare
-            TalkButton(symbol: "iphone", label: sharing ? "Sharing" : can ? "Share screen" : "Can’t share",
-                       fill: sharing ? .white : .white.opacity(0.16), tint: sharing ? .black : .white) {
+            CallBarButton(symbol: "iphone", label: sharing ? "Sharing" : can ? "Share screen" : "Can’t share", on: sharing) {
                 if sharing { session.stopSharing() } else { session.share() }
             }
             .disabled(!sharing && !can)
-            .accessibilityAddTraits(sharing ? .isSelected : [])
             .accessibilityHint(sharing ? "Stops sharing your screen." : can ? "Otto sees your screen while you talk." : "Your Mac can’t see your screen yet.")
-            // The system's own picker over the circle, so a finger opens iOS's sheet with Otto picked.
-            .overlay(alignment: .top) {
+            // The system's own picker over the button, so a finger opens iOS's sheet with Otto picked.
+            .overlay {
                 if !sharing && can && !TalkSession.fakeScreen { BroadcastPicker().frame(width: 64, height: 64).accessibilityHidden(true) }
             }
-            TalkButton(symbol: "xmark", label: "End", fill: .red, tint: .white) { session.end() }
+            CallBarButton(symbol: "phone.down.fill", label: "End", end: true) { session.end() }
         }
     }
 }
@@ -2101,29 +2113,6 @@ private struct BroadcastPicker: UIViewRepresentable {
     @MainActor static func open() { for case let b as UIButton in shown?.subviews ?? [] { b.sendActions(for: .touchUpInside) } }
 }
 
-/// A round control with its name under it, as the Phone app draws them.
-private struct TalkButton: View {
-    let symbol: String
-    let label: String
-    let fill: Color
-    let tint: Color
-    let action: () -> Void
-    @Environment(\.isEnabled) private var enabled
-    var body: some View {
-        Button(action: action) {
-            VStack(spacing: 8) {
-                Image(systemName: symbol).font(.system(size: 22, weight: .semibold))
-                    .frame(width: 64, height: 64)
-                    .background(fill, in: .circle)
-                    .foregroundStyle(tint)
-                Text(label).font(size: 13, relativeTo: .footnote).foregroundStyle(.white.opacity(enabled ? 0.7 : 0.35))
-            }
-        }
-        .buttonStyle(.press)
-        .accessibilityLabel(label)
-    }
-}
-
 /// Your words while you talk: the newest in view (a long turn loses its first words here, never in the transcript),
 /// the last one dimmed while it's still the Mac's guess.
 private struct Heard: View {
@@ -2132,7 +2121,7 @@ private struct Heard: View {
     var body: some View {
         let shown = Self.tail(text)
         let cut = settled ? shown.endIndex : (shown.lastIndex(of: " ").map { shown.index(after: $0) } ?? shown.startIndex)
-        Text("\(Text(shown[..<cut]))\(Text(shown[cut...]).foregroundStyle(.secondary))")
+        Text("\(Text(shown[..<cut]))\(Text(shown[cut...]).foregroundStyle(.white.opacity(0.72)))")
             .lineLimit(4)
             .truncationMode(.head)   // at large type four lines hold less: what goes is the oldest words, never the newest
             .accessibilityLabel("You: \(text)")
@@ -2156,8 +2145,8 @@ private struct Lit: View {
         // A long answer shows from the sentence being said, so the lit words never run past the last line shown.
         let from = Self.sentenceStart(head)
         let said = (from == head.startIndex ? "" : "…") + head[from...]
-        // Half white for what's still to come: dimmer than the said part at a glance, and still 5:1 on black to read.
-        Text("\(Text(said))\(Text(text.dropFirst(head.count)).foregroundStyle(.white.opacity(0.5)))")
+        // Half white for what's still to come: dimmer than the said part at a glance, and still 5:1 on the bubble to read.
+        Text("\(Text(said))\(Text(text.dropFirst(head.count)).foregroundStyle(.white.opacity(0.55)))")
             .lineLimit(6)
             .accessibilityLabel(text)
     }
@@ -2190,41 +2179,40 @@ private struct TalkTranscript: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Talk with Otto").font(size: 28, weight: .bold, relativeTo: .largeTitle)
-                    Text("\(length) · \(session.started.formatted(date: .omitted, time: .shortened))")
-                        .font(size: 15, relativeTo: .subheadline).foregroundStyle(.secondary)
+                    Text("Talk with Otto").font(size: 34, weight: .bold, relativeTo: .largeTitle).tracking(-0.8).accessibilityAddTraits(.isHeader)
+                    Text("\(length), at \(session.started.formatted(date: .omitted, time: .shortened))")
+                        .font(size: 20, relativeTo: .title3).foregroundStyle(Color.quietInk)
                 }
+                .padding(.horizontal, 4)
                 ForEach(session.lines) { line in
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("\(Duration.seconds(line.at).formatted(.time(pattern: .minuteSecond))) · \(line.otto ? "Otto" : "You")")
-                            .font(size: 13, relativeTo: .footnote).monospacedDigit().foregroundStyle(.secondary)
+                    VStack(alignment: line.otto ? .leading : .trailing, spacing: 6) {
                         let words = session.text(line.id)
-                        Text(line.cut.map { Lit.head(words, $0) + "—" } ?? (words.isEmpty ? "Voice note" : words))
-                            .font(size: 17, relativeTo: .body).textSelection(.enabled)
-                        if line.cut != nil {
-                            Text("Stopped when you cut in").font(size: 13, relativeTo: .footnote).foregroundStyle(.secondary)
+                        SpokenBubble(mine: !line.otto) {
+                            Text(line.cut.map { Lit.head(words, $0) + "—" } ?? (words.isEmpty ? "Voice note" : words)).textSelection(.enabled)
                         }
+                        Text(Duration.seconds(line.at).formatted(.time(pattern: .minuteSecond)) + (line.cut != nil ? ", stopped when you cut in" : ""))
+                            .font(size: 13, relativeTo: .footnote).monospacedDigit().foregroundStyle(Color.quietInk).padding(.horizontal, 12)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: line.otto ? .leading : .trailing)
                     .accessibilityElement(children: .combine)
+                    .accessibilityLabel((line.otto ? "Otto: " : "You: ") + session.text(line.id))
                 }
             }
-            .padding(.horizontal, 20).padding(.top, 24).padding(.bottom, 20)
+            .font(size: 17, relativeTo: .body)
+            .padding(.horizontal, 16).padding(.top, 32).padding(.bottom, 20)
             .frame(maxWidth: 640, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
         .safeAreaInset(edge: .bottom) {
             HStack(spacing: 12) {
-                Button(action: again) { Text("Talk again").frame(maxWidth: .infinity, minHeight: 36) }
-                    .buttonStyle(.bordered).tint(.white)
-                Button(action: done) { Text("Done").frame(maxWidth: .infinity, minHeight: 36) }
-                    .buttonStyle(.borderedProminent)
+                Button(action: again) { Text("Talk again").frame(maxWidth: .infinity, minHeight: 28) }.quietButton()
+                Button(action: done) { Text("Done").frame(maxWidth: .infinity, minHeight: 28) }.mainButton()
             }
-            .buttonBorderShape(.capsule).controlSize(.large)
+            .controlSize(.large)
             .font(size: 17, weight: .semibold, relativeTo: .body)
             .padding(.horizontal, 20).padding(.vertical, 12)
             .frame(maxWidth: 640)
-            .background(Color.black)
+            .background(Color.ground)
         }
     }
 

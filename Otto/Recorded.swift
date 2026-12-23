@@ -58,8 +58,8 @@ struct RecordedChip: View {
 
     var body: some View {
         Button { open = true } label: {
-            HStack(spacing: 10) {
-                GlyphDisc(symbol: card.icon)
+            HStack(spacing: 12) {
+                GlyphTile(symbol: card.icon, size: 40)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(card.title.replacingOccurrences(of: "-", with: "\u{2011}"))   // "E-MOTION" breaks at a space, not its hyphen
                         .font(size: 15, weight: .semibold, relativeTo: .subheadline)
@@ -69,10 +69,9 @@ struct RecordedChip: View {
                         .font(size: 13, relativeTo: .footnote).foregroundStyle(Color.quietInk).lineLimit(type.isAccessibilitySize ? nil : 1)
                 }
                 Spacer(minLength: 4)
-                Image(systemName: "chevron.right").font(size: 12, weight: .semibold, relativeTo: .caption).foregroundStyle(.tertiary)
+                Image(systemName: "chevron.right").font(size: 12, weight: .semibold, relativeTo: .caption).foregroundStyle(Color.faintInk)
             }
-            .padding(10)
-            .background(Color.chip, in: .rect(cornerRadius: 8, style: .continuous))   // concentric: 14pt in from the bubble's 19
+            .chipBox()
         }
         .buttonStyle(.press)
         .accessibilityLabel("\(card.heading): \(card.title)")
@@ -83,22 +82,22 @@ struct RecordedChip: View {
         #endif
         .sheet(isPresented: $open) {
             NavigationStack {
-                List {
-                    Section {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(card.title).font(.headline)
-                            if let d = detailLine, card.outcome == nil || (d != card.outcome && d != "Open") { Text(d).font(.subheadline).foregroundStyle(Color.quietInk) }
-                            if let o = card.outcome {
-                                HStack(spacing: 5) { Image(systemName: "checkmark").imageScale(.small).accessibilityHidden(true); Text(o) }
-                                    .font(.subheadline).foregroundStyle(Color.quietInk)
-                            }
+                PageScroll(spacing: 16) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(card.title).font(size: 26, weight: .semibold, relativeTo: .title).tracking(-0.4).accessibilityAddTraits(.isHeader)
+                        if let d = detailLine, card.outcome == nil || (d != card.outcome && d != "Open") { Text(d).foregroundStyle(Color.quietInk) }
+                        if let o = card.outcome {
+                            HStack(spacing: 6) { Image(systemName: "checkmark").imageScale(.small).accessibilityHidden(true); Text(o) }
+                                .foregroundStyle(Color.greenInk)
                         }
                     }
-                    if let b = card.body { Section { Text(b).font(.callout).textSelection(.enabled) } }
+                    .fixedSize(horizontal: false, vertical: true)
+                    if let b = card.body { Text(b).textSelection(.enabled) }
                 }
+                .font(size: 17, relativeTo: .body)
                 .navigationTitle(card.heading).navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    ToolbarItem(placement: .topBarTrailing) { Button("Close", systemImage: "xmark") { open = false }.tint(.primary) }   // not the bubble's blue
+                    ToolbarItem(placement: .topBarTrailing) { Button("Close", systemImage: "xmark") { open = false }.tint(.primary) }   // not the bubble's ink
                 }
                 // The half-height sheet is glass, with no colour for a bar to fade the text into, so the text fades itself
                 // (as the contact card's does at the top): gone by the button, whole again 20pt above it.
@@ -116,7 +115,7 @@ struct RecordedChip: View {
                 }
                 // Always in reach: a loop's title is all of what you said, and the button used to come after the last of it.
                 .safeAreaBar(edge: .bottom) {
-                    if let a = pending { actionButton(a).controlSize(.large).padding(.horizontal, 16).padding(.vertical, 12) }
+                    if let a = pending { actionButton(a).font(.headline).controlSize(.large).padding(.horizontal, 20).padding(.vertical, 12) }
                 }
             }
             .presentationDetents([.medium, .large])
@@ -132,7 +131,7 @@ struct RecordedChip: View {
             open = false
             store.tap(ActionButton(label: a.label, data: a.data), on: message, card: card.id)
         } label: { Text(a.label).frame(maxWidth: .infinity) }
-        // Blue commits; forgetting and undoing stay quieter than that. Its colours are said here: a sheet takes the bubble's.
-        if card.destructive { button.quietButton(ink: .redInk) } else { button.buttonStyle(.borderedProminent).tint(.blue).foregroundStyle(.white) }
+        // The solid one commits; forgetting and undoing stay quieter than that.
+        if card.destructive { button.quietButton(ink: .redInk) } else { button.mainButton() }
     }
 }

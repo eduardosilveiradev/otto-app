@@ -52,6 +52,12 @@ struct DetailsView: View {
     @State private var ringFlip: Bool?
     /// The Mac didn't answer the last flip, so the switch slid back: said under it.
     @State private var ringUnchanged = false
+    /// What the Loops, Money and Packages tiles say, read once per opening and never kept: show-off mode answers them empty.
+    @State private var spent: DashMoney?
+    @State private var parcels: DashPackages?
+    @State private var loops: DashLoops?
+    /// The coding job opened from "needs you".
+    @State private var openJob: String?
     enum ServerCheck: Equatable { case checking, connected, failed(String) }
     #if DEBUG
     /// `-details -checkServer` opens scrolled to the server fields and submits them, for screenshots.
@@ -63,169 +69,26 @@ struct DetailsView: View {
     var body: some View {
         NavigationStack {
             ScrollViewReader { proxy in
-            List {
-                Group {
-                Section {
-                    VStack(spacing: 8) {
-                        OttoAvatar(size: 78, asleep: store.asleep, pokeable: true, look: look)   // a tap: a hop and a smile, nothing else
-                            .background(CardZoom.Mark())
-                        Text("Otto").font(.title2.weight(.semibold))
-                        // isLive isn't observable, so re-read it every second while the sheet is open.
-                        TimelineView(.periodic(from: .now, by: 1)) { _ in
-                            if let line = store.backend is MockBackend ? "Sample data"
-                                : store.asleep ? (store.noNetwork ? "Asleep. This phone is offline." : "Asleep. Can’t reach your Mac.") : nil {
-                                Text(line).font(.subheadline).foregroundStyle(.secondary)
-                            }
-                        }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 32) {
+                    VStack(alignment: .leading, spacing: 20) {
+                        hero
+                        if let s = store.snooze, let until = s.until, until > .now { snoozed(s, until: until) }
+                        needsYou
+                        if let b = store.brief, !b.events.isEmpty { DayPanel(events: b.events) }
                     }
-                    .frame(maxWidth: .infinity)
-                    .listRowBackground(Color.clear)
+                    if let b = store.brief, !b.loops.isEmpty { openLoops(b.loops) }
+                    pages
+                    if let b = store.brief { inbox(b); comingUp(b) }
+                    ottoRows
+                    phoneRows
+                    macRows
+                    callRows
                 }
-
-                if let s = store.snooze, let until = s.until, until > .now { snoozed(s, until: until) }
-
-                if let b = store.brief { today(b) }
-
-                Section {
-                    NavigationLink { LoopsScreen() } label: { Label("Loops", systemImage: "checklist") }
-                    NavigationLink { SchedulesScreen() } label: { Label("Schedules", systemImage: "calendar.badge.clock") }
-                    NavigationLink { CallsScreen() } label: { Label("Calls", systemImage: "phone") }
-                    NavigationLink { MemoryScreen() } label: { Label("Memory", systemImage: "brain") }
-                    NavigationLink { PeopleScreen() } label: { Label("People", systemImage: "person.2") }
-                    NavigationLink { MoneyScreen() } label: { Label("Money", systemImage: "creditcard") }
-                    if hasHealth {
-                        NavigationLink { HealthScreen() } label: { Label("Health", systemImage: "heart") }
-                    }
-                    NavigationLink { TripsScreen() } label: { Label("Trips", systemImage: "airplane") }
-                    NavigationLink { PassportScreen() } label: { Label("Passport", systemImage: "globe.europe.africa") }
-                    NavigationLink { PackagesScreen() } label: { Label("Packages", systemImage: "shippingbox") }
-                    NavigationLink { ActivityScreen() } label: { Label("Activity", systemImage: "waveform.path.ecg") }
-                }
-                .labelStyle(PlainIcon())   // glyphs in the text colour: nothing here is an action's blue
-
-                Section {
-                    NavigationLink { StatusScreen() } label: { Label("Status", systemImage: "gauge.with.dots.needle.33percent") }
-                    NavigationLink { DevicesScreen() } label: { Label("Devices", systemImage: "iphone") }
-                    if hasChangelog { whatsNew }
-                    if hasRules || rulesSeen {
-                        NavigationLink { RulesScreen() } label: { Label("Allowed without asking", systemImage: "checkmark.shield") }
-                    }
-                    NavigationLink { GlassesScreen() } label: { Label { Text("Glasses") } icon: { Image(systemName: "eyeglasses").imageScale(.small) } }
-                }
-                .labelStyle(PlainIcon())
-
-                Section {
-                    if store.snooze?.until.map({ $0 > .now }) != true {
-                        Menu("Snooze notifications") {
-                            ForEach([1, 2, 4], id: \.self) { h in
-                                Button("\(h) hour\(h == 1 ? "" : "s")") { Task { await store.setSnooze(.minutes(h * 60)) } }
-                            }
-                        }
-                    }
-                    // The Mac's value, never a guess: no row until it has said, and it flips off by itself when the Mac does.
-                    if let ring = store.ringPhone {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Toggle("Ring my phone", isOn: Binding(get: { ringFlip ?? ring.on }, set: { flipRing($0) }))
-                                .disabled(ringFlip != nil)
-                                .accessibilityHint("Otto rings this phone for everything until you use your Mac again.")
-                            Text("Otto rings this phone for everything until you use your Mac again.")
-                                .font(.footnote).foregroundStyle(.secondary)
-                                .accessibilityHidden(true)   // the switch's hint
-                            if ringUnchanged {
-                                Text("Didn’t change: your Mac didn’t answer. Try again.").font(.footnote).foregroundStyle(Color.redInk)
-                                    .transition(.opacity)
-                            }
-                        }
-                        .animation(.spring(duration: 0.3, bounce: 0), value: ringUnchanged)
-                        .onChange(of: ring) { ringUnchanged = false }   // the Mac has said something newer
-                        .id("ring")
-                    }
-                    // Only once the server has said: a guessed "on" that can't be changed is worse than no row.
-                    if let speak = speakReplies {
-                        Toggle("Speak replies when I speak", isOn: Binding(
-                            get: { speak },
-                            set: { on in
-                                speakReplies = on
-                                Task { speakReplies = await store.backend.speakReplies(set: on) ?? !on }
-                            }))
-                    }
-                    Toggle("Talk sounds", isOn: $talkSounds)
-                    Toggle("Stay connected in background", isOn: $stayAwake)
-                    // Off or never asked (onboarding's "Not now"): said here, with the way to turn them on. Only
-                    // ever on this tap: the system's prompt is never thrown up unasked.
-                    if let allowed, allowed != .yes {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Button(allowed == .no ? "Turn On Notifications in Settings" : "Turn On Notifications") {
-                                Task {
-                                    if allowed == .no, let url = URL(string: UIApplication.openNotificationSettingsURLString) { await UIApplication.shared.open(url) }
-                                    else { _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) }
-                                    self.allowed = await Notifier.allowed()
-                                }
-                            }
-                            Text("They’re off, so this phone can’t alert you itself: reminders and approvals reach you only through Bark, if your Mac has it set up.")
-                                .font(.footnote).foregroundStyle(.secondary)
-                        }
-                    }
-                    NavigationLink("Settings") { SettingsView() }
-                }
-                .task(id: phase) { allowed = await Notifier.allowed() }
-
-                Section {
-                    labeled("Server address") {
-                        TextField("Server address", text: $server, prompt: Text(verbatim: "https://your-mac.your-tailnet.ts.net"))
-                            .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
-                            .onSubmit { submitted = UUID() }
-                    }
-                    VStack(alignment: .leading, spacing: 4) {
-                        labeled("App token") {
-                            // A one-time code field, so iOS offers a code it sees in Messages. The token isn't numeric: default keyboard.
-                            SecureField("App token", text: $token, prompt: Text(verbatim: ""))
-                                .textContentType(.oneTimeCode)
-                                .onSubmit { submitted = UUID() }
-                        }
-                        if let serverCheck { checkLine(serverCheck) }
-                    }
-                    .id("server")
-                    if DataScannerViewController.isSupported && DataScannerViewController.isAvailable {
-                        Button("Scan a pairing code", systemImage: "qrcode.viewfinder") { scanning = true }
-                    }
-                    labeled("Otto’s phone number") {
-                        TextField("Otto’s phone number", text: $callNumber, prompt: Text(verbatim: "+1 555 0100")).keyboardType(.phonePad)
-                    }
-                } header: { Text("Server") } footer: {
-                    Text("Over Tailscale. Paste a pairing link into the address to fill both. Quit and reopen the app after changing these.")
-                }
-
-                .listRowInsets(.vertical, 10)   // 20 between fields
-                .onChange(of: server) {
-                    // A pairing link pasted into the address is the whole pairing: both fields, then the check.
-                    if let link = PairingLink(server) { apply(link); return }
-                    if linked?.server == server { return }   // just filled from a link: its check is on its way
-                    submitted = nil; serverCheck = nil
-                }
-                .onChange(of: token) { if linked?.token == token { return }; submitted = nil; serverCheck = nil }
-                .task(id: submitted) { if submitted != nil { await checkServer() } }
-
-                Section {
-                    labeled("Vapi public key") {
-                        TextField("Vapi public key", text: $callKey, prompt: Text(verbatim: "from your Vapi dashboard"))
-                            .textInputAutocapitalization(.never).autocorrectionDisabled()
-                    }
-                    labeled("Vapi assistant ID") {
-                        TextField("Vapi assistant ID", text: $callAssistant, prompt: Text(verbatim: "the assistant that answers as Otto"))
-                            .textInputAutocapitalization(.never).autocorrectionDisabled()
-                    }
-                } header: { Text("Calls in the app") } footer: {
-                    Text(callKey.isEmpty || callAssistant.isEmpty ? "With both filled in, the phone button calls Otto inside the app. Without them it dials the number above."
-                         : "The phone button calls Otto inside the app.")
-                }
-                .listRowInsets(.vertical, 10)
-                }
-                // Messages' rows are glass over the blurred thread, not solid grey.
-                .listRowBackground(Rectangle().fill(Color(UIColor { $0.userInterfaceStyle == .dark ? .white.withAlphaComponent($0.accessibilityContrast == .high ? 0.18 : 0.11) : .white })))
+                .padding(.horizontal, 16).padding(.bottom, 32)
+                .frame(maxWidth: 640).frame(maxWidth: .infinity)
             }
-            .listSectionSpacing(24)
-            .contentMargins(.top, 8, for: .scrollContent)   // the face a short way under the bar, not 66pt down
+            .contentMargins(.top, 4, for: .scrollContent)   // the date a short way under the bar
             .refreshable { await store.refreshBrief(); await store.setSnooze(nil) }
             .task { await store.refreshBrief() }   // the one from launch can be hours old
             .task {
@@ -239,6 +102,13 @@ struct DetailsView: View {
             .task {
                 let probe: DashHealth.Probe? = await store.backend.dash("health")
                 hasHealth = probe.map { $0.connected && $0.hidden != true } ?? false
+            }
+            .task {
+                async let m: DashMoney? = store.backend.dash("money", query: ["month": monthKey()])
+                async let p: DashPackages? = store.backend.dash("packages")
+                async let l: DashLoops? = store.backend.dash("loops")
+                let (month, list, open) = await (m, p, l)
+                withAnimation(.easeOut(duration: 0.2)) { spent = month; parcels = list; loops = open }
             }
             .task {
                 changelog = await store.backend.dash("changelog")
@@ -280,7 +150,8 @@ struct DetailsView: View {
                 default: DevicesScreen()
                 }
             }
-            // Messages' card: a back chevron in a glass circle, the thread blurred behind the list.
+            .tint(.primary)
+            // Messages' card: a back chevron in a glass circle, the thread blurred behind the page.
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button { dismiss() } label: { Image(systemName: "chevron.left") }
@@ -302,9 +173,9 @@ struct DetailsView: View {
                         .labelStyle(.iconOnly).buttonStyle(.glass).controlSize(.large).padding()
                 }
             }
-            // Rows scrolled up blur away under the clock and the back button, as in Settings; no ruled line.
+            // What's scrolled up blurs away under the clock and the back button, as in Settings; no ruled line.
             .scrollEdgeEffectStyle(.soft, for: .top)
-            // The glass behind has no colour for that edge to fade into, so the rows fade themselves: clear
+            // The glass behind has no colour for that edge to fade into, so the page fades itself: clear
             // under the clock and the back button, solid 20pt below the bar. At rest only empty space is there.
             .mask {
                 GeometryReader { g in
@@ -316,7 +187,6 @@ struct DetailsView: View {
                     .ignoresSafeArea()
                 }
             }
-            .scrollContentBackground(.hidden)
             .containerBackground(.clear, for: .navigation)   // the glass behind is CardZoom's
             .task {
                 #if DEBUG
@@ -329,8 +199,8 @@ struct DetailsView: View {
                 #if DEBUG
                 // `-ringPhone`: its row, mid-screen at any text size.
                 if CommandLine.arguments.contains("-ringPhone") { try? await Task.sleep(for: .seconds(2)); proxy.scrollTo("ring", anchor: .center); return }
-                // `-notificationsOff`: the row that says so sits beside the settings, down the card.
-                if CommandLine.arguments.contains("-notificationsOff") { try? await Task.sleep(for: .seconds(2)); proxy.scrollTo("server", anchor: .bottom); return }
+                // `-notificationsOff`: the row that says so, down the card.
+                if CommandLine.arguments.contains("-notificationsOff") { try? await Task.sleep(for: .seconds(2)); proxy.scrollTo("notifications", anchor: .center); return }
                 #endif
                 guard checkOnOpen else { return }
                 submitted = UUID()
@@ -341,18 +211,339 @@ struct DetailsView: View {
         }
     }
 
+    // MARK: The day
+
+    /// Today's date and the day in a sentence, with Otto beside them: the header's own face, grown.
+    private var hero: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            let face = OttoAvatar(size: 84, asleep: store.asleep, pokeable: true, look: look)   // a tap: a hop and a smile, nothing else
+                .background(CardZoom.Mark())
+            TimelineView(.everyMinute) { tl in
+                let now = tl.date
+                VStack(alignment: .leading, spacing: 14) {
+                    let row = type.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
+                    row {
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text(now, format: .dateTime.weekday(.wide))
+                            Text(now, format: .dateTime.day().month(.wide)).foregroundStyle(Color.quietInk)
+                        }
+                        .font(size: 34, weight: .bold, relativeTo: .largeTitle).tracking(-0.8)
+                        .lineLimit(1).minimumScaleFactor(0.6)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
+                        face
+                    }
+                    if let b = store.brief { Lead(NextUp.lead(b, open: b.loops.filter { store.loopMarks[$0.id]?.done != true }, at: now)) }
+                }
+            }
+            // isLive isn't observable, so re-read it every second while the sheet is open.
+            TimelineView(.periodic(from: .now, by: 1)) { _ in
+                if let line = store.backend is MockBackend ? "Sample data"
+                    : store.asleep ? (store.noNetwork ? "Otto is asleep. This phone is offline." : "Otto is asleep. Can’t reach your Mac.") : nil {
+                    Text(line).font(.subheadline).foregroundStyle(Color.quietInk)
+                }
+            }
+        }
+    }
+
+    /// What waits on your yes or your answer: an approval put off with Later, a coding job with a question.
+    @ViewBuilder private var needsYou: some View {
+        let asks = store.approvals.filter { store.hiddenApprovals.contains($0.id) }
+        let jobs = store.jobs.byID.values.filter(\.needsYou).sorted { ($0.startedAt ?? "") > ($1.startedAt ?? "") }
+        if !asks.isEmpty || !jobs.isEmpty {
+            Rows {
+                ForEach(asks) { a in
+                    waits(a.ask, a.minutesLeft(at: .now).map { "\($0) min left" } ?? "Waiting for your OK") { store.reopenApproval(a.id) }
+                }
+                ForEach(jobs) { j in
+                    waits(j.title.isEmpty ? String(localized: "Coding job") : j.title, j.question?.text ?? "Asked you something") { openJob = j.id }
+                }
+            }
+            .sheet(isPresented: Binding(get: { openJob != nil }, set: { if !$0 { openJob = nil } })) {
+                if let id = openJob { JobSheet(id: id).environment(store) }
+            }
+        }
+    }
+
+    private func waits(_ title: String, _ line: String, open: @escaping () -> Void) -> some View {
+        Button(action: open) {
+            HStack(spacing: 12) {
+                Circle().fill(Color.otto).frame(width: 9, height: 9).accessibilityLabel("Needs you")
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).fontWeight(.semibold).lineLimit(2)
+                    Text(line).font(.subheadline).foregroundStyle(Color.quietInk).lineLimit(2)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.right").font(size: 13, weight: .semibold, relativeTo: .footnote).foregroundStyle(Color.faintInk).accessibilityHidden(true)
+            }
+            .multilineTextAlignment(.leading)
+            .padding(.horizontal, 16).padding(.vertical, 12).contentShape(.rect).padding(.horizontal, -16)
+        }
+        .buttonStyle(.press)
+    }
+
+    /// The circle closes one, and opens it again; the page behind the Loops tile has the rest of what can be done with them.
+    private func openLoops(_ loops: [Loop]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            PartTitle("Still open")
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(loops) { l in
+                    let closed = store.loopMarks[l.id]?.done == true
+                    Button {
+                        Task { await store.setLoop(l.id, done: !closed) }
+                    } label: {
+                        HStack(alignment: .firstTextBaseline, spacing: 14) {
+                            LoopMark(closed: closed)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(l.title).strikethrough(closed).lineLimit(type.isAccessibilitySize ? nil : 2)
+                                    .foregroundStyle(closed ? Color.quietInk : .primary)
+                                if let due = l.due, !closed {
+                                    let late = due < Calendar.current.startOfDay(for: .now)
+                                    Text("\(late ? "Was due" : "Due") \(due.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()))")
+                                        .font(.subheadline).foregroundStyle(late ? Color.redInk : Color.quietInk)
+                                }
+                                if store.loopMissed == l.id { Text(OttoStore.loopMissedLine).font(.footnote).foregroundStyle(Color.redInk) }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .multilineTextAlignment(.leading)
+                        .padding(.vertical, 10).contentShape(.rect)   // the whole row: a plain button takes taps only on what it draws
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityValue(closed ? "Closed" : "Open")
+                }
+            }
+        }
+    }
+
+    // MARK: The pages
+
+    /// The pages behind the card: the ones with something to say as tiles, the rest by name.
+    private var pages: some View {
+        VStack(spacing: 20) {
+            let two = type.isAccessibilitySize ? 1 : 2
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: two), spacing: 10) {
+                // Counted from the page's own list: the brief names only the loops that matter today.
+                let open = loops?.open.filter { store.loopMarks[$0.id]?.done != true }
+                LiveTile(symbol: "checklist", title: "Loops", figure: open.map { $0.count.formatted() },
+                         line: open.map { $0.isEmpty ? "Nothing open" : "Still open" }) { LoopsScreen() }
+                let next = store.brief?.triggers.min { $0.next < $1.next }
+                LiveTile(symbol: "calendar.badge.clock", title: "Schedules", figure: next.map { $0.next.formatted(date: .omitted, time: .shortened) },
+                         line: next.map { Calendar.current.isDateInToday($0.next) ? $0.title : "\($0.title), \($0.next.formatted(.relative(presentation: .named)))" } ?? "Nothing armed") { SchedulesScreen() }
+                LiveTile(symbol: "creditcard", title: "Money", figure: spent?.byCurrency.first.map { money($0.total, $0.currency) },
+                         line: spent == nil ? nil : "Spent this month") { MoneyScreen() }
+                LiveTile(symbol: "shippingbox", title: "Packages", figure: parcels.map { ($0.arriving().parcels.isEmpty ? $0.packages.filter { $0.status != "delivered" }.count : $0.arriving().parcels.count).formatted() },
+                         line: parcels.map { $0.arriving().parcels.isEmpty ? "On the way" : "Arriving today" }) { PackagesScreen() }
+            }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .top), count: type.isAccessibilitySize ? 1 : 4), spacing: 16) {
+                Place(symbol: "brain", title: "Memory") { MemoryScreen() }
+                Place(symbol: "person.2", title: "People") { PeopleScreen() }
+                if hasHealth { Place(symbol: "heart", title: "Health") { HealthScreen() } }
+                Place(symbol: "phone", title: "Calls") { CallsScreen() }
+                Place(symbol: "airplane", title: "Trips") { TripsScreen() }
+                Place(symbol: "globe.europe.africa", title: "Passport") { PassportScreen() }
+                Place(symbol: "waveform.path.ecg", title: "Activity") { ActivityScreen() }
+                Place(symbol: "eyeglasses", title: "Glasses") { GlassesScreen() }
+            }
+        }
+    }
+
+    @ViewBuilder private func inbox(_ b: Brief) -> some View {
+        if !b.inbox.isEmpty || b.bulk > 0 {
+            VStack(alignment: .leading, spacing: 8) {
+                PartTitle("Worth a look")
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(b.inbox) { m in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(m.subject).lineLimit(type.isAccessibilitySize ? nil : 2)
+                            Text(m.from).font(.subheadline).foregroundStyle(Color.quietInk)
+                        }
+                        .padding(.vertical, 10)
+                        .accessibilityElement(children: .combine)
+                    }
+                    if b.bulk > 0 { Text("And \(b.bulk) not worth naming").font(.subheadline).foregroundStyle(Color.quietInk).padding(.vertical, 8) }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func comingUp(_ b: Brief) -> some View {
+        if !b.triggers.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                PartTitle("Coming up")
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(b.triggers.sorted { $0.next < $1.next }.prefix(5)) { t in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(t.title).lineLimit(2)
+                            Text(t.next.formatted(.relative(presentation: .named))).font(.subheadline).foregroundStyle(Color.quietInk)
+                        }
+                        .padding(.vertical, 10)
+                        .accessibilityElement(children: .combine)
+                    }
+                    Text("As of \(b.asOf.formatted(date: .omitted, time: .shortened))").font(.subheadline).foregroundStyle(Color.quietInk).padding(.top, 6)
+                }
+            }
+        }
+    }
+
+    // MARK: Settings
+
+    /// Otto himself: how he's running, what he may do, and what changed in him.
+    private var ottoRows: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            PartTitle("Otto")
+            Rows {
+                RowLink("Settings") { SettingsView() }
+                RowLink("Status") { StatusScreen() }
+                RowLink("Devices") { DevicesScreen() }
+                if hasRules || rulesSeen { RowLink("Allowed without asking") { RulesScreen() } }
+                if hasChangelog { whatsNew }
+            }
+        }
+    }
+
     /// What's new, with the version this copy runs and a dot until its newest release has been opened once.
     private var whatsNew: some View {
         let newest = changelog?.releases.first?.name
-        return NavigationLink { WhatsNewScreen() } label: {
-            LabeledContent {
-                HStack(spacing: 6) {
-                    if let newest, newest != changelogSeen {
-                        Circle().fill(Color.otto).frame(width: 8, height: 8).accessibilityLabel("New release")
-                    }
-                    if let name = changelog?.currentName { Text(verbatim: name).monospacedDigit() }
+        return RowLink(title: "What’s new") { WhatsNewScreen() } value: {
+            HStack(spacing: 8) {
+                if let name = changelog?.currentName { Text(verbatim: name).font(.subheadline).monospacedDigit().lineLimit(1) }
+                if let newest, newest != changelogSeen {
+                    Circle().fill(Color.otto).frame(width: 9, height: 9).accessibilityLabel("New release")
                 }
-            } label: { Label("What’s new", systemImage: "newspaper").labelStyle(PlainIcon()) }   // LabeledContent drops the section's style
+            }
+        }
+    }
+
+    private var phoneRows: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            PartTitle("This phone")
+            Rows {
+                if store.snooze?.until.map({ $0 > .now }) != true {
+                    Menu {
+                        ForEach([1, 2, 4], id: \.self) { h in
+                            Button("\(h) hour\(h == 1 ? "" : "s")") { Task { await store.setSnooze(.minutes(h * 60)) } }
+                        }
+                    } label: {
+                        HStack {
+                            Text("Snooze notifications").frame(maxWidth: .infinity, alignment: .leading)
+                            Image(systemName: "chevron.up.chevron.down").font(size: 13, weight: .semibold, relativeTo: .footnote).foregroundStyle(Color.faintInk)
+                        }
+                        .foregroundStyle(.primary).frame(minHeight: 54).contentShape(.rect)
+                    }
+                }
+                // The Mac's value, never a guess: no row until it has said, and it flips off by itself when the Mac does.
+                if let ring = store.ringPhone {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Toggle("Ring my phone", isOn: Binding(get: { ringFlip ?? ring.on }, set: { flipRing($0) }))
+                            .disabled(ringFlip != nil)
+                            .accessibilityHint("Otto rings this phone for everything until you use your Mac again.")
+                        Text("Otto rings this phone for everything until you use your Mac again.")
+                            .font(.subheadline).foregroundStyle(Color.quietInk)
+                            .accessibilityHidden(true)   // the switch's hint
+                        if ringUnchanged {
+                            Text("Didn’t change: your Mac didn’t answer. Try again.").font(.subheadline).foregroundStyle(Color.redInk)
+                                .transition(.opacity)
+                        }
+                    }
+                    .padding(.vertical, 12)
+                    .animation(.spring(duration: 0.3, bounce: 0), value: ringUnchanged)
+                    .onChange(of: ring) { ringUnchanged = false }   // the Mac has said something newer
+                    .id("ring")
+                }
+                // Only once the server has said: a guessed "on" that can't be changed is worse than no row.
+                if let speak = speakReplies {
+                    Toggle("Speak replies when I speak", isOn: Binding(
+                        get: { speak },
+                        set: { on in
+                            speakReplies = on
+                            Task { speakReplies = await store.backend.speakReplies(set: on) ?? !on }
+                        }))
+                }
+                Toggle("Talk sounds", isOn: $talkSounds)
+                Toggle("Stay connected in background", isOn: $stayAwake)
+                // Off or never asked (onboarding's "Not now"): said here, with the way to turn them on. Only
+                // ever on this tap: the system's prompt is never thrown up unasked.
+                if let allowed, allowed != .yes {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Notifications are off, so this phone can’t alert you itself: reminders and approvals reach you only through Bark, if your Mac has it set up.")
+                            .font(.subheadline).foregroundStyle(Color.quietInk)
+                        Button(allowed == .no ? "Turn On Notifications in Settings" : "Turn On Notifications") {
+                            Task {
+                                if allowed == .no, let url = URL(string: UIApplication.openNotificationSettingsURLString) { await UIApplication.shared.open(url) }
+                                else { _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) }
+                                self.allowed = await Notifier.allowed()
+                            }
+                        }
+                        .font(.subheadline.weight(.semibold)).quietButton()
+                    }
+                    .padding(.vertical, 14)
+                    .id("notifications")
+                }
+            }
+            .tint(.green)   // the switches' own; the card's is the text colour
+        }
+        .task(id: phase) { allowed = await Notifier.allowed() }
+    }
+
+    private var macRows: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            PartTitle("Your Mac")
+            Rows {
+                labeled("Server address") {
+                    TextField("Server address", text: $server, prompt: Text(verbatim: "https://your-mac.your-tailnet.ts.net"))
+                        .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
+                        .onSubmit { submitted = UUID() }
+                }
+                VStack(alignment: .leading, spacing: 0) {
+                    labeled("App token") {
+                        // A one-time code field, so iOS offers a code it sees in Messages. The token isn't numeric: default keyboard.
+                        SecureField("App token", text: $token, prompt: Text(verbatim: ""))
+                            .textContentType(.oneTimeCode)
+                            .onSubmit { submitted = UUID() }
+                    }
+                    if let serverCheck { checkLine(serverCheck).padding(.bottom, 12) }
+                }
+                .id("server")
+                labeled("Otto’s phone number") {
+                    TextField("Otto’s phone number", text: $callNumber, prompt: Text(verbatim: "+1 555 0100")).keyboardType(.phonePad)
+                }
+                if DataScannerViewController.isSupported && DataScannerViewController.isAvailable {
+                    Button { scanning = true } label: {
+                        Label("Scan a pairing code", systemImage: "qrcode.viewfinder").frame(maxWidth: .infinity, minHeight: 54, alignment: .leading).contentShape(.rect)
+                    }
+                    .buttonStyle(.press)
+                }
+            }
+            Text("Over Tailscale. Paste a pairing link into the address to fill both. Quit and reopen the app after changing these.")
+                .font(.subheadline).foregroundStyle(Color.quietInk)
+        }
+        .onChange(of: server) {
+            // A pairing link pasted into the address is the whole pairing: both fields, then the check.
+            if let link = PairingLink(server) { apply(link); return }
+            if linked?.server == server { return }   // just filled from a link: its check is on its way
+            submitted = nil; serverCheck = nil
+        }
+        .onChange(of: token) { if linked?.token == token { return }; submitted = nil; serverCheck = nil }
+        .task(id: submitted) { if submitted != nil { await checkServer() } }
+    }
+
+    private var callRows: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            PartTitle("Calls in the app")
+            Rows {
+                labeled("Vapi public key") {
+                    TextField("Vapi public key", text: $callKey, prompt: Text(verbatim: "from your Vapi dashboard"))
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                }
+                labeled("Vapi assistant ID") {
+                    TextField("Vapi assistant ID", text: $callAssistant, prompt: Text(verbatim: "the assistant that answers as Otto"))
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                }
+            }
+            Text(callKey.isEmpty || callAssistant.isEmpty ? "With both filled in, the phone button calls Otto inside the app. Without them it dials the number above."
+                 : "The phone button calls Otto inside the app.")
+                .font(.subheadline).foregroundStyle(Color.quietInk)
         }
     }
 
@@ -380,19 +571,20 @@ struct DetailsView: View {
 
     /// A label over its field. The field carries the same name for VoiceOver, so the label is hidden from it.
     private func labeled(_ title: String, @ViewBuilder field: () -> some View) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.footnote).foregroundStyle(.secondary).accessibilityHidden(true)
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.subheadline).foregroundStyle(Color.quietInk).accessibilityHidden(true)
             field()
         }
+        .padding(.vertical, 12)
     }
 
     @ViewBuilder private func checkLine(_ check: ServerCheck) -> some View {
         switch check {
         case .checking:
             HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Checking…") }
-                .font(.footnote).foregroundStyle(.secondary)
+                .font(.subheadline).foregroundStyle(Color.quietInk)
                 .accessibilityElement(children: .combine)
-        case .connected: status("checkmark.circle.fill", "Connected", icon: .green, text: .secondary)
+        case .connected: status("checkmark.circle.fill", "Connected", icon: .greenInk, text: .quietInk)
         case .failed(let why): status("exclamationmark.triangle.fill", why, icon: .redInk, text: .redInk)
         }
     }
@@ -403,7 +595,7 @@ struct DetailsView: View {
             Image(systemName: symbol).foregroundStyle(icon)
             Text(text).foregroundStyle(tint)
         }
-        .font(.footnote)
+        .font(.subheadline)
         .accessibilityElement(children: .combine)
     }
 
@@ -441,109 +633,52 @@ struct DetailsView: View {
     }
 
     /// How long Otto is holding things back, how far through the hold, and what's waiting.
-    @ViewBuilder private func snoozed(_ s: Snooze, until: Date) -> some View {
-        Section {
+    private func snoozed(_ s: Snooze, until: Date) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
             TimelineView(.periodic(from: .now, by: 1)) { tl in
                 let start = s.since ?? tl.date
                 let span = until.timeIntervalSince(start)
                 VStack(alignment: .leading, spacing: 12) {
                     // No clock of its own: the status bar has one.
-                    Text("Snoozed until \(until.formatted(date: .omitted, time: .shortened))")
-                        .font(.title3.weight(.semibold))
-                    ProgressView(value: span > 0 ? min(1, max(0, tl.date.timeIntervalSince(start) / span)) : 1)
-                        .tint(.primary)
-                    HStack(spacing: 10) {
-                        Button { Task { await store.setSnooze(.clear) } } label: {
-                            Text("Hand them over now").lineLimit(1).minimumScaleFactor(0.8).frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        Button { Task { await store.setSnooze(.minutes(60)) } } label: {
-                            Text("Another hour").frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.bordered).tint(.secondary).foregroundStyle(.primary)
-                    }
-                    .font(.subheadline.weight(.medium))
+                    Text("Snoozed until \(until.formatted(date: .omitted, time: .shortened))").font(size: 22, weight: .semibold, relativeTo: .title2).tracking(-0.3)
+                    Meter(share: span > 0 ? min(1, max(0, tl.date.timeIntervalSince(start) / span)) : 1)
                 }
-                .padding(.vertical, 6)
             }
-        }
-        if !s.held.isEmpty {
-            Section("Held for later · \(s.held.count)") {
-                ForEach(s.held, id: \.self) { h in
-                    LabeledContent {
-                        Text(h.at, format: .dateTime.hour().minute())
-                    } label: {
-                        Text(h.text).lineLimit(1)
+            if !s.held.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(s.held, id: \.self) { h in
+                        HStack(alignment: .firstTextBaseline, spacing: 12) {
+                            Text(h.text).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                            Text(h.at, format: .dateTime.hour().minute()).monospacedDigit().foregroundStyle(Color.quietInk)
+                        }
+                        .font(.subheadline)
+                        .accessibilityElement(children: .combine)
                     }
                 }
             }
+            let buttons = Group {
+                Button { Task { await store.setSnooze(.clear) } } label: { Text("Hand them over now").lineLimit(1).minimumScaleFactor(0.8).frame(maxWidth: .infinity) }.mainButton()
+                Button { Task { await store.setSnooze(.minutes(60)) } } label: { Text("Another hour").frame(maxWidth: .infinity) }.quietButton()
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { buttons }
+                VStack(spacing: 8) { buttons }
+            }
+            .font(.headline).controlSize(.large)
         }
+        .panelBox(18)
     }
+}
 
-    @ViewBuilder private func today(_ b: Brief) -> some View {
-        Section {
-            if b.events.isEmpty { Text("Nothing on the calendar").foregroundStyle(.secondary) }
-            ForEach(b.events) { e in
-                LabeledContent(e.title) { Text(e.start.formatted(date: .omitted, time: .shortened)).foregroundStyle(Color.quietInk) }
-            }
-        } header: { Text("Today") } footer: {
-            Text("As of \(b.asOf.formatted(date: .omitted, time: .shortened))")
-        }
-
-        if !b.inbox.isEmpty || b.bulk > 0 {
-            Section {
-                ForEach(b.inbox) { m in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(m.subject).lineLimit(type.isAccessibilitySize ? nil : 2)
-                        Text(m.from).font(.footnote).foregroundStyle(Color.quietInk)
-                    }
-                }
-            } header: { Text("Inbox") } footer: {
-                if b.bulk > 0 { Text("and \(b.bulk) not worth naming") }
-            }
-        }
-
-        if !b.loops.isEmpty {
-            Section("Open loops") {
-                ForEach(b.loops) { l in
-                    let closed = store.loopMarks[l.id]?.done == true
-                    Button {
-                        Task { await store.setLoop(l.id, done: !closed) }
-                    } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: closed ? "checkmark.circle.fill" : "circle")   // Reminders' mark, bare
-                                .font(.title3.weight(.light)).foregroundStyle(.secondary).frame(width: 26)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(l.title).strikethrough(closed).lineLimit(type.isAccessibilitySize ? nil : 2)
-                                    .foregroundStyle(closed ? .secondary : .primary)
-                                if let due = l.due, !closed {
-                                    let late = due < Calendar.current.startOfDay(for: .now)
-                                    Text("\(late ? "Was due" : "Due") \(due.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()))")
-                                        .font(.footnote).foregroundStyle(late ? Color.redInk : Color.quietInk)
-                                }
-                                if store.loopMissed == l.id { Text(OttoStore.loopMissedLine).font(.footnote).foregroundStyle(Color.redInk) }
-                            }
-                            Spacer()
-                        }
-                        .contentShape(.rect)   // the whole row: a plain button takes taps only on what it draws
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityValue(closed ? "Closed" : "Open")
-                }
-            }
-        }
-
-        if !b.triggers.isEmpty {
-            Section("Up next") {
-                ForEach(b.triggers.sorted { $0.next < $1.next }.prefix(5)) { t in
-                    LabeledContent {
-                        Text(t.next.formatted(.relative(presentation: .named)))
-                    } label: {
-                        Text(t.title).lineLimit(2)
-                    }
-                }
-            }
-        }
+/// The circle that closes a loop, and the check once it's closed.
+struct LoopMark: View {
+    let closed: Bool
+    @Environment(\.accessibilityReduceMotion) private var still
+    var body: some View {
+        Image(systemName: closed ? "checkmark.circle.fill" : "circle")
+            .font(size: 22, relativeTo: .title2).foregroundStyle(closed ? Color.greenInk : Color.faintInk)
+            .contentTransition(still ? .opacity : .symbolEffect(.replace))
+            .accessibilityHidden(true)
     }
 }
 
@@ -575,8 +710,9 @@ struct CardZoom: UIViewRepresentable {
             // Liquid Glass over the thread, as Messages does, with a wash in both modes so the thread's bubbles don't
             // show through as smudges.
             Color.clear.glassEffect(.regular, in: .rect)
-                // Heavy enough that the page is one even tone: at 0.6 and 0.55 the bubbles behind still read as grey patches.
-                .overlay(Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor.black.withAlphaComponent(0.98) : UIColor.systemGroupedBackground.withAlphaComponent(0.97) }))
+                // Heavy enough that the page is one even tone, the one every page past it stands on: at 0.6 the bubbles behind
+                // still read as grey patches.
+                .overlay(Color.ground.opacity(0.98))
                 .ignoresSafeArea()
         })
     }
