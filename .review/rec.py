@@ -28,6 +28,7 @@ def device():
     sys.exit('no simulator could be made')
 DEV, state = device(); S = lambda *a, **k: run('xcrun', 'simctl', *a, **k)
 if state != 'Booted': print(S('boot', DEV).stderr); S('bootstatus', DEV, '-b', timeout=900); print('started', flush=True); time.sleep(60 if os.environ.get('SLOW') else 0)
+if APP == 'boot': sys.exit(0)
 S('install', DEV, APP, timeout=200); S('ui', DEV, 'appearance', 'dark'); S('privacy', DEV, 'grant', 'microphone', ID)
 S('status_bar', DEV, 'override', '--time', '9:41', '--batteryLevel', '100', '--batteryState', 'charged', '--cellularBars', '4', '--wifiBars', '3', '--dataNetwork', 'wifi')
 S('launch', DEV, ID, '-onboarded', 'YES', '-noNotificationPrompt'); time.sleep(8); S('terminate', DEV, ID)
@@ -45,8 +46,6 @@ def drawn(limit=60):
     print('   never drew'); return limit
 SLOW = bool(os.environ.get('SLOW'))
 TAPS = any(st[0] != 'wait' for sc in json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'scenes.json'))) if not only or sc[1] in only for st in sc[6])
-if SLOW and TAPS: # builds the tapping helper while nothing else runs
-    r0 = run(*AD, 'prepare', 'ios-runner', '--platform', 'ios', '--udid', DEV, '--timeout', '600000', timeout=660); print('tool built:', r0.returncode, (r0.stdout + r0.stderr)[-400:], flush=True)
 if SLOW:
     for i in range(3):
         S('launch', DEV, ID, '-wipeDefaults', '-onboarded', 'YES', '-noNotificationPrompt', '-demoThread'); took = drawn(120); print('warm-up', i, round(took, 1), 's', flush=True)

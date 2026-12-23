@@ -1,4 +1,8 @@
 # Films the app's scenarios on simulators. Lives on this branch only.
+'on':
+  push:
+    branches:
+    - review-recordings
 name: record
 permissions:
   contents: read
@@ -28,17 +32,17 @@ jobs:
   watch:
     needs: build
     runs-on: xcode-27
-    timeout-minutes: 50
+    timeout-minutes: 28
     strategy:
       fail-fast: false
       matrix:
         include:
         - batch: watch1
-          ids: launch burst working jobs pay talk-work
+          ids: launch burst working jobs
         - batch: watch2
-          ids: launch-offline long-answer todos composer talk welcome
+          ids: pay talk-work bubbles unread
         - batch: watch3
-          ids: bubbles unread helpers voice talk-cut
+          ids: helpers voice talk-cut welcome
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.app/Contents/Developer
     steps:
@@ -48,12 +52,18 @@ jobs:
         name: app
         path: ${{ runner.temp }}/app
     - run: cd "$RUNNER_TEMP/app" && tar xzf app.tgz; npm i -g agent-device@0.21.31
-    - name: Record
-      timeout-minutes: 35
-      env:
+    - name: Quiet the Mac
+      run: sudo mdutil -a -i off || true; sysctl -n hw.memsize hw.ncpu; uptime
+    - name: Start the phone
+      env: &id001
         ANYWAY: '1'
         SLOW: '1'
         AGENT_DEVICE: agent-device
+      timeout-minutes: 12
+      run: python3 -u .review/rec.py boot x; uptime; vm_stat | head -4
+    - name: Record
+      timeout-minutes: 20
+      env: *id001
       run: python3 -u .review/rec.py "$RUNNER_TEMP/app/Otto.app" "$RUNNER_TEMP/raw" ${{ matrix.ids }}
     - if: always()
       uses: actions/upload-artifact@v4
@@ -65,13 +75,15 @@ jobs:
   probe:
     needs: build
     runs-on: xcode-27
-    timeout-minutes: 50
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
         include:
         - batch: probe1
           ids: send hold
+        - batch: probe2
+          ids: times scroll
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.app/Contents/Developer
     steps:
@@ -81,12 +93,21 @@ jobs:
         name: app
         path: ${{ runner.temp }}/app
     - run: cd "$RUNNER_TEMP/app" && tar xzf app.tgz; npm i -g agent-device@0.21.31
-    - name: Record
-      timeout-minutes: 35
-      env:
+    - name: Quiet the Mac
+      run: sudo mdutil -a -i off || true; sysctl -n hw.memsize hw.ncpu; uptime
+    - name: Start the phone
+      env: &id002
         ANYWAY: '1'
         SLOW: '1'
         AGENT_DEVICE: agent-device
+      timeout-minutes: 12
+      run: python3 -u .review/rec.py boot x; uptime; vm_stat | head -4
+    - name: Build the tapping tool
+      timeout-minutes: 12
+      run: agent-device prepare ios-runner --platform ios --udid "$(xcrun simctl list devices booted | grep -oE "[0-9A-F-]{36}" | head -1)" --timeout 600000 --json; uptime
+    - name: Record
+      timeout-minutes: 27
+      env: *id002
       run: python3 -u .review/rec.py "$RUNNER_TEMP/app/Otto.app" "$RUNNER_TEMP/raw" ${{ matrix.ids }}
     - if: always()
       uses: actions/upload-artifact@v4
@@ -95,46 +116,3 @@ jobs:
         path: ${{ runner.temp }}/raw
         retention-days: 3
         overwrite: true
-  tap:
-    needs: probe
-    runs-on: xcode-27
-    timeout-minutes: 65
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-        - batch: tap1
-          ids: scroll search job approve people trip
-        - batch: tap2
-          ids: times pins attach code memory settings
-        - batch: tap3
-          ids: cards helpers-sheet listen card money whatsnew
-        - batch: tap4
-          ids: photo browser draft loops health study
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_27.app/Contents/Developer
-    steps:
-    - uses: actions/checkout@v5
-    - uses: actions/download-artifact@v4
-      with:
-        name: app
-        path: ${{ runner.temp }}/app
-    - run: cd "$RUNNER_TEMP/app" && tar xzf app.tgz; npm i -g agent-device@0.21.31
-    - name: Record
-      timeout-minutes: 50
-      env:
-        ANYWAY: '1'
-        SLOW: '1'
-        AGENT_DEVICE: agent-device
-      run: python3 -u .review/rec.py "$RUNNER_TEMP/app/Otto.app" "$RUNNER_TEMP/raw" ${{ matrix.ids }}
-    - if: always()
-      uses: actions/upload-artifact@v4
-      with:
-        name: raw-${{ matrix.batch }}
-        path: ${{ runner.temp }}/raw
-        retention-days: 3
-        overwrite: true
-'on':
-  push:
-    branches:
-    - review-recordings

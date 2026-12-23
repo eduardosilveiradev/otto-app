@@ -41,5 +41,5 @@
 ["Otto's card","settings","Settings","Switches flipped, scrolled to the end.",["-details","-screen","Settings"],4,[["swipe",200,650,200,300,250],["wait",1.2],["swipe",200,650,200,300,250],["wait",1.5]]],
 ["Otto's card","whatsnew","What's new","The change log, older months folded.",["-details","-screen","WhatsNew","-changelog","long"],4,[["swipe",200,700,200,250,250],["wait",1.2],["swipe",200,700,200,250,250],["wait",1.5]]],
 ["Extras","study","Study cards","A card turned over, answered, then the next.",["-studyThread","-studyOpen","cards"],4,[["xy",200,420],["wait",1.6],["tap","label=Knew it"],["wait",1.8]]],
-["First time","welcome","First launch","Welcome, pairing and the steps after it.",["-onboarding"],0.5,[["wait",6]]]
+["First time","welcome","First launch","Welcome, pairing and the steps after it.",["-onboarding"],0.5,[["wait",25]]]
 ]
