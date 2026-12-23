@@ -371,9 +371,10 @@ final class OttoStore {
     @ObservationIgnored private var behind: [Message] = []
     /// Another bubble of Otto's is on its way: the server's span is still open, or one already waits its turn.
     private var moreComing: Bool { serverComposing || behind.contains(where: takesDots) }
-    /// Whether a message waits for the dots: one of Otto's, with words, not here yet (history can bring it first).
+    /// Whether a message waits for the dots: one of Otto's, with words, not here yet (history can bring it first). What the
+    /// server writes by itself never does: nobody was typing it.
     private func takesDots(_ m: Message) -> Bool {
-        m.from == .otto && !m.text.isEmpty && !messages.contains { $0.wireID == m.wireID }
+        m.from == .otto && !m.text.isEmpty && m.component?.kind == nil && !messages.contains { $0.wireID == m.wireID }
     }
 
     /// A "typing off" waiting for a message to finish growing in (`doneComposing`).
@@ -1214,12 +1215,13 @@ final class OttoStore {
             }
         }
         Task {
-            for await (id, text) in backend.edits {
-                if heldBack?.wireID == id { heldBack?.text = text; heldBack?.otp = nil }
+            for await e in backend.edits {
+                let id = e.id
+                if heldBack?.wireID == id { heldBack?.rewrite(e) }
                 if let i = messages.firstIndex(where: { $0.wireID == id }) {
                     if let o = messages[i].otp { KeyboardCode.clear(o.code) }
-                    messages[i].text = text; messages[i].otp = nil
-                } else if let i = behind.firstIndex(where: { $0.wireID == id }) { behind[i].text = text; behind[i].otp = nil }
+                    messages[i].rewrite(e)
+                } else if let i = behind.firstIndex(where: { $0.wireID == id }) { behind[i].rewrite(e) }
                 if otpDrawer?.wireID == id { otpDrawer = nil }
             }
         }
@@ -1277,6 +1279,8 @@ final class OttoStore {
             if let i = messages.firstIndex(where: { $0.wireID == m.wireID }) {
                 // History already brought a code's masked line; the live copy carries the code.
                 if let otp = m.otp, messages[i].otp == nil { messages[i].otp = otp; otpDrawer = messages[i]; offerToKeyboard(otp, sent: m.date) }
+                // The same message again with a component that has moved on (a service that's back): the row changes where it is.
+                if let c = m.component, messages[i].component != c { messages[i].text = m.text; messages[i].component = c }
                 continue
             }
             add(m)
@@ -1517,7 +1521,7 @@ final class OttoStore {
             if let kind = h.patch {   // an edit or tapback for a message older than the page
                 guard let i = index[h.wireID] else { continue }
                 // Otto's tapback, only ever on yours: the one on Otto's is your own, and one you took off stays off.
-                if kind == "reaction" { if messages[i].from == .me { messages[i].reaction = h.reaction } } else if messages[i].text != h.text { if let o = messages[i].otp { KeyboardCode.clear(o.code) }; messages[i].text = h.text; messages[i].otp = nil }
+                if kind == "reaction" { if messages[i].from == .me { messages[i].reaction = h.reaction } } else if messages[i].text != h.text || messages[i].component != h.component { if let o = messages[i].otp { KeyboardCode.clear(o.code) }; messages[i].rewrite(Rewrite(id: h.wireID, text: h.text, component: h.component)) }
                 continue
             }
             guard let i = index[h.wireID] else {
@@ -1545,6 +1549,13 @@ final class OttoStore {
                 if messages[i].isVoice && messages[i].audio == nil && !h.isVoice { messages[i].isVoice = false }
                 // History is the latest text; only one cut at its 8000-character cap keeps the longer local copy.
                 if messages[i].text != h.text && !(h.text.count >= 8000 && messages[i].text.hasPrefix(h.text)) { messages[i].text = h.text }
+                // The component as history has it now: a code still good is in it, one that ran out isn't. One that changed
+                // while the phone was away brings the buttons it changed to.
+                if messages[i].component != h.component {
+                    if messages[i].component != nil { messages[i].buttons = h.buttons }
+                    messages[i].component = h.component
+                }
+                for (row, label) in h.used ?? [:] { messages[i].spend(row, label) }
             }
         }
         drop(gone)
@@ -1836,6 +1847,17 @@ final class OttoStore {
         saveNow()
         ottoTyping = true
         Task { await deliver(m.id) }
+    }
+
+    /// An answer typed or picked in a component (chapters, what a charge was): it goes out as a reply to that message, in
+    /// words, and the component keeps it under `row`. A reply being written in the composer stays as it was.
+    func answer(_ text: String, on id: Message.ID, row: String) {
+        guard let i = messages.firstIndex(where: { $0.id == id }) else { return }
+        messages[i].used = (messages[i].used ?? [:]).merging([row: text]) { _, new in new }
+        let was = replyingTo
+        replyingTo = id
+        send(text)
+        replyingTo = was
     }
 
     /// A tapback, iMessage-style: the same emoji again takes it off.

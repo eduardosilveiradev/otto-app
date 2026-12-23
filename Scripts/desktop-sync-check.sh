@@ -10,6 +10,7 @@ trap 'rm -rf "$T"' EXIT
   sed -n '/^struct Card: Codable/,/MARK: - Views/p' Otto/Cards.swift
   sed -n '/^    static func date(_ s: String?)/,$p' Otto/LiveBackend.swift | sed '$d' | { echo 'enum LiveBackend {'; cat; echo '}'; }
   sed -n '/^struct RecordedCard/,/^}/p' Otto/Recorded.swift
+  sed '/^import/d' Otto/Components.swift
   cat Otto/DesktopSync.swift
   cat <<'SWIFT'
 struct CallRecord: Codable, Equatable {}
@@ -35,6 +36,12 @@ assert(messages.count == 1 && messages[0].wireID == op && messages[0].pending !=
 messages.append(Message(id: local, from: .otto, text: "Pick", buttons: [ActionButton(label: "Choose", data: "choose")], serverID: source, card: Card(blocks: [], actions: [ActionButton(label: "Choose", data: "choose")])))
 restored.snapshot.apply(to: &messages)
 assert(messages.last!.buttons.isEmpty && messages.last!.card!.actions!.isEmpty)
+// A tap on one row of a component, replayed or live, leaves the other rows their buttons.
+let rules = Component(["kind": .string("rules"), "unused": .array(["r1", "r2"].map { .object(["id": .string($0), "title": .string("Rule")]) })])
+messages[messages.count - 1].component = rules
+messages[messages.count - 1].buttons = ["r1", "r2"].flatMap { [ActionButton(label: "delete", data: "delete rule \($0)"), ActionButton(label: "keep", data: "keep rule \($0)")] }
+messages[messages.count - 1].use("keep rule r1", label: "keep")
+restored.snapshot.apply(to: &messages)
 let ids = Set(restored.snapshot.notificationIDs(in: messages))
 assert(ids == [source, local.uuidString])
 assert(!ids.contains("unrelated"))

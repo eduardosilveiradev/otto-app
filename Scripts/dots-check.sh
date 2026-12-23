@@ -22,7 +22,8 @@ def line(pattern):
     return re.search(r'^    .*' + pattern + r'.*$', store, re.M).group(0)
 
 parts = ['import Foundation', backend[backend.index('enum Sender:'):backend.index('struct CalEvent:')],
-         recorded[recorded.index('struct RecordedCard'):recorded.index('/// Sits inside')], '''
+         recorded[recorded.index('struct RecordedCard'):recorded.index('/// Sits inside')], pathlib.Path('Otto/Components.swift').read_text().replace('import Foundation', ''), '''
+enum LiveBackend { static func date(_ s: String?) -> Date? { s.flatMap { try? Date($0, strategy: .iso8601) } } }
 struct DashTrigger: Codable, Hashable {}
 struct OTPCode: Codable, Hashable { var code = "" }
 struct CallRecord: Codable, Hashable {}
@@ -34,7 +35,7 @@ struct Read { var read: Set<String> = [] }
 struct Sync { var snapshot = Read() }
 @MainActor final class Backend {
     let (incoming, say) = AsyncStream<Message>.makeStream()
-    let (edits, edit) = AsyncStream<(String, String)>.makeStream()
+    let (edits, edit) = AsyncStream<Rewrite>.makeStream()
     let (deletes, delete) = AsyncStream<String>.makeStream()
     let (voices, voice) = AsyncStream<(String, RemoteFile?)>.makeStream()
     var desktopSync: Sync?
@@ -146,7 +147,7 @@ extension Store {
             g.addTask { await run("edited and voiced while it waits", ["dots", "a", "b, as edited", "no dots"], rest: 2.4) { s in
                 s.heardComposing(true); s.otto("a"); s.otto("b"); s.heardComposing(false)
                 await wait(0.2)
-                s.backend.edit.yield(("b", "b, as edited"))
+                s.backend.edit.yield(Rewrite(id: "b", text: "b, as edited"))
                 s.backend.voice.yield(("b", RemoteFile(id: "v", name: "b.m4a", kind: "audio")))
                 await wait(1.8)
                 assert(s.messages.last?.isVoice == true && s.messages.last?.audio?.id == "v", "the voice reached it")

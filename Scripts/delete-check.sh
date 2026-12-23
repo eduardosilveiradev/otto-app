@@ -11,8 +11,10 @@ trap 'rm -rf "$T"' EXIT
   sed -n '/^struct RecordedCard/,/^}/p' Otto/Recorded.swift
   sed -n '/^enum Sender:/,/^struct CalEvent:/p' Otto/Backend.swift | sed '$d'
   sed -n '/^struct Card: Codable/,/MARK: - Views/p' Otto/Cards.swift
+  sed '/^import/d' Otto/Components.swift
   cat <<'SWIFT'
 struct CallRecord: Codable, Equatable {}
+enum LiveBackend { static func date(_ s: String?) -> Date? { s.flatMap { try? Date($0, strategy: .iso8601) } } }
 struct DashTrigger: Codable, Equatable {}
 struct OTPCode: Codable, Equatable {}
 enum ImageStore { static func data(_ id: UUID) -> Data? { nil } }
