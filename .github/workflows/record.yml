@@ -1,4 +1,4 @@
-# Films the app's scenarios on a simulator. Lives on this branch only.
+# Builds the app for the simulator, to be filmed elsewhere. Lives on this branch only.
 name: record
 on:
   push: { branches: [review-recordings] }
@@ -7,27 +7,15 @@ concurrency:
   group: record
   cancel-in-progress: true
 jobs:
-  record:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { on: xcode-27, dev: /Applications/Xcode_27.app/Contents/Developer }
-          - { on: macos-26, dev: /Applications/Xcode_26.6.app/Contents/Developer }
-    runs-on: ${{ matrix.on }}
-    timeout-minutes: 120
-    env: { DEVELOPER_DIR: "${{ matrix.dev }}" }
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 40
+    env: { DEVELOPER_DIR: /Applications/Xcode_27.app/Contents/Developer }
     steps:
       - uses: actions/checkout@v5
-      - run: xcrun simctl list runtimes; xcrun simctl io enumerate 2>&1 | head -5; npm i -g agent-device@0.21.31
       - name: Build
         run: |
-          set -o pipefail
-          xcodebuild -project Otto.xcodeproj -scheme Otto -configuration Debug -destination "generic/platform=iOS Simulator" -derivedDataPath "$RUNNER_TEMP/dd" -skipMacroValidation -skipPackagePluginValidation ONLY_ACTIVE_ARCH=YES ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build -quiet 2>&1 | grep -E "error|FAILED|warning: unable" | head -40 || true
-          test -d "$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/Otto.app"
-      - name: Record
-        env: { ANYWAY: "1", AGENT_DEVICE: agent-device }
-        run: python3 -u .review/rec.py "$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/Otto.app" "$RUNNER_TEMP/raw" $(cat .review/only.txt 2>/dev/null)
-      - if: always()
-        uses: actions/upload-artifact@v4
-        with: { name: "raw-${{ matrix.on }}", path: "${{ runner.temp }}/raw", retention-days: 3 }
+          xcodebuild -project Otto.xcodeproj -scheme Otto -configuration Debug -destination "generic/platform=iOS Simulator" -derivedDataPath "$RUNNER_TEMP/dd" -skipMacroValidation -skipPackagePluginValidation ONLY_ACTIVE_ARCH=YES ARCHS=arm64 build -quiet 2>&1 | grep -E "error|FAILED" | head -40 || true
+          cd "$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator" && tar czf "$RUNNER_TEMP/app.tgz" Otto.app
+      - uses: actions/upload-artifact@v4
+        with: { name: app, path: "${{ runner.temp }}/app.tgz", retention-days: 3, compression-level: 0 }
