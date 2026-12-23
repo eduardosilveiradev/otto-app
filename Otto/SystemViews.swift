@@ -157,6 +157,8 @@ struct ActivityScreen: View {
 
 extension String {
     var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
+    /// "Sala 6 · E4", as the server writes two facts on a line, as this app does: "Sala 6, E4".
+    var commas: String { replacing(" · ", with: ", ") }
 }
 
 /// So many of so many, a dot each while they can be counted at a glance, a bar past that.

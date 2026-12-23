@@ -568,7 +568,7 @@ struct ApprovalSheet: View {
                 HStack(alignment: .firstTextBaseline) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(i.quantity > 1 ? "\(i.quantity) × \(i.name)" : i.name)
-                        if let d = i.detail { Text(d).font(.subheadline).foregroundStyle(Color.quietInk) }
+                        if let d = i.detail { Text(d.commas).font(.subheadline).foregroundStyle(Color.quietInk) }
                     }
                     Spacer(minLength: 8)
                     Text(p.money(i.unit * Double(i.quantity))).monospacedDigit().lineLimit(1).layoutPriority(1)   // the name wraps first
@@ -906,7 +906,7 @@ struct PrintedReceipt: View {
             ForEach(Array(payment.items.enumerated()), id: \.offset) { _, i in
                 VStack(alignment: .leading, spacing: 1) {
                     row((i.quantity > 1 ? "\(i.quantity) × \(i.name)" : i.name).uppercased(), payment.money(i.unit * Double(i.quantity))).fontWeight(.bold)
-                    if let d = i.detail { Text(d).foregroundStyle(Color(white: 0.45)) }
+                    if let d = i.detail { Text(d.commas).foregroundStyle(Color(white: 0.45)) }
                 }
                 .padding(.vertical, 4)
             }

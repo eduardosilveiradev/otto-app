@@ -212,7 +212,7 @@ extension RecordedCard {
         default: return detail == "Saved" ? (hasLink ? "Saved a link" : "Saved for later") : "Saved a memory"
         }
     }
-    private var hasLink: Bool { "\(title) \(body ?? "")".contains(/https?:\/\//) }
+    private var hasLink: Bool { "\(title) \(body ?? "")".contains(#/https?:///#) }
     /// The whole note: the body, or for an older row the title it was all put into.
     var noteBody: String? { isShort ? body : [title, body].compactMap { $0 }.joined(separator: "\n\n") }
     /// A loop's day, the one detail a note still has.

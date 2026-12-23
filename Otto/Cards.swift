@@ -275,7 +275,7 @@ private struct ListBlock: View {
                     Row {
                         VStack(alignment: .leading, spacing: 1) {
                             Text(i.title)
-                            if let d = i.detail { Text(d).font(.subheadline).foregroundStyle(Color.quietInk) }
+                            if let d = i.detail { Text(d.commas).font(.subheadline).foregroundStyle(Color.quietInk) }
                         }
                     } trail: {
                         if let t = i.trailing { Text(t).fontWeight(.medium).monospacedDigit() }
@@ -421,7 +421,7 @@ private struct ProgressBlock: View {
                 Text(p.formatted(.percent.precision(.fractionLength(0)))).font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
             }
             Meter(share: p)
-            if let d = progress.detail { Text(d).font(.footnote).foregroundStyle(Color.quietInk) }
+            if let d = progress.detail { Text(d.commas).font(.footnote).foregroundStyle(Color.quietInk) }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(progress.label)
@@ -442,7 +442,7 @@ private struct TimelineBlock: View {
                         .frame(width: timeWidth, alignment: .leading)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(m.title).font(.subheadline).foregroundStyle(done ? .secondary : .primary)
-                        if let d = m.detail { Text(d).font(.footnote).foregroundStyle(.secondary) }
+                        if let d = m.detail { Text(d.commas).font(.footnote).foregroundStyle(.secondary) }
                     }
                     .padding(.leading, 18)
                     .padding(.bottom, n == items.count - 1 ? 0 : 12)

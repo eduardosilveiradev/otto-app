@@ -691,7 +691,7 @@ private struct WeekCard: View {
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(i.title).font(size: 16, relativeTo: .callout).lineLimit(3)
-                        if let d = i.detail { Text(d.replacing(" · ", with: ", ")).font(size: 14, relativeTo: .subheadline).foregroundStyle(Color.quietInk).lineLimit(2) }
+                        if let d = i.detail { Text(d.commas).font(size: 14, relativeTo: .subheadline).foregroundStyle(Color.quietInk).lineLimit(2) }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     if let v = i.value { Text(v).font(size: 16, weight: .semibold, relativeTo: .callout).monospacedDigit().fixedSize() }
@@ -824,7 +824,7 @@ private struct PairCard: View {
     /// The server's words on what it would get, and its warning on its own, which is the part to read.
     private var terms: (gets: String?, warning: String) {
         let own = "Approve only if you see this code on your own screen now."
-        guard let all = access?.replacing(" · ", with: ", ") else { return (nil, own) }
+        guard let all = access?.commas else { return (nil, own) }
         guard let r = all.range(of: "Approve only if") else { return (all, own) }
         let gets = all[..<r.lowerBound].trimmingCharacters(in: .whitespaces.union(.init(charactersIn: ".")))
         return (gets.isEmpty ? nil : gets, String(all[r.lowerBound...]))
@@ -872,7 +872,7 @@ struct WhySheet: View {
     private var icon: String {
         let s = src ?? ""
         return s.hasPrefix("trigger") ? "eye" : s.contains("mail") ? "envelope" : s.contains("remind") || s.contains("nudge") ? "bell"
-            : s.contains("agent") || s.contains("job") ? "hammer" : s.contains("calendar") ? "calendar" : "sparkle"
+            : s.contains("agent") || s.contains("job") ? "hammer" : s.contains("calendar") ? "calendar" : "text.bubble"
     }
 
     var body: some View {
