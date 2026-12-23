@@ -1283,14 +1283,14 @@ func messageWhen(_ d: Date) -> String {
 }
 
 /// The day half: Today, Yesterday, a weekday within the week, then the date.
-func messageDay(_ d: Date) -> String {
+func messageDay(_ d: Date, now: Date = .now) -> String {
     let cal = Calendar.current
-    let days = cal.dateComponents([.day], from: cal.startOfDay(for: d), to: cal.startOfDay(for: .now)).day ?? 0
+    let days = cal.dateComponents([.day], from: cal.startOfDay(for: d), to: cal.startOfDay(for: now)).day ?? 0
     switch days {
     case 0: return "Today"
     case 1: return "Yesterday"
     case 2..<7: return d.formatted(.dateTime.weekday(.wide))
-    default: return cal.isDate(d, equalTo: .now, toGranularity: .year)
+    default: return cal.isDate(d, equalTo: now, toGranularity: .year)
         ? d.formatted(.dateTime.month(.abbreviated).day())
         : d.formatted(.dateTime.month(.abbreviated).day().year())
     }
@@ -1298,13 +1298,20 @@ func messageDay(_ d: Date) -> String {
 
 struct Stamp: View {
     let date: Date
+    /// The day it is now. The date never changes, so without this last night's "Today" was still there in the morning.
+    @State private var today = Calendar.current.startOfDay(for: .now)
     var body: some View {
-        (Text(messageDay(date)).fontWeight(.semibold) + Text(" " + date.formatted(date: .omitted, time: .shortened)))
+        (Text(messageDay(date, now: today)).fontWeight(.semibold) + Text(" " + date.formatted(date: .omitted, time: .shortened)))
             .font(size: 11, relativeTo: .caption2)
             .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity)
             .padding(.top, 14).padding(.bottom, 8)
+            // Midnight with the thread open, and coming back, for a night in the background or a new time zone.
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in turn() }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in turn() }
     }
+    /// The day's start, not the time: the same all day, so coming back again that day changes nothing.
+    private func turn() { today = Calendar.current.startOfDay(for: .now) }
 }
 
 /// A prompt typed into Otto's terminal, set like a Stamp: the time and its first words.
