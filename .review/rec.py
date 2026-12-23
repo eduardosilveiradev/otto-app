@@ -44,13 +44,19 @@ def drawn(limit=60):
         time.sleep(.25)
     print('   never drew'); return limit
 SLOW = bool(os.environ.get('SLOW'))
+TAPS = any(st[0] != 'wait' for sc in json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'scenes.json'))) if not only or sc[1] in only for st in sc[6])
+if SLOW and TAPS: # builds the tapping helper while nothing else runs
+    r0 = run(*AD, 'prepare', 'ios-runner', '--platform', 'ios', '--udid', DEV, '--timeout', '600000', timeout=660); print('tool built:', r0.returncode, (r0.stdout + r0.stderr)[-400:], flush=True)
 if SLOW:
     for i in range(3):
         S('launch', DEV, ID, '-wipeDefaults', '-onboarded', 'YES', '-noNotificationPrompt', '-demoThread'); took = drawn(120); print('warm-up', i, round(took, 1), 's', flush=True)
         if i == 2 and took >= 120: sys.exit('the app never drew')
         time.sleep(4); S('terminate', DEV, ID); time.sleep(1)
-    print('tool ready:', getattr(run(*AD, 'open', ID, '--platform', 'ios', '--udid', DEV, '--session', 'review', '--timeout', '400000', timeout=600), 'returncode', None), flush=True)
-    ad0 = run(*AD, 'press', '200', '400', '--platform', 'ios', '--udid', DEV, '--session', 'review', timeout=600); print('first press:', ad0.returncode, (ad0.stdout + ad0.stderr)[:200], flush=True)
+        if took < 12: break
+    if TAPS:
+        o = run(*AD, 'open', ID, '--platform', 'ios', '--udid', DEV, '--session', 'review', '--timeout', '400000', timeout=600); print('tool ready:', o.returncode, (o.stdout + o.stderr)[-300:], flush=True)
+        p0 = run(*AD, 'press', '200', '400', '--platform', 'ios', '--udid', DEV, '--session', 'review', timeout=300); print('first press:', p0.returncode, (p0.stdout + p0.stderr)[:300], flush=True)
+        if o.returncode or p0.returncode: S('shutdown', DEV); sys.exit('the tapping tool never worked')
 TAP = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'taps.json')))
 def act(s):
     k = s[0]

@@ -1,26 +1,140 @@
-# Builds the app for the simulator, to be filmed elsewhere. Lives on this branch only.
+# Films the app's scenarios on simulators. Lives on this branch only.
 name: record
-on:
-  push: { branches: [review-recordings] }
-permissions: { contents: read }
+permissions:
+  contents: read
 concurrency:
   group: record
   cancel-in-progress: true
 jobs:
   build:
     runs-on: xcode-27
-    timeout-minutes: 110
-    env: { DEVELOPER_DIR: /Applications/Xcode_27.app/Contents/Developer }
+    timeout-minutes: 40
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.app/Contents/Developer
     steps:
-      - uses: actions/checkout@v5
-      - name: Build
-        run: |
-          xcodebuild -project Otto.xcodeproj -scheme Otto -configuration Debug -destination "generic/platform=iOS Simulator" -derivedDataPath "$RUNNER_TEMP/dd" -skipMacroValidation -skipPackagePluginValidation ONLY_ACTIVE_ARCH=YES ARCHS=arm64 build -quiet 2>&1 | grep -E "error|FAILED" | head -40 || true
-          cd "$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator" && tar czf "$RUNNER_TEMP/app.tgz" Otto.app
-      - run: npm i -g agent-device@0.21.31
-      - name: Record
-        env: { ANYWAY: "1", SLOW: "1", AGENT_DEVICE: agent-device }
-        run: python3 -u .review/rec.py "$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/Otto.app" "$RUNNER_TEMP/raw" $(cat .review/only.txt 2>/dev/null)
-      - if: always()
-        uses: actions/upload-artifact@v4
-        with: { name: raw, path: "${{ runner.temp }}/raw", retention-days: 3 }
+    - uses: actions/checkout@v5
+    - name: Build
+      run: 'xcodebuild -project Otto.xcodeproj -scheme Otto -configuration Debug -destination "generic/platform=iOS Simulator" -derivedDataPath "$RUNNER_TEMP/dd" -skipMacroValidation -skipPackagePluginValidation ONLY_ACTIVE_ARCH=YES ARCHS=arm64 build -quiet 2>&1 | grep -E "error|FAILED" | head -40 || true
+
+        cd "$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator" && tar czf "$RUNNER_TEMP/app.tgz" Otto.app
+
+        '
+    - uses: actions/upload-artifact@v4
+      with:
+        name: app
+        path: ${{ runner.temp }}/app.tgz
+        retention-days: 3
+        if-no-files-found: error
+  watch:
+    needs: build
+    runs-on: xcode-27
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - batch: watch1
+          ids: launch burst working jobs pay talk-work
+        - batch: watch2
+          ids: launch-offline long-answer todos composer talk welcome
+        - batch: watch3
+          ids: bubbles unread helpers voice talk-cut
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.app/Contents/Developer
+    steps:
+    - uses: actions/checkout@v5
+    - uses: actions/download-artifact@v4
+      with:
+        name: app
+        path: ${{ runner.temp }}/app
+    - run: cd "$RUNNER_TEMP/app" && tar xzf app.tgz; npm i -g agent-device@0.21.31
+    - name: Record
+      timeout-minutes: 35
+      env:
+        ANYWAY: '1'
+        SLOW: '1'
+        AGENT_DEVICE: agent-device
+      run: python3 -u .review/rec.py "$RUNNER_TEMP/app/Otto.app" "$RUNNER_TEMP/raw" ${{ matrix.ids }}
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: raw-${{ matrix.batch }}
+        path: ${{ runner.temp }}/raw
+        retention-days: 3
+        overwrite: true
+  probe:
+    needs: build
+    runs-on: xcode-27
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - batch: probe1
+          ids: send hold
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.app/Contents/Developer
+    steps:
+    - uses: actions/checkout@v5
+    - uses: actions/download-artifact@v4
+      with:
+        name: app
+        path: ${{ runner.temp }}/app
+    - run: cd "$RUNNER_TEMP/app" && tar xzf app.tgz; npm i -g agent-device@0.21.31
+    - name: Record
+      timeout-minutes: 35
+      env:
+        ANYWAY: '1'
+        SLOW: '1'
+        AGENT_DEVICE: agent-device
+      run: python3 -u .review/rec.py "$RUNNER_TEMP/app/Otto.app" "$RUNNER_TEMP/raw" ${{ matrix.ids }}
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: raw-${{ matrix.batch }}
+        path: ${{ runner.temp }}/raw
+        retention-days: 3
+        overwrite: true
+  tap:
+    needs: probe
+    runs-on: xcode-27
+    timeout-minutes: 65
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - batch: tap1
+          ids: scroll search job approve people trip
+        - batch: tap2
+          ids: times pins attach code memory settings
+        - batch: tap3
+          ids: cards helpers-sheet listen card money whatsnew
+        - batch: tap4
+          ids: photo browser draft loops health study
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.app/Contents/Developer
+    steps:
+    - uses: actions/checkout@v5
+    - uses: actions/download-artifact@v4
+      with:
+        name: app
+        path: ${{ runner.temp }}/app
+    - run: cd "$RUNNER_TEMP/app" && tar xzf app.tgz; npm i -g agent-device@0.21.31
+    - name: Record
+      timeout-minutes: 50
+      env:
+        ANYWAY: '1'
+        SLOW: '1'
+        AGENT_DEVICE: agent-device
+      run: python3 -u .review/rec.py "$RUNNER_TEMP/app/Otto.app" "$RUNNER_TEMP/raw" ${{ matrix.ids }}
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: raw-${{ matrix.batch }}
+        path: ${{ runner.temp }}/raw
+        retention-days: 3
+        overwrite: true
+'on':
+  push:
+    branches:
+    - review-recordings
