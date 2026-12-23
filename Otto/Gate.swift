@@ -255,9 +255,8 @@ struct GateSheet: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(card.gate.map { "Gate \($0)" } ?? card.flightLabel).font(size: 48, weight: .semibold, relativeTo: .largeTitle).tracking(-1.4)
                             .contentTransition(.numericText()).accessibilityAddTraits(.isHeader)
-                        if let time = card.departsEst ?? card.departs {
-                            Text(card.toCity.map { "Leaves for \($0) at \(time)" } ?? "Leaves at \(time)").font(size: 20, relativeTo: .title3).foregroundStyle(Color.quietInk)
-                        }
+                        let time = card.departsEst ?? card.departs
+                        Text(card.toCity.map { "Leaves for \($0) at \(time)" } ?? "Leaves at \(time)").font(size: 20, relativeTo: .title3).foregroundStyle(Color.quietInk)
                     }
                     BoardingPass(card: card, watch: watch, showPass: $showPass)
                     if !card.notes.isEmpty {
