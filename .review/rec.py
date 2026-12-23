@@ -26,8 +26,13 @@ def device():
             print('simulator:', t, rt, u or made.stderr.strip()[:160], flush=True)
             if re.fullmatch(r'[0-9A-F-]{36}', u): return u, 'Shutdown'
     sys.exit('no simulator could be made')
+def calm(limit=600):
+    """A first start leaves GitHub's small Macs at a load of 100 to 300 for minutes; launching into that freezes them."""
+    t = time.time(); time.sleep(45)
+    while time.time() - t < limit and os.getloadavg()[0] > 15: time.sleep(10)
+    print('calm after', round(time.time() - t), 's, load', round(os.getloadavg()[0], 1), flush=True)
 DEV, state = device(); S = lambda *a, **k: run('xcrun', 'simctl', *a, **k)
-if state != 'Booted': print(S('boot', DEV).stderr); S('bootstatus', DEV, '-b', timeout=900); print('started', flush=True); time.sleep(60 if os.environ.get('SLOW') else 0)
+if state != 'Booted': print(S('boot', DEV).stderr); S('bootstatus', DEV, '-b', timeout=900); print('started', flush=True); calm() if os.environ.get('SLOW') else None
 if APP == 'boot': sys.exit(0)
 S('install', DEV, APP, timeout=200); S('ui', DEV, 'appearance', 'dark'); S('privacy', DEV, 'grant', 'microphone', ID)
 S('status_bar', DEV, 'override', '--time', '9:41', '--batteryLevel', '100', '--batteryState', 'charged', '--cellularBars', '4', '--wifiBars', '3', '--dataNetwork', 'wifi')

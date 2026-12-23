@@ -664,7 +664,7 @@
 [
 [
 "tap",
-"speed"
+"play"
 ],
 [
 "wait",
@@ -676,7 +676,23 @@
 ],
 [
 "wait",
-1.6
+1
+],
+[
+"tap",
+"speed"
+],
+[
+"wait",
+1
+],
+[
+"tap",
+"play"
+],
+[
+"wait",
+1.2
 ]
 ]
 ],
@@ -910,7 +926,7 @@
 "Otto's card",
 "loops",
 "Loops",
-"Tick one off, then scroll.",
+"What's open, the overnight tidy-up, and what closed.",
 [
 "-details",
 "-screen",
@@ -1133,7 +1149,7 @@
 "Otto's card",
 "settings",
 "Settings",
-"Switches flipped, scrolled to the end.",
+"Every switch, scrolled to the end and back.",
 [
 "-details",
 "-screen",
