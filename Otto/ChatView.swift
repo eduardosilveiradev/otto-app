@@ -383,6 +383,9 @@ struct ChatView: View {
                         CallLine(record: record, date: m.date, afterStamp: newBlock).id(m.id).threadRow(m.id.uuidString, scroller).transition(fade)
                     } else if m.from == .terminal {
                         TerminalLine(message: m, afterStamp: newBlock).id(m.id).threadRow(m.id.uuidString, scroller).transition(fade)
+                    } else if case .done(let what)? = m.component?.kind {
+                        DoneLine(what: what, time: m.date.formatted(date: .omitted, time: .shortened), afterStamp: newBlock)
+                            .id(m.id).threadRow(m.id.uuidString, scroller).transition(fade)
                     } else {
                         let quote = m.replyTo.flatMap { byWire[$0] }
                         let runEnds = next?.from != m.from || next.map { $0.date.timeIntervalSince(m.date) > 3600 } ?? true
@@ -1413,7 +1416,13 @@ private struct Row: View {
     private static let inset = Bubble.inset
     /// At the accessibility sizes the bubble takes the whole row: huge words in a column short of it wrap every one or two.
     @Environment(\.dynamicTypeSize) private var type
-    private var beside: CGFloat { type.isAccessibilitySize ? 0 : Self.inset }
+    private var beside: CGFloat {
+        if type.isAccessibilitySize { return 0 }
+        // A component keeps the width it has on a full-size phone (306) for as long as the row has it to give.
+        return component == nil ? Self.inset : min(Self.inset, max(0, UIScreen.main.bounds.width - 32 - 306))
+    }
+    /// What the server wrote by itself, drawn instead of the bubble and the card.
+    private var component: Component.Kind? { mine ? nil : message.component?.kind }
     @GestureState private var dragging = false
     // Where a fresh or growing bubble is on its way in. They start at the start, so the first frame drawn is there:
     // set to it on appear and animated back in the same turn, SwiftUI saw no change and drew none of the way.
@@ -1442,12 +1451,20 @@ private struct Row: View {
     @State private var selecting = false
     @State private var link: URL?
     @State private var sharing: URL?
+    #if DEBUG
+    /// `-whyOpen`: the reasons sheet up from the start, for screenshots.
     @State private var whyShown = false
+    private func openWhy() { if message.why != nil, ProcessInfo.processInfo.arguments.contains("-whyOpen") { whyShown = true } }
+    #else
+    @State private var whyShown = false
+    #endif
     @State private var preview: LPLinkMetadata?
     @Environment(\.openURL) private var openURL
     @Environment(\.threadScroller) private var threadScroller
     private var mine: Bool { message.from == .me }
-    private var text: AttributedString { Self.linked(message.text) }
+    private var text: AttributedString { Self.linked(said) }
+    /// Its words, less the "(held while …)" the label over it says.
+    private var said: String { message.held == nil ? message.text : Held.strip(message.text) }
 
     /// The text with its URLs marked as links (underlined, so they read on either bubble colour).
     /// A long one shows as its start and "…"; the link itself stays whole.
@@ -1508,7 +1525,7 @@ private struct Row: View {
                     let unnamed = to == nil
                     let buttons = ForEach(Array(message.buttons.enumerated()), id: \.element.id) { i, b in
                         let button = Button { if unnamed && i == 0 { blindSend = b } else { press(b) } } label: {
-                            Text(Self.buttonTitle(b.label)).frame(maxWidth: .infinity)
+                            Text(b.words).frame(maxWidth: .infinity)
                         }
                         .font(size: 16, weight: .semibold, relativeTo: .callout).controlSize(.large)
                         if i == 0 && !unnamed { button.mainButton() } else { button.quietButton() }
@@ -1545,18 +1562,13 @@ private struct Row: View {
         let s = t.trimmingCharacters(in: CharacterSet(charactersIn: ":").union(.whitespaces))
         return s.isEmpty ? nil : s.prefix(1).uppercased() + s.dropFirst()
     }
-    /// A button's label for a capsule: "send ✓" is "Send".
-    static func buttonTitle(_ label: String) -> String {
-        let s = label.trimmingCharacters(in: .symbols.union(.whitespaces))
-        return s.isEmpty ? label : s.prefix(1).uppercased() + s.dropFirst()
-    }
 
     static func lessOfThis(_ m: Message) -> String {
         "less of this: \(m.src ?? "unknown") — re: \"\(m.text.prefix(40))\""
     }
     /// The first link worth a card: not for photos, voice notes, audio or drafts.
     static func previewURL(_ m: Message) -> URL? {
-        if m.isPhoto || m.isVoice || m.audio != nil || m.draft != nil { return nil }
+        if m.isPhoto || m.isVoice || m.audio != nil || m.draft != nil || m.component?.kind != nil { return nil }
         return linked(m.text).runs.lazy.compactMap(\.link).first
     }
     /// A message that is nothing but the link: the bubble gives way to the card once metadata lands (Messages behaviour).
@@ -1567,7 +1579,7 @@ private struct Row: View {
     /// A photo or file with no words is only itself: no empty bubble under it. A voice note is its bubble.
     private var textShown: Bool {
         let attached = message.isPhoto || !(message.files ?? []).isEmpty || !(message.card?.shown.isEmpty ?? true)
-        return (!attached || !message.text.isEmpty || message.isVoice || message.audio != nil) && !hidesText
+        return component == nil && (!attached || !message.text.isEmpty || message.isVoice || message.audio != nil) && !hidesText
     }
     private var hidesText: Bool { preview != nil && Self.previewURL(message).map { Self.isOnlyLink(message, $0) } == true }
 
@@ -1646,7 +1658,7 @@ private struct Row: View {
         let who = mine ? "You" : "Otto"
         if message.isVoice || message.audio != nil { return "\(who): voice message. \(message.text), \(sentAt)" }
         if let d = message.draft { return "\(who): \(d.head) \(d.body), \(sentAt)" }
-        return "\(who): \(message.text), \(sentAt)"
+        return "\(who): \(said), \(sentAt)"
     }
     /// When it was sent, as the thread pulled left shows it (SendTime) and VoiceOver reads it after the words.
     private var sentAt: String { message.date.formatted(date: .omitted, time: .shortened) }
@@ -1659,12 +1671,14 @@ private struct Row: View {
         if let url = firstLink { a.append(("Open Link", { openURL(url) })) }
         return a
     }
-    /// Lines Otto wrote down while answering: a schedule, a memory, a code.
-    private var hasChips: Bool { message.otp != nil || !(message.recorded ?? []).isEmpty || !(message.scheduled ?? []).isEmpty }
+    /// Rows inside the bubble: a schedule, a payment, a person, a place, a code. The rest of what Otto wrote down is one line
+    /// under it (NotesLine).
+    private var hasChips: Bool { message.otp != nil || (message.recorded ?? []).contains { !$0.isNote } || !(message.scheduled ?? []).isEmpty }
+    private var notes: [RecordedCard] { mine ? [] : (message.recorded ?? []).filter(\.isNote) }
     private var chips: some View {
         VStack(spacing: 4) {
             ForEach(message.scheduled ?? []) { ScheduleChip(trigger: $0) }
-            ForEach(message.recorded ?? []) { RecordedChip(card: $0, message: message.id) }
+            ForEach((message.recorded ?? []).filter { !$0.isNote }) { RecordedChip(card: $0, message: message.id) }
             OTPChip(message: message)
         }
         .padding(.horizontal, 8 - Bubble.h).padding(.top, 2)
@@ -1734,6 +1748,7 @@ private struct Row: View {
                 .accessibilityLabel(quote.map { "In reply to \($0.from == .me ? "you" : "Otto"): \(Self.summary($0))" } ?? String(localized: "In reply to a deleted message"))
                 .accessibilityHint(quote == nil ? "" : "Shows the original message")
             }
+            if let held = message.held { HeldLine(held: held) }
             if let img = Thumbs.image(for: message) {
                 Image(uiImage: img).resizable().scaledToFit()
                     .frame(maxWidth: 280, maxHeight: 340)
@@ -1820,10 +1835,6 @@ private struct Row: View {
                         .readingSheet()
                         .presentationDragIndicator(.visible)
                 }
-                .alert("Why this?", isPresented: $whyShown, presenting: message.why) { _ in
-                    Button("Less of this", role: .destructive) { onTap(ActionButton(label: "Less of this", data: Self.lessOfThis(message))) }
-                    Button("OK", role: .cancel) {}
-                } message: { Text($0) }
                 // Messages' mark for a send that didn't make it, beside the bubble; the line under it has the retry.
                 // It grows in beside the bubble as the bubble steps aside for it (a fade under Reduce Motion).
                 .overlay(alignment: .trailing) {
@@ -1837,7 +1848,13 @@ private struct Row: View {
                 // Under Reduce Motion the bubble steps aside at once and only the mark fades in.
                 .animation(still ? nil : .spring(duration: 0.35, bounce: 0), value: message.failed)
             }
-            if !mine, let card = message.card, !card.shown.isEmpty {
+            if let component {
+                ComponentView(message: message, kind: component, press: press)
+                    .bubbleMid(!message.isPhoto && (message.files ?? []).isEmpty)
+                    .modifier(Reactable(message: message, badge: true, reactor: reactor, react: react, reply: reply, pin: pinChoice, copy: copyText,
+                                        why: message.why == nil ? nil : { whyShown = true }))
+            }
+            if !mine, component == nil, let card = message.card, !card.shown.isEmpty {
                 // A card with no bubble over it carries the message's menu (Pin, and the rest a bubble has).
                 if textShown || Thumbs.image(for: message) != nil || !(message.files ?? []).isEmpty { CardView(card: card, press: press) }
                 else { CardView(card: card, press: press).bubbleMid().modifier(Reactable(message: message, badge: true, reactor: reactor, react: react, reply: reply, pin: pinChoice)) }
@@ -1889,8 +1906,11 @@ private struct Row: View {
                     .padding(.top, -1)   // 3pt from its note: halfway to the next bubble it read as neither's
             }
 
-            // Otto's buttons, as pills under the bubble. A draft keeps its buttons inside its card.
-            if !message.buttons.isEmpty, message.draft == nil {
+            // What Otto wrote down while answering, in one line.
+            if !notes.isEmpty { NotesLine(notes: notes, message: message.id) }
+
+            // Otto's buttons, as pills under the bubble. A draft or a component keeps its buttons inside its card.
+            if !message.buttons.isEmpty, message.draft == nil, component == nil {
                 ActionPills(buttons: message.buttons, press: press).padding(.top, 2)   // 6 under the bubble, for their tap targets (hitSlop)
             }
 
@@ -1928,6 +1948,12 @@ private struct Row: View {
             .modifier(SendMorph(progress: (fresh && textShown) || sent ? morph : 1, lift: sentLift ?? lift, still: still))
             // "Sending…" to "Delivered" to "Read": the same height, and a fade between them.
             .animation(.easeOut(duration: 0.2), value: message.pending)
+        }
+        #if DEBUG
+        .onAppear(perform: openWhy)
+        #endif
+        .sheet(isPresented: $whyShown) {
+            WhySheet(why: message.why ?? "", src: message.src) { onTap(ActionButton(label: "Less of this", data: Self.lessOfThis(message))) }
         }
         // On the row, not the bubble: a bare link's bubble gives way to its card, and the card shares too.
         .sheet(item: $sharing) { ShareSheet(items: [$0]).presentationDetents([.medium, .large]) }
@@ -2671,6 +2697,8 @@ private struct Reactable: ViewModifier {
     var pin: PinChoice? = nil
     /// A photo copies as the picture; other files have nothing to copy.
     var copy: (() -> Void)? = nil
+    /// Why Otto sent it, on a component (a bubble's menu has its own).
+    var why: (() -> Void)? = nil
     func body(content: Content) -> some View {
         let shown = badge && message.reaction != nil
         content
@@ -2685,10 +2713,11 @@ private struct Reactable: ViewModifier {
                 Button("Reply", systemImage: "arrowshape.turn.up.left", action: reply)
                 if let pin { pin.button }
                 if let copy { Button("Copy", systemImage: "doc.on.doc", action: copy) }
+                if let why { Divider(); Button("Why this?", systemImage: "questionmark.circle", action: why) }
             }
             // The message's own actions once (where the tapback sits); a photo's Copy on every photo.
             .modifier(SpokenActions(message: message, label: nil, reactor: reactor, react: react, reply: reply, copy: copy,
-                                    extra: pin.map { [($0.label, $0.toggle)] } ?? [], enabled: badge))
+                                    extra: (pin.map { [($0.label, $0.toggle)] } ?? []) + (why.map { [("Why this?", $0)] } ?? []), enabled: badge))
     }
 }
 
