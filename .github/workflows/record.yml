@@ -8,9 +8,15 @@ concurrency:
   cancel-in-progress: true
 jobs:
   record:
-    runs-on: xcode-27
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { on: xcode-27, dev: /Applications/Xcode_27.app/Contents/Developer }
+          - { on: macos-26, dev: /Applications/Xcode_26.6.app/Contents/Developer }
+    runs-on: ${{ matrix.on }}
     timeout-minutes: 120
-    env: { DEVELOPER_DIR: /Applications/Xcode_27.app/Contents/Developer }
+    env: { DEVELOPER_DIR: "${{ matrix.dev }}" }
     steps:
       - uses: actions/checkout@v5
       - run: xcrun simctl list runtimes; xcrun simctl io enumerate 2>&1 | head -5; npm i -g agent-device@0.21.31
@@ -24,4 +30,4 @@ jobs:
         run: python3 -u .review/rec.py "$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/Otto.app" "$RUNNER_TEMP/raw" $(cat .review/only.txt 2>/dev/null)
       - if: always()
         uses: actions/upload-artifact@v4
-        with: { name: raw, path: "${{ runner.temp }}/raw", retention-days: 3 }
+        with: { name: "raw-${{ matrix.on }}", path: "${{ runner.temp }}/raw", retention-days: 3 }
