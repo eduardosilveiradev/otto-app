@@ -90,6 +90,31 @@ struct CodeJobs: Decodable {
     }
 }
 
+/// The Mac's last list of jobs, on disk: their cards are there when the app opens, and with the Mac out of reach.
+/// The file names the Mac it came from. Another Mac's is never shown: it's deleted at the next launch, or as the pair
+/// is forgotten (LiveBackend).
+enum KeptJobs {
+    private struct Kept: Codable { let server: String; let list: Data }
+    /// In Caches: iOS may clear it, and the Mac sends the list again.
+    private static let file = URL.cachesDirectory.appending(path: "jobs.plist")
+
+    /// The list as the Mac sent it, so it reads back exactly as an answer does.
+    static func save(_ list: Data, from server: URL) {
+        let plist = PropertyListEncoder()
+        plist.outputFormat = .binary
+        try? plist.encode(Kept(server: server.absoluteString, list: list)).write(to: file, options: .atomic)
+    }
+
+    /// Nil when nothing is kept, or what is came from another Mac than `server`: that goes.
+    static func load(for server: URL) -> [CodeJob]? {
+        guard let data = try? Data(contentsOf: file) else { return nil }
+        guard let kept = try? PropertyListDecoder().decode(Kept.self, from: data), kept.server == server.absoluteString else { clear(); return nil }
+        return (try? JSONDecoder().decode(CodeJobs.self, from: kept.list))?.jobs
+    }
+
+    static func clear() { try? FileManager.default.removeItem(at: file) }
+}
+
 extension CodeJob {
     /// The state in a word or two, as the card and the sheet say it.
     var stateLabel: String {
@@ -127,8 +152,15 @@ enum JobVerb: String { case answer, steer, stop, merge, resolve }
 @MainActor @Observable
 final class JobStore {
     private(set) var byID: [String: CodeJob] = [:]
-    func set(_ jobs: [CodeJob]) { byID = Dictionary(jobs.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }) }
+    /// The list kept from last time (KeptJobs), drawn until the Mac sends its own. Apart from `byID`, because the Mac may
+    /// have moved on: an old question can't be answered, and what changed in between is no news.
+    private(set) var kept: [String: CodeJob] = [:]
+    /// The job as the Mac has it, or as it last had it.
+    func job(_ id: String) -> CodeJob? { byID[id] ?? kept[id] }
+    func set(_ jobs: [CodeJob]) { byID = Self.index(jobs); if !kept.isEmpty { kept = [:] } }
+    func restore(_ jobs: [CodeJob]) { kept = Self.index(jobs) }
     func put(_ job: CodeJob) { byID[job.id] = job }
+    private static func index(_ jobs: [CodeJob]) -> [String: CodeJob] { Dictionary(jobs.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }) }
 }
 
 // MARK: - The card under a message
@@ -164,9 +196,14 @@ struct JobStateMark: View {
 /// shows its question, with the answers it offered as buttons.
 struct JobCard: View {
     let job: CodeJob
+    /// The Mac has listed it since the app opened. The list kept from last time may ask what was answered long ago, and an
+    /// answer goes to whatever the agent asks now, so its buttons wait for the Mac's own.
+    let live: Bool
     @Environment(OttoStore.self) private var store
     @State private var open = false
     @State private var answering = false
+    /// Why the last answer didn't go.
+    @State private var failed: String?
     /// The card grows into its sheet and shrinks back into place (the contact card's zoom).
     @Namespace private var zoom
     /// At the accessibility sizes the title and question run on: cut short, the question sat over its answers as a fragment.
@@ -208,8 +245,13 @@ struct JobCard: View {
                     HStack(spacing: 8) { answerButtons(answers) }
                     VStack(alignment: .leading, spacing: 8) { answerButtons(answers) }
                 }
-                .disabled(answering)
+                // Off while the Mac is out of reach too, as an approval's are: a try would sit for two minutes.
+                .disabled(answering || !live || store.asleep)
                 .padding(.horizontal, 14).padding(.top, 12)
+                if let failed {
+                    Text(failed).font(size: 13, relativeTo: .footnote).foregroundStyle(Color.redInk)
+                        .padding(.horizontal, 14).padding(.top, 8)
+                }
             }
 
             Divider().padding(.top, 12)
@@ -223,6 +265,7 @@ struct JobCard: View {
             .padding(.horizontal, 14)
         }
         .ottoCard()
+        .onChange(of: job.question) { failed = nil }   // it was about the last question
         .matchedTransitionSource(id: job.id, in: zoom)
         .sheet(isPresented: $open) { JobSheet(id: job.id).environment(store).navigationTransition(.zoom(sourceID: job.id, in: zoom)) }
         #if DEBUG
@@ -234,8 +277,15 @@ struct JobCard: View {
     @ViewBuilder private func answerButtons(_ answers: [String]) -> some View {
         ForEach(Array(answers.prefix(3).enumerated()), id: \.offset) { i, a in
             let button = Button(a) {
-                answering = true
-                Task { _ = await store.jobAction(.answer, id: job.id, text: a); answering = false }
+                answering = true; failed = nil
+                Task {
+                    let why = await store.jobAction(.answer, id: job.id, text: a)
+                    answering = false; failed = why
+                    guard let why else { return }
+                    AccessibilityNotification.Announcement(why).post()
+                    // The job may be over, or the answer taken and only the Mac's word lost: the card then moves on.
+                    await store.refreshJobs()
+                }
             }
             .font(size: 15, weight: .semibold, relativeTo: .subheadline)
             // A pill on one line, a rounded box when a long answer wraps.
@@ -265,7 +315,9 @@ struct JobSheet: View {
     /// A time as wide as they come ("10:58 AM"), as this phone writes them: it sets the steps' time column.
     private static let widest = Calendar.current.date(bySettingHour: 10, minute: 58, second: 0, of: .now)!
 
-    private var job: CodeJob? { store.jobs.byID[id] }
+    private var job: CodeJob? { store.jobs.job(id) }
+    /// As JobCard's: until the Mac has listed it, there's nothing to answer, steer, stop or merge.
+    private var live: Bool { store.jobs.byID[id] != nil }
 
     var body: some View {
         NavigationStack {
@@ -300,6 +352,8 @@ struct JobSheet: View {
                     }
                     // It moves on while the sheet is open: the pill cross-fades to where it stands now.
                     .animation(.spring(duration: 0.35, bounce: 0), value: job.state)
+                    // Why everything under it is off.
+                    if !live, store.asleep { Text("Couldn’t reach your Mac. This is as it was when it last answered.").font(.footnote).foregroundStyle(.secondary) }
                 }
 
                 if job.needsYou, let q = job.question { question(job, q) }
@@ -346,7 +400,7 @@ struct JobSheet: View {
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(.tertiarySystemFill), in: .rect(cornerRadius: 16, style: .continuous))
-        .disabled(busy != nil)
+        .disabled(busy != nil || !live)
     }
 
     @ViewBuilder private func answers(_ answers: [String]) -> some View {
@@ -366,9 +420,9 @@ struct JobSheet: View {
             }
             HStack(spacing: 8) {
                 if job.canMerge {
-                    Button { confirming = .merge } label: { label("Merge", .merge) }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+                    Button { confirming = .merge } label: { label("Merge", .merge) }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).disabled(!live)
                 } else if job.conflicts {
-                    Button { Task { await act(.resolve) } } label: { label("Resolve conflicts", .resolve) }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+                    Button { Task { await act(.resolve) } } label: { label("Resolve conflicts", .resolve) }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).disabled(!live)
                 }
                 if let url = pr.url.flatMap(URL.init(string:)) {
                     Link(destination: url) { Text("Open on GitHub").font(.subheadline.weight(.semibold)) }.quietButton()
@@ -410,7 +464,7 @@ struct JobSheet: View {
             Button(role: .destructive) { confirming = .stop } label: { label("Stop job", .stop) }
                 .quietButton(ink: .redInk)
         }
-        .disabled(busy != nil)
+        .disabled(busy != nil || !live)
     }
 
     /// One line of text and its send button, for an answer or a steer.

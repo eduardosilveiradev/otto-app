@@ -504,6 +504,7 @@ final class OttoStore {
             else { try? FileManager.default.moveItem(at: file, to: file.appendingPathExtension("unreadable-\(Int(Date().timeIntervalSince1970))")) }
         }
         _ = KeyboardCode.current()   // removes a lapsed code nobody read
+        if let list = (backend as? LiveBackend)?.keptJobs() { jobs.restore(list) }   // their cards draw with the thread, not after it
     }
 
     private func checkForUpdate() async {
@@ -560,6 +561,7 @@ final class OttoStore {
 
     /// Writes now, for when the app is about to be suspended and a pending save could be lost.
     func flush() {
+        (backend as? LiveBackend)?.keepJobs()
         guard Self.disk.sync(execute: { Self.committed }) < generation else { return }   // nothing newer than disk
         saveNow()
     }

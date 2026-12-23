@@ -1833,11 +1833,11 @@ private struct Row: View {
                 else { CardView(card: card, press: press).bubbleMid().modifier(Reactable(message: message, badge: true, reactor: reactor, react: react, reply: reply, pin: pinChoice)) }
             }
             if !mine, let ids = message.jobs, !ids.isEmpty {
-                // Each coding job this message started, as the Mac has it now. One it hasn't told us about
-                // yet is asked for; one it no longer lists draws nothing.
+                // Each coding job this message started, as the Mac has it now (as it last had it, until it answers). One it
+                // hasn't told us about yet is asked for; one it no longer lists draws nothing.
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(ids, id: \.self) { id in
-                        if let job = store.jobs.byID[id] { JobCard(job: job) }
+                        if let job = store.jobs.job(id) { JobCard(job: job, live: store.jobs.byID[id] != nil) }
                     }
                 }
                 .task(id: ids) { if ids.contains(where: { store.jobs.byID[$0] == nil }) { await store.refreshJobs() } }

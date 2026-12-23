@@ -231,7 +231,7 @@ final class LiveBackend: OttoBackend {
     }
 
     static func fromDefaults() -> LiveBackend? {
-        guard let p = stored() else { PeopleSearch.keep(only: nil); return nil }   // unpaired: no Mac's people stay in Search
+        guard let p = stored() else { PeopleSearch.keep(only: nil); KeptJobs.clear(); return nil }   // unpaired: no Mac's people stay in Search, nor its jobs here
         ShareDirect.save(serverURL: p.server.absoluteString, token: p.token)   // the share sheet's way in on builds without an app group
         return LiveBackend(serverURL: p.server, token: p.token)
     }
@@ -601,6 +601,7 @@ final class LiveBackend: OttoBackend {
                 if refusals >= Pairing.refusalsToForget {
                     let gone = lock.withLock { pair }
                     pinsOut.yield([])   // that Mac's pins go with its token
+                    dropJobs()
                     await MainActor.run { if Pairing.forget(token: gone.token) { PeopleSearch.clear(); NotificationCenter.default.post(name: Pairing.forgotten, object: nil) } }
                     while !Task.isCancelled {
                         try? await Task.sleep(for: .seconds(2))
@@ -673,7 +674,7 @@ final class LiveBackend: OttoBackend {
             if k.type == "browser" { if let f = BrowserFrame(json: data) { browserOut.yield(f.tile) }; return }
             // The coding jobs, whole: on connect when the Mac has them, and whenever one changes.
             if k.type == "helpers" { if let f = try? JSONDecoder().decode(HelperFrame.self, from: data) { helpersOut.yield(f.helpers) }; return }
-            if k.type == "jobs" { if let w = try? JSONDecoder().decode(CodeJobs.self, from: data) { jobsOut.yield(w.jobs) }; return }
+            if k.type == "jobs" { if let list = heardJobs(data, from: base) { jobsOut.yield(list) }; return }
             if k.type == "pins" { if let list = Self.pins(from: data) { pinsOut.yield(list) }; return }
             if k.type == "ring.phone" {
                 struct Ring: Decodable { let on: Bool; let until: String? }
@@ -903,8 +904,33 @@ final class LiveBackend: OttoBackend {
     }
 
     func jobs() async -> [CodeJob]? {
-        guard let w: CodeJobs = await get("app/jobs") else { return nil }
+        let server = base
+        guard let (data, _) = await fetch("app/jobs") else { return nil }
+        return heardJobs(data, from: server)
+    }
+
+    /// The jobs in an answer or a frame, which is held for `keepJobs`.
+    private func heardJobs(_ data: Data, from server: URL) -> [CodeJob]? {
+        guard let w = try? JSONDecoder().decode(CodeJobs.self, from: data) else { return nil }
+        lock.withLock { jobsHeard = (data, server) }
         return w.jobs
+    }
+    /// The newest list and the Mac that sent it, until it's on disk.
+    private var jobsHeard: (list: Data, server: URL)?
+
+    /// Puts the newest list on disk (KeptJobs). Asked for as the app leaves the front, not for each list as it comes:
+    /// that's a big one every 20 s for as long as a job works.
+    func keepJobs() {
+        guard let heard = lock.withLock({ defer { jobsHeard = nil }; return jobsHeard }) else { return }
+        KeptJobs.save(heard.list, from: heard.server)
+    }
+    func keptJobs() -> [CodeJob]? { KeptJobs.load(for: base) }
+
+    /// This Mac's jobs go with its pairing: off the screen, and off the disk.
+    private func dropJobs() {
+        lock.withLock { jobsHeard = nil }
+        KeptJobs.clear()
+        jobsOut.yield([])
     }
 
     func jobAction(_ verb: JobVerb, id: String, text: String?) async -> JobOutcome {

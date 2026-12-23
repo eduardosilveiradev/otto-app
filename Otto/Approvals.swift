@@ -356,6 +356,9 @@ struct ApprovalSheet: View {
     private let given: ApprovalRequest
     private var request: ApprovalRequest { store.approvals.first { $0.id == given.id } ?? given }
     init(request: ApprovalRequest) { given = request }
+    /// The sheet comes up by itself, over the keyboard, and its buttons land where the keys were: a key meant for the
+    /// composer mustn't answer it. So nothing is decided in its first second, about half of which it spends sliding in.
+    @State private var cameUp = ContinuousClock.now
     @State private var busy = false
     @State private var failed: String?
     /// The decision sent without an answer: the sheet then only offers that one again. Kept by the
@@ -681,6 +684,8 @@ struct ApprovalSheet: View {
     }
 
     private func decide(_ approve: Bool, scope: ApprovalScope = .once) async {
+        // VoiceOver and Switch Control press the button they're on, never whatever came up under a finger: no wait for them.
+        guard ContinuousClock.now - cameUp > .seconds(1) || UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning else { return }
         busy = true
         defer { busy = false }
         if approve {
