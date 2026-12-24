@@ -108,3 +108,96 @@ struct PlusGlyph: View {
         func body(content: Content) -> some View { content.rotationEffect(.degrees(degrees)).opacity(shown ? 1 : 0) }
     }
 }
+
+/// The microphone in the message field. It opens as a finger lands on it. While the finger stays, the note is on: the bar and
+/// the words come up under it, and letting go sends it, by the rules of a hold on the field (Composer.record). A tap starts a
+/// note that stays until Send.
+struct MicButton: View {
+    let recorder: VoiceRecorder
+    let backend: any OttoBackend
+    /// Starts a note under the finger, and gives back what letting go of it does.
+    let hold: () -> (() -> Void)?
+    let cancel: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var still
+    @State private var landed: ContinuousClock.Instant?
+    @State private var waiting: Task<Void, Never>?
+    @State private var letGo: (() -> Void)?
+
+    static let width: CGFloat = 48
+    /// Down this long, the bar comes up under the finger: a tap is over by then.
+    private static let shows = Duration.milliseconds(200)
+    /// Down this long, lifting it is letting go of a hold. Sooner it was a tap, a slow one with the bar up already, and the note stays.
+    private static let held = Duration.milliseconds(500)
+
+    var body: some View {
+        Image(systemName: "waveform").font(.system(size: 19, weight: .medium)).foregroundStyle(.primary)
+            .frame(width: Self.width, height: ComposerUI.bar)
+            // As any button here gives under a finger (Press).
+            .opacity(landed != nil && still ? 0.6 : 1).scaleEffect(landed != nil && !still ? 0.96 : 1)
+            .animation(.spring(duration: 0.2, bounce: 0), value: landed != nil)
+            .overlay { FingerArea(on: touched) }
+            .onDisappear { recorder.lift() }   // gone from under a finger that's still on it
+            .accessibilityElement()
+            .accessibilityLabel("Record voice message")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { recorder.start(backend) }
+    }
+
+    private func touched(_ finger: FingerArea.Finger) {
+        switch finger {
+        case .down:
+            guard recorder.started == nil else { return }
+            landed = .now
+            recorder.press(backend)
+            waiting = Task {
+                try? await Task.sleep(for: Self.shows)
+                // Where iOS still has to ask for the microphone, only once it lifts: asking takes the finger off, and this may be a tap.
+                if !Task.isCancelled, VoiceRecorder.allowed { letGo = hold() }
+            }
+        case .up(let inside):
+            guard let landed else { return }
+            if landed.duration(to: .now) >= Self.held { (letGo ?? hold())?() }
+            else if inside { recorder.start(backend) }   // on already if the bar is up
+            else if recorder.started != nil { cancel() }
+            else { recorder.lift() }
+            over()
+        case .gone:
+            // Taken away (a call or an alert came over the app) isn't letting go: a note that's on stays, with its Send and cancel.
+            guard landed != nil else { return }
+            recorder.lift()
+            over()
+        }
+    }
+
+    private func over() { waiting?.cancel(); waiting = nil; letGo = nil; landed = nil }
+}
+
+/// A finger on something, from the moment it lands. A SwiftUI button only says it was tapped, and only once it lifts.
+struct FingerArea: UIViewRepresentable {
+    enum Finger { case down, up(inside: Bool), gone }
+    let on: (Finger) -> Void
+
+    func makeUIView(context: Context) -> UIView {
+        let v = UIView()
+        let finger = UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.changed))
+        finger.minimumPressDuration = 0
+        v.addGestureRecognizer(finger)
+        return v
+    }
+    func updateUIView(_ v: UIView, context: Context) { context.coordinator.on = on }
+    func makeCoordinator() -> Coordinator { Coordinator(on: on) }
+
+    final class Coordinator: NSObject {
+        var on: (Finger) -> Void
+        init(on: @escaping (Finger) -> Void) { self.on = on }
+        @objc func changed(_ g: UILongPressGestureRecognizer) {
+            switch g.state {
+            case .began: on(.down)
+            // A little past the edge is still on it, as for any button.
+            case .ended: on(.up(inside: g.view.map { $0.bounds.insetBy(dx: -30, dy: -30).contains(g.location(in: $0)) } ?? false))
+            case .cancelled: on(.gone)
+            default: break
+            }
+        }
+    }
+}

@@ -3,8 +3,8 @@ import SwiftUI
 import Synchronization
 import os
 
-/// Tap the mic to record, tap send to upload; or hold the message field, and let go to send. AAC at 16 kHz mono: Whisper
-/// needs no more.
+/// Tap the mic to record, tap send to upload; or hold the mic or the message field, and let go to send. AAC at 16 kHz mono:
+/// Whisper needs no more.
 ///
 /// The microphone starts to open as the finger lands (`press`), on a queue of its own (NoteMic), and the bar turns over
 /// as it lifts (`start`), with everything heard since. `open` says when it hears. Most of what opening takes is iOS
@@ -33,7 +33,7 @@ final class VoiceRecorder {
     /// The finger is on the mic. Nothing shows for it, and one that slides off again leaves nothing (`lift`). Over a clip
     /// of Otto's it waits for the tap: only that should stop him.
     func press(_ backend: any OttoBackend) {
-        guard mic == nil, !asking, AVAudioApplication.shared.recordPermission == .granted, AudioPlayer.shared.playing == nil else { return }
+        guard mic == nil, !asking, Self.allowed, AudioPlayer.shared.playing == nil else { return }
         listen(backend)
     }
 
@@ -46,10 +46,13 @@ final class VoiceRecorder {
         }
     }
 
+    /// iOS lets Otto use the microphone: it doesn't have to ask first.
+    static var allowed: Bool { AVAudioApplication.shared.recordPermission == .granted }
+
     /// A hold let go with less than this recorded, in seconds, was a slip: nothing is sent.
     static let shortestHold = 0.5
 
-    /// The tap, or a long press on the field. The words come from `backend`; the recording needs nothing from it.
+    /// The tap, or a hold on the microphone or the field. The words come from `backend`; the recording needs nothing from it.
     /// `held`: a finger has to stay on it. The first time, iOS asks for the microphone and takes that finger off, so
     /// nothing starts by itself on the answer.
     func start(_ backend: any OttoBackend, held: Bool = false) {
@@ -69,7 +72,7 @@ final class VoiceRecorder {
     }
 
     private func begin(_ backend: any OttoBackend) {
-        if mic == nil { listen(backend) }   // no finger: VoiceOver, or a long press on the field
+        if mic == nil { listen(backend) }   // not opened by `press`: VoiceOver, a hold on the field, or over a clip of Otto's
         mic?.say("bar up")
         #if DEBUG
         // `-spokenWords <text>`: already said, for screenshots.
@@ -301,6 +304,7 @@ final class NoteMic: @unchecked Sendable {
     /// wait for it.
     func finish() async -> URL? {
         let end = mach_absolute_time()
+        say("sent", at: end)
         for _ in 0..<20 where tape.first != 0 && tape.last < end { try? await Task.sleep(for: .milliseconds(5)) }
         return await withCheckedContinuation { k in
             Self.queue.async { [self] in

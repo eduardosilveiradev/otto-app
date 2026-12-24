@@ -887,10 +887,15 @@ struct Composer: View {
     /// A long press on the field while it's down (or VoiceOver's "Record voice note", with no finger on it): the voice
     /// button's own start, then the same bar with send and cancel (and its one haptic). The draft, a reply and photos wait
     /// under it. Not over a talk, a call or the keyboard's dictation: each has the microphone.
-    /// Gives back what letting go does: it sends the note, as Send would, or drops one let go almost at once.
+    /// Letting go sends the note, as Send would, or drops one let go almost at once (record).
     private func holdToRecord(finger: Bool) -> (() -> Void)? {
         guard !TalkLauncher.shared.open, !TalkSession.active, !CallManager.active, !Dictation.active, !VoiceRecorder.active else { return nil }
-        recorder.start(store.backend, held: finger)
+        return record(held: finger)
+    }
+
+    /// Starts a note, for a finger on the field or on the microphone, and gives back what letting go of it does.
+    private func record(held: Bool) -> (() -> Void)? {
+        recorder.start(store.backend, held: held)
         guard let began = recorder.started else { return nil }
         return {
             guard recorder.started == began else { return }   // over already: another finger's Send or cancel, or the microphone failed
@@ -965,23 +970,22 @@ struct Composer: View {
                             .transition(Self.swap)
                     }
                 }
-                if !recording {
-                    if !canSend {
-                        Button { recorder.start(store.backend) } label: {
-                            Image(systemName: "waveform").font(.system(size: 19, weight: .medium)).foregroundStyle(.primary)
-                                .frame(width: 48, height: ComposerUI.bar).contentShape(.rect)
-                        }
-                        .buttonStyle(Press { $0 ? recorder.press(store.backend) : recorder.lift() })   // the microphone opens as the finger lands
-                        .onDisappear { recorder.lift() }   // gone from under a finger that's still on it
-                        .accessibilityLabel("Record voice message")
+                if !canSend {
+                    MicButton(recorder: recorder, backend: store.backend, hold: { record(held: true) }, cancel: cancelVoice)
+                        // Under the recording it stays too, for the same finger: unseen, below the bar's own Send, and taking
+                        // no room from it.
+                        .scaleEffect(recording && !still ? 0.6 : 1).opacity(recording ? 0.001 : 1)
+                        .animation(still ? .easeOut(duration: 0.15) : .snappy(duration: 0.22), value: recording)
+                        .accessibilityHidden(recording)
+                        .frame(width: recording ? 0 : MicButton.width, alignment: .trailing)
+                        .zIndex(-1)
                         .transition(still ? .opacity.animation(.easeOut(duration: 0.15)) : .scale(scale: 0.6).combined(with: .opacity))
-                    } else {
-                        Button(action: send) { SendArrow() }
+                } else if !recording {
+                    Button(action: send) { SendArrow() }
                         .buttonStyle(.press)
                         .padding(SendArrow.margin)   // all round: the bar's height, so one line centres it rather than the field
                         .accessibilityLabel("Send")
                         .transition(still ? .opacity.animation(.easeOut(duration: 0.15)) : .scale(scale: 0.6).combined(with: .opacity))
-                    }
                 }
             }
         }
