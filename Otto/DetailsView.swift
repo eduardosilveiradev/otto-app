@@ -408,7 +408,8 @@ struct DetailsView: View {
         let newest = changelog?.releases.first?.name
         return RowLink(title: "What’s new") { WhatsNewScreen() } value: {
             HStack(spacing: 8) {
-                if let name = changelog?.currentName { Text(verbatim: name).font(.subheadline).monospacedDigit().lineLimit(1) }
+                // "2026-12-06:0.17" is 0.17 here; its day is on the page.
+                if let name = changelog?.currentName?.split(separator: ":").last { Text(verbatim: String(name)).font(.subheadline).monospacedDigit().lineLimit(1) }
                 if let newest, newest != changelogSeen {
                     Circle().fill(Color.otto).frame(width: 9, height: 9).accessibilityLabel("New release")
                 }
@@ -430,7 +431,7 @@ struct DetailsView: View {
                             Text("Snooze notifications").frame(maxWidth: .infinity, alignment: .leading)
                             Image(systemName: "chevron.up.chevron.down").font(size: 13, weight: .semibold, relativeTo: .footnote).foregroundStyle(Color.faintInk)
                         }
-                        .foregroundStyle(.primary).frame(minHeight: 54).contentShape(.rect)
+                        .foregroundStyle(Color.primary).frame(minHeight: 54).contentShape(.rect)   // not `.primary`, which is the switches' green in here
                     }
                 }
                 // The Mac's value, never a guess: no row until it has said, and it flips off by itself when the Mac does.
@@ -469,7 +470,7 @@ struct DetailsView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("Notifications are off on this phone. You’ll only get reminders and approval requests if Bark is set up on your Mac.")
                             .font(.subheadline).foregroundStyle(Color.quietInk)
-                        Button(allowed == .no ? "Turn On Notifications in Settings" : "Turn On Notifications") {
+                        Button(allowed == .no ? "Turn on notifications in Settings" : "Turn on notifications") {
                             Task {
                                 if allowed == .no, let url = URL(string: UIApplication.openNotificationSettingsURLString) { await UIApplication.shared.open(url) }
                                 else { _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) }
