@@ -83,8 +83,8 @@ extension View {
 // MARK: - Colours
 
 /// The app's colour roles, the same as the Mac app's. Untinted greys carry the layout, a step or two apart, and nothing is
-/// outlined: a panel is a tone of its own. Colour is kept for what it says. Orange is the talk between the two of you (Otto's
-/// face, what you say, Send) and what is waiting on you; the button that commits is black on light and white on dark; red and
+/// outlined: a panel is a tone of its own. Colour is kept for what it says. Orange is Otto's face, Send, and what is waiting on
+/// you; your words and his are two greys; the button that commits is black on light and white on dark; red and
 /// green say how something went.
 extension Color {
     /// `step`: how far it moves from the background under Increase Contrast (lighter in dark, darker in light).
@@ -117,10 +117,10 @@ extension Color {
     static let main = pair(dark: 0xEDEDED, light: 0x1A1A1A)
     static let onMain = pair(dark: 0x191919, light: 0xFFFFFF)
 
-    /// What you say, as on the Mac: burnt orange with white words, or pale orange with dark ones.
-    static let mine = pair(dark: 0x98490C, light: 0xFFE8CF, step: -0.03)
+    /// What you say: a grey a clear step stronger than Otto's bubbles (incomingBubble).
+    static let mine = pair(dark: 0x3D3D3D, light: 0xE2E2E2, step: 0.08)
     static let onMine = pair(dark: 0xFFFFFF, light: 0x1A1A1A)
-    /// Send, and the arrow on it. With `mine`, the only orange you press.
+    /// Send, and the arrow on it: the only orange you press.
     static let send = LinearGradient(colors: [Color(red: 1, green: 0.63, blue: 0.29), Color(red: 0.984, green: 0.498, blue: 0.118)], startPoint: .top, endPoint: .bottom)
     static let onSend = Color(red: 0.098, green: 0.098, blue: 0.098)
 

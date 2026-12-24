@@ -20,7 +20,15 @@ count() { code "$F" | grep -c -- "$1" || true; }
 ! code "$F" | grep -q 'AVAudioEngine\|AVAudioRecorder\|prepareToRecord' || no "no engine or recorder: preparing one can start the microphone"
 # A finger on the button presses; a tap, a long press and the DEBUG launch arguments start; nothing else does.
 [ "$(grep -c 'recorder.press(store.backend)' Otto/ChatView.swift)" = 1 ] && grep -q 'buttonStyle(Press { $0 ? recorder.press(store.backend) : recorder.lift() })' Otto/ChatView.swift || no "press() is the finger landing on the mic"
-[ "$(grep -c 'recorder.start(store.backend)' Otto/ChatView.swift)" = 3 ] || no "a new caller of recorder.start(): it must be a tap"
+[ "$(grep -c 'recorder.start(store.backend' Otto/ChatView.swift)" = 3 ] || no "a new caller of recorder.start(): it must be a tap"
+# The field's long press: letting go sends what it recorded, or nothing if that was next to nothing, and only the note it
+# began. The field stays under the recording, since its press would go with it. Cancelled (a call) isn't letting go. Asking for
+# the microphone takes the finger off, so the answer starts nothing.
+C=Otto/ChatView.swift
+hold=$(awk '/private func holdToRecord\(/ {on=1} on {print} on && /^    }$/ {exit}' $C)
+grep -q 'guard recorder.started == began' <<< "$hold" && grep -q 'recorder.seconds < VoiceRecorder.shortestHold { cancelVoice() } else { sendVoice() }' <<< "$hold" || no "letting go of the field sends the note it began, or drops a slip"
+grep -q 'case .ended: letGo?()' $C && grep -q '.opacity(recording ? 0.001 : 1)' $C || no "the field stays under the recording, and only letting go ends the note"
+body VoiceRecorder start | grep -q 'else if !held { begin(backend) }' || no "a hold doesn't start by itself after iOS has asked for the microphone"
 # Holding the session never makes a microphone, a player or an engine.
 ! code "$H" | grep -qE 'MicUnit|AudioUnit|AudioComponent|AVAudioEngine|AVAudioRecorder|AVAudioPlayer|AVCapture' || no "SessionHold must not open anything that hears or plays"
 # The note's own session, for when something is playing: record-only, taken in listen(), put back as it was with the others told.

@@ -872,13 +872,21 @@ struct Composer: View {
 
     struct Attachment: Identifiable { let id = UUID(); let image: UIImage }
 
-    /// A long press on the field while it's down (or VoiceOver's "Record voice note"): the voice button's
-    /// own start, then the same bar with send and cancel (and its one haptic). The draft, a reply and photos wait
+    /// A long press on the field while it's down (or VoiceOver's "Record voice note", with no finger on it): the voice
+    /// button's own start, then the same bar with send and cancel (and its one haptic). The draft, a reply and photos wait
     /// under it. Not over a talk, a call or the keyboard's dictation: each has the microphone.
-    private func holdToRecord() {
-        guard !TalkLauncher.shared.open, !TalkSession.active, !CallManager.active, !Dictation.active, !VoiceRecorder.active else { return }
-        recorder.start(store.backend)
+    /// Gives back what letting go does: it sends the note, as Send would, or drops one let go almost at once.
+    private func holdToRecord(finger: Bool) -> (() -> Void)? {
+        guard !TalkLauncher.shared.open, !TalkSession.active, !CallManager.active, !Dictation.active, !VoiceRecorder.active else { return nil }
+        recorder.start(store.backend, held: finger)
+        guard let began = recorder.started else { return nil }
+        return {
+            guard recorder.started == began else { return }   // over already: another finger's Send or cancel, or the microphone failed
+            if recorder.seconds < VoiceRecorder.shortestHold { cancelVoice() } else { sendVoice() }
+        }
     }
+
+    private func cancelVoice() { withAnimation(still ? nil : SpokenWords.grow) { recorder.cancel() } }
 
     private func sendVoice() {
         let reply = store.takeReply()
@@ -909,7 +917,7 @@ struct Composer: View {
             HStack(alignment: .bottom, spacing: 0) {
                 ZStack {
                     if recorder.started != nil {
-                        Button { withAnimation(still ? nil : SpokenWords.grow) { recorder.cancel() } } label: { PlusGlyph(turned: true) }
+                        Button(action: cancelVoice) { PlusGlyph(turned: true) }
                             .accessibilityLabel("Cancel recording")
                             .transition(still ? .opacity : PlusGlyph.turn(-45))
                     } else {
@@ -924,17 +932,28 @@ struct Composer: View {
                     }
                 }
                 .tint(.primary)
-                if recorder.started != nil {
-                    RecordingField(recorder: recorder, resized: ui.relayout, send: sendVoice)
-                        .transition(Self.swap)
-                } else {
+                let recording = recorder.started != nil
+                ZStack(alignment: .bottomLeading) {
+                    // Under the recording it stays, unseen: a finger holding it is still on it, and letting go is what sends.
+                    // Taken away, its press went with it. (Not quite 0, which SwiftUI needn't draw at all; UIKit gives no
+                    // touch to a view this faint.)
                     ComposerTextView(text: $draft, focused: $focused, placeholder: "Message", onHold: holdToRecord) { images in
                         withAnimation(.snappy) { attachments += images.map { Attachment(image: $0) } }
                     }
+                    .opacity(recording ? 0.001 : 1)
+                    // What was there is gone before what comes in shows over it (swap).
+                    .animation(recording ? .easeOut(duration: 0.06) : .easeOut(duration: 0.14).delay(0.05), value: recording)
+                    .accessibilityHidden(recording)
                     // One line centred in the bar whatever sits beside it: without this the bottom-aligned
                     // row centred it only while empty, and the send button dropped the text 1pt on the first letter.
                     .frame(minHeight: ComposerUI.bar)
-                    .transition(Self.swap)
+                    .frame(height: recording ? ComposerUI.bar : nil)
+                    if recording {
+                        RecordingField(recorder: recorder, resized: ui.relayout, send: sendVoice)
+                            .transition(Self.swap)
+                    }
+                }
+                if !recording {
                     if !canSend {
                         Button { recorder.start(store.backend) } label: {
                             Image(systemName: "waveform").font(.system(size: 19, weight: .medium)).foregroundStyle(.primary)
@@ -1008,7 +1027,11 @@ struct Composer: View {
         .onChange(of: store.demoSend) { send() }
         #endif
         .onChange(of: attachments.count) { ui.relayout() }
-        .onChange(of: recorder.started != nil) { ui.recording = recorder.started != nil; ui.relayout() }
+        .onChange(of: recorder.started != nil) {
+            ui.recording = recorder.started != nil
+            if ui.recording { focused = false }   // the keyboard goes down for a note
+            ui.relayout()
+        }
         .onAppear { [recorder] in ui.level = { recorder.level() } }
         .onChange(of: store.replyingTo) { if store.replyingTo != nil { focused = true }; ui.relayout() }
         // Unsent words survive the app being closed or killed: kept as they're typed, gone
@@ -1173,8 +1196,9 @@ struct ComposerTextView: UIViewRepresentable {
     @Binding var text: String
     @Binding var focused: Bool
     let placeholder: String
-    /// A long press while the field is down; nil where there are no voice notes. Focused, a long press stays the system's.
-    var onHold: (() -> Void)? = nil
+    /// A long press while the field is down, or VoiceOver's action, with no `finger` to let go; nil where there
+    /// are no voice notes. What it gives back runs when the finger lets go. Focused, a long press stays the system's.
+    var onHold: ((_ finger: Bool) -> (() -> Void)?)? = nil
     let onImages: ([UIImage]) -> Void
     private static let maxLines: CGFloat = 6
 
@@ -1201,7 +1225,7 @@ struct ComposerTextView: UIViewRepresentable {
     func updateUIView(_ v: PastingTextView, context: Context) {
         v.onImages = onImages
         v.onHold = onHold
-        v.accessibilityCustomActions = onHold == nil ? nil : [UIAccessibilityCustomAction(name: "Record voice note") { [weak v] _ in v?.onHold?(); return true }]
+        v.accessibilityCustomActions = onHold == nil ? nil : [UIAccessibilityCustomAction(name: "Record voice note") { [weak v] _ in _ = v?.onHold?(false); return true }]
         if v.text != text { v.text = text }
         v.placeholder.isHidden = !text.isEmpty
         if focused && !v.isFirstResponder { DispatchQueue.main.async { v.becomeFirstResponder() } }
@@ -1227,12 +1251,20 @@ struct ComposerTextView: UIViewRepresentable {
             (v as? PastingTextView)?.placeholder.isHidden = !v.text.isEmpty
             if v.isScrollEnabled { v.scrollRangeToVisible(v.selectedRange) }   // past six lines, follow the caret
         }
+        func textViewShouldBeginEditing(_ v: UITextView) -> Bool { !VoiceRecorder.active }   // under a recording it's there, but not to type in
         func textViewDidBeginEditing(_ v: UITextView) { if !parent.focused { parent.focused = true } }
         func textViewDidEndEditing(_ v: UITextView) { if parent.focused { parent.focused = false } }
 
-        /// On recognition (half a second), not on lift.
+        private var letGo: (() -> Void)?
+        /// Begun on recognition (half a second), not on lift. Cancelled isn't letting go (a call or an alert came over the
+        /// app): the note stays on, with its Send and cancel.
         @objc func held(_ g: UILongPressGestureRecognizer) {
-            if g.state == .began { (g.view as? PastingTextView)?.onHold?() }
+            switch g.state {
+            case .began: letGo = (g.view as? PastingTextView)?.onHold?(true)
+            case .ended: letGo?(); letGo = nil
+            case .cancelled: letGo = nil
+            default: break
+            }
         }
         /// Decided at touch-down: focused, the press never joins, so the loupe, selection and menu are untouched.
         func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
@@ -1249,7 +1281,7 @@ struct ComposerTextView: UIViewRepresentable {
 
 final class PastingTextView: UITextView {
     var onImages: ([UIImage]) -> Void = { _ in }
-    var onHold: (() -> Void)?
+    var onHold: ((_ finger: Bool) -> (() -> Void)?)?
     let placeholder = UILabel()
 
     override init(frame: CGRect, textContainer: NSTextContainer?) {
@@ -3407,7 +3439,7 @@ struct TodoPill: View {
             // The bar caps its text size; the list, in a popover of its own, takes the reader's.
             .dynamicTypeSize(DynamicTypeSize(UIApplication.shared.preferredContentSizeCategory) ?? .large)
             .presentationCompactAdaptation(.popover)
-            // Thicker than the popover's own glass, which let your orange bubbles through behind grey words.
+            // Thicker than the popover's own glass, which let the bubbles through behind grey words.
             .presentationBackground(.thickMaterial)
         }
     }
@@ -3622,7 +3654,7 @@ private struct ScreenGlow: View {
                            var o = VoiceGlowOptions()
                            o.sensitivity = 10; o.attack = 0.12; o.release = 0.5; o.idle = 0.4
                            o.brightness = 1.2
-                           // Your side's orange, from ember to amber, and only that: its own rainbow was another app's.
+                           // Otto's orange, from ember to amber, and only that: its own rainbow was another app's.
                            o.colors = [(255, 122, 26), (255, 160, 60), (230, 92, 16), (255, 138, 40), (214, 76, 12), (255, 176, 84), (240, 108, 24)].map { VoiceGlowColor($0.0, $0.1, $0.2) }
                            o.hueRange = 0
                            o.bandStrength = 0   // the bent line in it splits into red, green and blue

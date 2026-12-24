@@ -3,7 +3,8 @@ import SwiftUI
 import Synchronization
 import os
 
-/// Tap the mic to record, tap send to upload. AAC at 16 kHz mono: Whisper needs no more.
+/// Tap the mic to record, tap send to upload; or hold the message field, and let go to send. AAC at 16 kHz mono: Whisper
+/// needs no more.
 ///
 /// The microphone starts to open as the finger lands (`press`), on a queue of its own (NoteMic), and the bar turns over
 /// as it lifts (`start`), with everything heard since. `open` says when it hears. Most of what opening takes is iOS
@@ -45,8 +46,13 @@ final class VoiceRecorder {
         }
     }
 
+    /// A hold let go with less than this recorded, in seconds, was a slip: nothing is sent.
+    static let shortestHold = 0.5
+
     /// The tap, or a long press on the field. The words come from `backend`; the recording needs nothing from it.
-    func start(_ backend: any OttoBackend) {
+    /// `held`: a finger has to stay on it. The first time, iOS asks for the microphone and takes that finger off, so
+    /// nothing starts by itself on the answer.
+    func start(_ backend: any OttoBackend, held: Bool = false) {
         guard started == nil, !asking else { return }
         problem = nil
         switch AVAudioApplication.shared.recordPermission {
@@ -57,7 +63,7 @@ final class VoiceRecorder {
             Task {
                 let yes = await AVAudioApplication.requestRecordPermission()
                 asking = false
-                if yes { begin(backend) } else { problem = .denied }
+                if !yes { problem = .denied } else if !held { begin(backend) }
             }
         }
     }
