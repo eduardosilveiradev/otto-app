@@ -1,0 +1,73 @@
+# One run for this branch: the Scripts checks, the build, and the note's pictures. Taken off again before the pull request.
+name: shots
+on:
+  push:
+    branches: ['claude/note-component-ui-nzvzqy']
+permissions:
+  contents: read
+concurrency:
+  group: note-shots
+jobs:
+  work:
+    runs-on: xcode-27
+    timeout-minutes: 120
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.app/Contents/Developer
+    steps:
+    - uses: actions/checkout@v5
+      with:
+        fetch-depth: 0
+    - name: Checks
+      run: |
+        set +e
+        mkdir -p "$RUNNER_TEMP/out"; LOG=$RUNNER_TEMP/out/checks.txt; BAD=0
+        for c in Scripts/*-check.sh; do
+          [ "$c" = Scripts/open-check.sh ] && continue
+          if perl -e 'alarm shift; exec @ARGV' 240 bash "$c" > /tmp/said 2>&1; then echo "ok   $c"; else echo "FAIL $c"; tail -25 /tmp/said | sed 's/^/     /'; BAD=1; fi
+        done 2>&1 | tee "$LOG"
+        ! grep -q '^FAIL' "$LOG"
+    - name: Build
+      if: ${{ !cancelled() }}
+      run: |
+        set +e
+        xcodebuild -project Otto.xcodeproj -scheme Otto -configuration Debug -destination 'generic/platform=iOS Simulator' \
+          -derivedDataPath "$RUNNER_TEMP/dd" -skipMacroValidation -skipPackagePluginValidation ONLY_ACTIVE_ARCH=YES ARCHS=arm64 \
+          build -quiet > "$RUNNER_TEMP/build.log" 2>&1
+        CODE=$?
+        { [ $CODE = 0 ] && echo "Build succeeded" || echo "BUILD FAILED"; grep -E 'error:' "$RUNNER_TEMP/build.log" | sed "s#$GITHUB_WORKSPACE/##" | sort -u | head -60
+          grep -E 'Component[A-Za-z]*\.swift.*warning:' "$RUNNER_TEMP/build.log" | sed "s#$GITHUB_WORKSPACE/##" | sort -u | head -20; } | tee "$RUNNER_TEMP/out/build.txt"
+        exit $CODE
+    - name: Pictures
+      if: ${{ !cancelled() }}
+      run: |
+        set +e
+        APP=$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/Otto.app; OUT=$RUNNER_TEMP/out
+        [ -d "$APP" ] || { echo "nothing to photograph"; exit 1; }
+        git checkout -q 88fe81672cb493cace4c4f937e2fc50071d8720a -- .shots
+        lim() { perl -e 'alarm shift; exec @ARGV' "$@"; }
+        calm() { for _ in $(seq "$1"); do [ "$(sysctl -n vm.loadavg | awk '{print int($2)}')" -lt 12 ] && return; sleep 10; done; }
+        sudo mdutil -a -i off > /dev/null 2>&1
+        RT=$(xcrun simctl list -j runtimes | python3 -c 'import json,sys; r=[x["identifier"] for x in json.load(sys.stdin)["runtimes"] if x["platform"]=="iOS" and x["isAvailable"]]; r.sort(key=lambda i: ("27-0" not in i, "27-" not in i, i)); print(r[0])')
+        for t in iPhone-17-Pro iPhone-18-Pro iPhone-16-Pro; do DEV=$(xcrun simctl create note-shots com.apple.CoreSimulator.SimDeviceType.$t "$RT" 2>/dev/null) && break; done
+        echo "phone $t $RT"
+        off=(); while read -r j; do [ -n "$j" ] && off+=("--disabledJob=com.apple.$j"); done < .shots/off.txt
+        lim 300 xcrun simctl boot "$DEV" "${off[@]}"; lim 1500 xcrun simctl bootstatus "$DEV" -b > /dev/null; echo "boot said $?"
+        sleep 30; calm 90
+        for th in light dark; do
+          lim 60 xcrun simctl ui "$DEV" appearance $th; sleep 6
+          lim 60 xcrun simctl io "$DEV" screenshot /tmp/home-$th.png > /dev/null 2>&1 && sips -s format bmp -z 26 12 /tmp/home-$th.png --out /tmp/home-$th.bmp > /dev/null 2>&1
+        done
+        echo "$DEV" > /tmp/dev
+        NOTE="chat-component-note chat-component-note-tones chat-component-note-long chat-component-note-worst sheet-component-note-all"
+        # What the same change touches: the rules card's buttons, a sheet of plain words, and the fallback to the text.
+        BUDGET=1300 lim 1600 .shots/run.sh "$APP" "$OUT/default" "dark light" $NOTE chat-component-rules sheet-component-service-why chat-component-unknown; A=$?
+        xcrun simctl ui "$DEV" content_size
+        BUDGET=1300 lim 1600 .shots/run.sh "$APP" "$OUT/largest" "dark light@accessibility-extra-extra-extra-large" $NOTE; B=$?
+        echo "text size now: $(xcrun simctl ui "$DEV" content_size)"
+        ls -la "$OUT"/*; [ $A = 0 ] && [ $B = 0 ]
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: note-pictures
+        path: ${{ runner.temp }}/out
+        retention-days: 30
