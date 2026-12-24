@@ -545,8 +545,8 @@ private struct AdvisoryCard: View {
                     grade(a).font(size: 14, relativeTo: .subheadline).lineLimit(3).fixedSize(horizontal: false, vertical: true)
                 }
                 if let url = a.url {
-                    SmallButton(text: "Read about it on \(url.host() ?? "the web")", symbol: "arrow.up.forward") { press(ActionButton(label: "Read about it", data: nil, url: url.absoluteString)) }
-                        .accessibilityLabel("Read about \(a.package)").accessibilityHint("Opens in your browser")
+                    SmallButton(text: "Read the notice on \(url.host() ?? "the web")", symbol: "arrow.up.forward") { press(ActionButton(label: "Read about it", data: nil, url: url.absoluteString)) }
+                        .accessibilityLabel("Read the notice about \(a.package)").accessibilityHint("Opens in your browser")
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -568,7 +568,7 @@ private struct ServiceCard: View {
     @Environment(\.accessibilityReduceMotion) private var still
     var body: some View {
         // The name is the title and the state the line, so a plural name reads right in both.
-        let state = up ? "Back" : "Not responding"
+        let state = up ? "Working again" : "Not responding"
         HStack(alignment: .top, spacing: 12) {
             GlyphTile(symbol: up ? "checkmark.circle" : "exclamationmark.triangle", tint: up ? .greenInk : .redInk)
                 .contentTransition(still ? .opacity : .symbolEffect(.replace))
@@ -623,7 +623,7 @@ private struct ChargesCard: View {
             else if !message.buttons.isEmpty || !categories.isEmpty { foot }
         }
         if !filed.isEmpty {
-            Behind(label: "\(plural(filed.count, "place", "places")) sorted automatically", title: "Sorted automatically") {
+            Behind(label: "Automatically sorted charges from \(plural(filed.count, "place", "places"))", title: "Sorted automatically") {
                 ForEach(filed) { m in
                     row(m.name.capitalizedFirst, m.count > 1 ? "\(m.count.formatted()) charges" : nil) { Text(m.category?.capitalizedFirst ?? "").foregroundStyle(Color.quietInk) }
                 }
