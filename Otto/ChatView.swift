@@ -1265,6 +1265,23 @@ final class PastingTextView: UITextView {
                                    width: bounds.width - textContainerInset.left - textContainerInset.right,
                                    height: placeholder.intrinsicContentSize.height)
         LaunchMorph.shared.hold(placeholder)   // where the launch's greeting lands
+        fadeEdges()
+    }
+
+    /// With more of the draft above or below than the box holds, its words fade out at that edge instead of being cut by it.
+    /// Laid out again on every scroll, so it follows the finger.
+    private let fade = CAGradientLayer()
+    private func fadeEdges() {
+        let h = bounds.height
+        guard isScrollEnabled, h > 60 else { layer.mask = nil; return }
+        let above = contentOffset.y > 1, below = contentOffset.y + h < contentSize.height - 1
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        fade.frame = bounds   // its origin is the scroll, so the mask stays on the box
+        fade.colors = [above ? UIColor.clear : .black, .black, .black, below ? .clear : .black].map(\.cgColor)
+        fade.locations = [0, 18 / h, 1 - 18 / h, 1].map { NSNumber(value: Double($0)) }
+        layer.mask = fade
+        CATransaction.commit()
     }
 
     // Paste is offered when the clipboard holds an image, which a plain text view refuses.
@@ -3606,6 +3623,7 @@ private struct ScreenGlow: View {
                            // Your side's orange, from ember to amber, and only that: its own rainbow was another app's.
                            o.colors = [(255, 122, 26), (255, 160, 60), (230, 92, 16), (255, 138, 40), (214, 76, 12), (255, 176, 84), (240, 108, 24)].map { VoiceGlowColor($0.0, $0.1, $0.2) }
                            o.hueRange = 0
+                           o.bandStrength = 0   // the bent line in it splits into red, green and blue
                            return o
                        }())
             .ignoresSafeArea()
