@@ -1236,8 +1236,8 @@ struct ComposerTextView: UIViewRepresentable {
         v.delegate = context.coordinator
         v.placeholder.text = placeholder
         v.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let hold = UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.held))
-        hold.delegate = context.coordinator
+        let c = context.coordinator, hold = RestingPress { [weak v] in c.held($0, on: v) }
+        hold.delegate = c
         v.addGestureRecognizer(hold)
         return v
     }
@@ -1276,17 +1276,16 @@ struct ComposerTextView: UIViewRepresentable {
         func textViewDidEndEditing(_ v: UITextView) { if parent.focused { parent.focused = false } }
 
         private var letGo: (() -> Void)?
-        /// Begun on recognition (half a second), not on lift. Cancelled isn't letting go (a call or an alert came over the
-        /// app): the note stays on, with its Send and cancel.
-        @objc func held(_ g: UILongPressGestureRecognizer) {
-            switch g.state {
-            case .began:
-                parent.finger?.landed(at: g.location(in: nil))
-                letGo = (g.view as? PastingTextView)?.onHold?(true)
-            case .changed: if letGo != nil { parent.finger?.moved(to: g.location(in: nil)) }
-            case .ended: letGo?(); letGo = nil; parent.finger?.lifted()
-            case .cancelled: letGo = nil; parent.finger?.lifted()
-            default: break
+        /// The note is on from when the press counts as a hold, not from the lift. Gone isn't letting go (a call or an alert
+        /// came over the app): the note stays on, with its Send and cancel.
+        func held(_ touch: FingerArea.Touch, on v: PastingTextView?) {
+            switch touch {
+            case .down(let at):
+                parent.finger?.landed(at: at)
+                letGo = v?.onHold?(true)
+            case .moved(let to): if letGo != nil { parent.finger?.moved(to: to) }
+            case .up: letGo?(); letGo = nil; parent.finger?.lifted()
+            case .gone: letGo = nil; parent.finger?.lifted()
             }
         }
         /// Decided at touch-down: focused, the press never joins, so the loupe, selection and menu are untouched.
