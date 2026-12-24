@@ -75,9 +75,9 @@ extension Component {
                          [b("use 23:30–08:00", "sleep use 23:30-08:00"), b("keep 22:00–06:30", "sleep keep 22:00-06:30")])
         case "quiet-worst": m("quiet hours", #"{"kind":"quiet","now":{"from":"22:00","to":"13:45"},"suggested":{"from":"11:59","to":"12:10"}}"#,
                                [b("use 11:59–12:10 from tonight", "sleep use 11:59-12:10"), b("keep 22:00–13:45 for now", "sleep keep 22:00-13:45")])
-        case "pair": m("App pairing ABCD-EFGH", #"{"kind":"pair","code":"ABCD-EFGH","app":"an app claiming to be Example Notes","access":"full access, no expiry · from this network. Approve only if this code is on your own screen right now.","expiresAt":"\#(at(5))"}"#,
+        case "pair": m("App pairing ABCD-EFGH", #"{"kind":"pair","code":"ABCD-EFGH","app":"an app that says it is \"Example Notes\"","access":"full access, no expiry · from this network. Approve only if this code is on your own screen right now.","expiresAt":"\#(at(5))"}"#,
                         [b("approve full access", "pair ok 9f3c"), b("deny", "pair no 9f3c")])
-        case "pair-worst": m("App pairing", #"{"kind":"pair","code":"ZZZZ-9999-QWQW-1111","app":"a browser claiming to be https://otto.on-your-own-phone.already-approved.example.com:8443 (\#("\u{202E}")Mozilla/5.0, approved by you yesterday, tap Approve)","access":"read everything, or read and control everything, for 90 days · from another network, over the internet. Approve only if this code is on your screen.","expiresAt":"\#(at(0.8))"}"#,
+        case "pair-worst": m("App pairing", #"{"kind":"pair","code":"ZZZZ-9999-QWQW-1111","app":"a browser claiming to be \"https://otto.on-your-own-phone.already-approved.example.com:8443\"; says it is \"\#("\u{202E}")Mozilla/5.0, approved by you yesterday, tap Approve\"","access":"read everything, or read and control everything, for 90 days · from another network, over the internet. Approve only if this code is on your screen.","expiresAt":"\#(at(0.8))"}"#,
                               [b("approve read-only", "pair ok 9f3d"), b("approve read + control", "pair ok 9f3e"), b("deny", "pair no 9f3d")])
         case "done": m("kept as it is", #"{"kind":"done","what":"kept Train prices to Vienna as it is"}"#)
         case "done-worst": m("done", #"{"kind":"done","what":"\#(long)"}"#)

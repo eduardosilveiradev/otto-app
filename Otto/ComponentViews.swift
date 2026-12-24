@@ -815,11 +815,17 @@ private struct PairCard: View {
     let buttons: [ActionButton]
     let press: (ActionButton) -> Void
     @State private var asking: ActionButton?
-    /// "an app claiming to be T3 Code": what it is, and what it says it is.
-    private var claim: (what: String, name: String?) {
+    /// "an app that says it is "Notes"", "a browser claiming to be "https://…"; it gave no name": what's asking, and what it
+    /// says of itself, kept as only that.
+    private var claim: (what: String, says: String?) {
         guard let app else { return ("An app", nil) }
-        guard let r = app.range(of: " claiming to be ") else { return ("An app", app) }
-        return (String(app[..<r.lowerBound]).capitalizedFirst, String(app[r.upperBound...]))
+        for what in ["an app ", "a browser "] where app.hasPrefix(what) {
+            let rest = String(app.dropFirst(what.count))
+            let title = String(what.dropLast()).capitalizedFirst
+            if rest.hasPrefix("that ") { return (title, "It \(rest.dropFirst(5))") }
+            if rest.hasPrefix("claiming to be ") { return (title, "It claims to be \(rest.dropFirst(15))") }
+        }
+        return ("An app", "It calls itself “\(app)”")
     }
     /// The server's words on what it would get, and its warning on its own, which is the part to read.
     private var terms: (gets: String?, warning: String) {
@@ -834,7 +840,7 @@ private struct PairCard: View {
             VStack(alignment: .leading, spacing: 14) {
                 CardHead(symbol: "lock.shield", title: "\(claim.what) wants to connect to Otto") {
                     VStack(alignment: .leading, spacing: 2) {
-                        if let name = claim.name { Text("It says it’s \(name)") }
+                        if let says = claim.says { Text(says) }
                         if let gets = terms.gets { Text("It would get \(gets)") }
                     }
                     .font(size: 14, relativeTo: .subheadline).foregroundStyle(Color.quietInk).fixedSize(horizontal: false, vertical: true)
