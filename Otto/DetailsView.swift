@@ -27,11 +27,14 @@ struct DetailsView: View {
     /// Keepalive: instant notifications for some battery. Read by Keepalive.enabled.
     @AppStorage("stayAwake") private var stayAwake = true
     @AppStorage("talkSounds") private var talkSounds = true
-    /// `-screen Money` opens straight onto a page, for screenshots.
-    @State private var screen = UserDefaults.standard.string(forKey: "screen")
+    @State private var screen: String?
+    /// A page asked for from outside the card, until it opens: a widget's door, or `-screen Money`, for screenshots.
+    @State private var asked = UserDefaults.standard.string(forKey: "screen")
+    /// The card is up, its own opening over.
+    @State private var landed = false
     /// What each row hands to what opens from it (opens).
     @Namespace private var zoom
-    /// Someone tapped in iPhone Search: their page, over whatever the card is showing.
+    /// Someone tapped in iPhone Search: their page, over whatever the card is showing (openAsked).
     @State private var person: String?
     /// Set each time the address or token is submitted; the check under the token answers for it.
     @State private var submitted: UUID?
@@ -131,8 +134,9 @@ struct DetailsView: View {
                 if changelog != nil { hasChangelog = true } else if store.backend.dashFailure("changelog") == 404 { hasChangelog = false }
             }
             // A door's page (Doors' "packages", "money"), taken once, whether the card was just opened for it or already up.
-            .onChange(of: store.openPage, initial: true) { _, page in if let page { screen = page; store.openPage = nil } }
-            .onChange(of: store.openPerson, initial: true) { _, name in if let name { person = name; store.openPerson = nil } }
+            .onChange(of: store.openPage, initial: true) { _, page in if let page { asked = page; store.openPage = nil } }
+            .task(id: landed ? [asked, store.openPerson] : []) { await openAsked(proxy) }
+            .background { Landed { landed = true } }
             .navigationDestination(item: $person) { name in
                 Loaded(path: "people") { (p: People, _) in
                     // Someone the Mac no longer lists: the People list instead.
@@ -394,17 +398,29 @@ struct DetailsView: View {
         NavigationLink { opened(name) } label: { HStack(spacing: 8) { says(); chevron }.fillsRow() }
             .navigationLinkIndicatorVisibility(.hidden)   // the list draws its own outside the row's words, where the page couldn't grow over it
             .opens(name, in: zoom)
+            .id(name)
     }
 
-    /// The page a name opens: from its row, or from a door outside (`screen`), whose names say a little more. It grows out of
+    /// The page a name opens: from its row, or from a door outside (`asked`), whose names say a little more. It grows out of
     /// its row and shrinks back into it.
-    private func opened(_ name: String) -> some View {
-        let row = switch name {
+    private func opened(_ name: String) -> some View { named(name).grows(from: Self.row(of: name), in: zoom) }
+
+    private static func row(of name: String) -> String {
+        switch name {
         case "Money this month": "Money"   // the spending widget's door
         case "Sleep", "Body battery", "Steps", "Heart": "Health"
         default: name
         }
-        return named(name).grows(from: row, in: zoom)
+    }
+
+    /// Opens what was asked for from outside, out of its row, which comes into view first. Only once the card is up: a page there
+    /// sooner was to UIKit a part of the card's own opening, and a swipe down on it closed both.
+    private func openAsked(_ proxy: ScrollViewProxy) async {
+        guard landed, let row = store.openPerson != nil ? "People" : asked.map(Self.row) else { return }
+        proxy.scrollTo(row, anchor: .center)
+        try? await Task.sleep(for: .milliseconds(80))   // the row has to be there to grow out of
+        if Task.isCancelled { return }
+        if let name = store.openPerson { person = name; store.openPerson = nil } else { screen = asked; asked = nil }
     }
 
     @ViewBuilder private func named(_ name: String) -> some View {
@@ -664,6 +680,18 @@ struct DetailsView: View {
         }
     }
 
+}
+
+/// Says once that the screen it's on is up, its opening over.
+private struct Landed: UIViewControllerRepresentable {
+    let then: () -> Void
+    func makeUIViewController(context: Context) -> Says { let c = Says(); c.then = then; return c }
+    func updateUIViewController(_ c: Says, context: Context) {}
+    final class Says: UIViewController {
+        var then: (() -> Void)?
+        override func viewDidLoad() { super.viewDidLoad(); view.isUserInteractionEnabled = false; view.backgroundColor = .clear }
+        override func viewDidAppear(_ animated: Bool) { super.viewDidAppear(animated); then?(); then = nil }
+    }
 }
 
 private extension View {
