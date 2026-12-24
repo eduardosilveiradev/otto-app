@@ -395,7 +395,10 @@ struct DetailsView: View {
 
     /// A row that opens the page of this name.
     private func row(_ name: String, @ViewBuilder says: () -> some View) -> some View {
-        NavigationLink { opened(name) } label: { HStack(spacing: 8) { says(); chevron }.fillsRow() }
+        NavigationLink { opened(name) } label: {
+            // At the largest text sizes a row's words and its value stand one over the other, no wider than they are.
+            HStack(spacing: 8) { says().frame(maxWidth: .infinity, alignment: .leading); chevron }.fillsRow()
+        }
             .navigationLinkIndicatorVisibility(.hidden)   // the list draws its own outside the row's words, where the page couldn't grow over it
             .opens(name, in: zoom)
             .id(name)
