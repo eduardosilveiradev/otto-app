@@ -2,11 +2,16 @@ import SwiftUI
 import UserNotifications
 import VisionKit
 
-/// The contact card: what Otto knows about today, and the few settings there are.
+/// What the contact card's round buttons start. Each comes up in the thread or over it, where the card is: it goes first.
+enum CardAction { case call, talk, search }
+
+/// The contact card, laid out as a contact is in Messages: Otto's face and name, what you can do with him as a row of round
+/// buttons, then plain grouped rows: today, the pages behind them, and the few settings there are.
 struct DetailsView: View {
     @Environment(\.dynamicTypeSize) private var type
     /// The header's face, so the one zooming in is the one that was there.
     var look: FaceLook? = nil
+    var act: (CardAction) -> Void = { _ in }
     @Environment(OttoStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     // Server URL and token persist (LiveBackend.fromDefaults reads them at launch).
@@ -52,7 +57,7 @@ struct DetailsView: View {
     @State private var ringFlip: Bool?
     /// The Mac didn't answer the last flip, so the switch slid back: said under it.
     @State private var ringUnchanged = false
-    /// What the Loops, Money and Packages tiles say, read once per opening and never kept: show-off mode answers them empty.
+    /// What the Loops, Money and Packages rows say, read once per opening and never kept: show-off mode answers them empty.
     @State private var spent: DashMoney?
     @State private var parcels: DashPackages?
     @State private var loops: DashLoops?
@@ -69,26 +74,26 @@ struct DetailsView: View {
     var body: some View {
         NavigationStack {
             ScrollViewReader { proxy in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 32) {
-                    VStack(alignment: .leading, spacing: 20) {
-                        hero
-                        if let s = store.snooze, let until = s.until, until > .now { snoozed(s, until: until) }
-                        needsYou
-                        if let b = store.brief, !b.events.isEmpty { DayPanel(events: b.events).rise(2) }
-                    }
-                    if let b = store.brief, !b.loops.isEmpty { openLoops(b.loops).rise(4) }
-                    pages.rise(6)
-                    if let b = store.brief { inbox(b); comingUp(b) }
+            List {
+                Section {
+                    hero.listRowInsets(EdgeInsets()).listRowBackground(Color.clear).listRowSeparator(.hidden)
+                }
+                Group {
+                    if let s = store.snooze, let until = s.until, until > .now { snoozed(s, until: until) }
+                    needsYou
+                    if let b = store.brief, b.asOf > .distantPast { today(b); stillOpen(b.loops) }   // .distantPast: none came, not a clear day
+                    pages
+                    if let b = store.brief { inbox(b); comingUp(b.triggers) }
                     ottoRows
                     phoneRows
                     macRows
                     callRows
                 }
-                .padding(.horizontal, 16).padding(.bottom, 32)
-                .frame(maxWidth: 640).frame(maxWidth: .infinity)
+                .panelRows()
             }
-            .contentMargins(.top, 12, for: .scrollContent)   // the date a short way under the bar, and the face clear of the fade there
+            .listStyle(.insetGrouped)
+            .contentMargins(.top, 0, for: .scrollContent)   // the face right under the bar
+            .scrollContentBackground(.hidden).background(Color.ground)
             .refreshable { await store.refreshBrief(); await store.setSnooze(nil) }
             .task { await store.refreshBrief() }   // the one from launch can be hours old
             .task {
@@ -98,6 +103,15 @@ struct DetailsView: View {
                 if hasRules { rulesSeen = true }
                 await s
             }
+            .task(id: phase) { allowed = await Notifier.allowed() }
+            .task(id: submitted) { if submitted != nil { await checkServer() } }
+            .onChange(of: server) {
+                // A pairing link pasted into the address is the whole pairing: both fields, then the check.
+                if let link = PairingLink(server) { apply(link); return }
+                if linked?.server == server { return }   // just filled from a link: its check is on its way
+                submitted = nil; serverCheck = nil
+            }
+            .onChange(of: token) { if linked?.token == token { return }; submitted = nil; serverCheck = nil }
             // Once per opening. No watch, a 404, an error, or show-off mode's veil (hidden: true): no row.
             .task {
                 let probe: DashHealth.Probe? = await store.backend.dash("health")
@@ -151,7 +165,7 @@ struct DetailsView: View {
                 }
             }
             .tint(.primary)
-            // Messages' card: a back chevron in a glass circle, the thread blurred behind the page.
+            // Messages' card: a back chevron in a glass circle.
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button { dismiss() } label: { Image(systemName: "chevron.left") }
@@ -159,6 +173,9 @@ struct DetailsView: View {
                 }
             }
             .navigationBarTitleDisplayMode(.inline)
+            .sheet(isPresented: Binding(get: { openJob != nil }, set: { if !$0 { openJob = nil } })) {
+                if let id = openJob { JobSheet(id: id).environment(store) }
+            }
             .sheet(isPresented: $scanning) {
                 QRScanner { code in
                     scanning = false
@@ -173,20 +190,8 @@ struct DetailsView: View {
                         .labelStyle(.iconOnly).buttonStyle(.glass).controlSize(.large).padding()
                 }
             }
-            // What's scrolled up blurs away under the clock and the back button, as in Settings; no ruled line.
+            // Rows scrolled up blur away under the clock and the back button, as in Settings; no ruled line.
             .scrollEdgeEffectStyle(.soft, for: .top)
-            // The glass behind has no colour for that edge to fade into, so the page fades itself: clear
-            // under the clock and the back button, solid 20pt below the bar. At rest only empty space is there.
-            .mask {
-                GeometryReader { g in
-                    VStack(spacing: 0) {
-                        Color.clear.frame(height: g.safeAreaInsets.top)
-                        LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 20)
-                        Color.black
-                    }
-                    .ignoresSafeArea()
-                }
-            }
             .containerBackground(.clear, for: .navigation)   // the glass behind is CardZoom's
             .task {
                 #if DEBUG
@@ -212,88 +217,127 @@ struct DetailsView: View {
         .tint(.primary)   // the pages it opens too: a tint inside the stack stops at the first one
     }
 
-    // MARK: The day
+    // MARK: Otto
 
-    /// Today's date and the day in a sentence, with Otto beside them: the header's own face, grown.
     private var hero: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            let face = OttoAvatar(size: 84, asleep: store.asleep, pokeable: true, look: look)   // a tap: a hop and a smile, nothing else
-                .background(CardZoom.Mark())
-            TimelineView(.everyMinute) { tl in
-                let now = tl.date
-                VStack(alignment: .leading, spacing: 14) {
-                    let row = type.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
-                    row {
-                        VStack(alignment: .leading, spacing: 0) {
-                            Text(now, format: .dateTime.weekday(.wide))
-                            Text(now, format: .dateTime.day().month(.wide)).foregroundStyle(Color.quietInk)
-                        }
-                        .font(size: 34, weight: .bold, relativeTo: .largeTitle).tracking(-0.8)
-                        .lineLimit(1).minimumScaleFactor(0.6)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
-                        face
+        VStack(spacing: 24) {
+            VStack(spacing: 10) {
+                OttoAvatar(size: 120, asleep: store.asleep, pokeable: true, look: look)   // a tap: a hop and a smile, nothing else
+                    .background(CardZoom.Mark())
+                Text("Otto").font(.title.bold()).accessibilityAddTraits(.isHeader)
+                // isLive isn't observable, so re-read it every second while the card is open.
+                TimelineView(.periodic(from: .now, by: 1)) { _ in
+                    if let line = store.backend is MockBackend ? "Sample data"
+                        : store.asleep ? (store.noNetwork ? "This phone is offline." : "This phone can’t reach your Mac.") : nil {
+                        Text(line).font(.subheadline).foregroundStyle(Color.quietInk).multilineTextAlignment(.center)
                     }
-                    if let b = store.brief { Lead(NextUp.lead(b, open: b.loops.filter { store.loopMarks[$0.id]?.done != true }, at: now)) }
                 }
             }
-            // isLive isn't observable, so re-read it every second while the sheet is open.
-            TimelineView(.periodic(from: .now, by: 1)) { _ in
-                if let line = store.backend is MockBackend ? "Sample data"
-                    : store.asleep ? (store.noNetwork ? "This phone is offline." : "This phone can’t reach your Mac.") : nil {
-                    Text(line).font(.subheadline).foregroundStyle(Color.quietInk)
-                }
+            actions
+        }
+        .frame(maxWidth: .infinity).padding(.bottom, 4)
+    }
+
+    /// The ones he really has. At the accessibility sizes the words need the room of two to a row.
+    private var actions: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0, alignment: .top), count: type.isAccessibilitySize ? 2 : 4), spacing: 16) {
+            Button { act(.call) } label: { RoundAction(title: "Call") { RoundGlyph(symbol: "phone") } }.accessibilityLabel("Call Otto")
+            Button { act(.talk) } label: { RoundAction(title: "Talk") { RoundGlyph(symbol: "waveform") } }.accessibilityLabel("Talk with Otto")
+            let until = store.snooze?.until.flatMap { $0 > .now ? $0 : nil }
+            RoundAction(title: until == nil ? "Snooze" : "Snoozed") {
+                // On the circle alone: a menu takes the glass in its label for its own, and stretched it over the word.
+                Menu {
+                    Section("Snooze notifications") {
+                        if until == nil {
+                            ForEach([1, 2, 4], id: \.self) { h in
+                                Button("\(h) hour\(h == 1 ? "" : "s")") { snooze(.minutes(h * 60)) }
+                            }
+                        } else {
+                            Button("Another hour") { snooze(.minutes(60)) }
+                            Button("Hand them over now") { snooze(.clear) }
+                        }
+                    }
+                } label: { RoundGlyph(symbol: until == nil ? "moon.zzz" : "moon.zzz.fill", on: until != nil) }
+                    .menuStyle(.button)
+                    .accessibilityLabel(until == nil ? "Snooze notifications" : "Snoozed until \(until!.formatted(date: .omitted, time: .shortened))")
             }
+            Button { act(.search) } label: { RoundAction(title: "Search") { RoundGlyph(symbol: "magnifyingglass") } }.accessibilityLabel("Search messages")
+        }
+        .buttonStyle(.press)   // of its own each, or a tap anywhere on the row would be a tap on all of them
+    }
+
+    private func snooze(_ change: SnoozeChange) { Task { await store.setSnooze(change) } }
+
+    /// How long Otto is holding things back, and what's waiting.
+    @ViewBuilder private func snoozed(_ s: Snooze, until: Date) -> some View {
+        Section {
+            LabeledContent("Snoozed until") { value(until.formatted(date: .omitted, time: .shortened)) }
+            Button("Another hour") { snooze(.minutes(60)) }.fontWeight(.semibold)
+            Button("Hand them over now") { snooze(.clear) }.fontWeight(.semibold)
+        }
+        if !s.held.isEmpty {
+            Section {
+                ForEach(s.held, id: \.self) { h in
+                    LabeledContent { value(h.at.formatted(date: .omitted, time: .shortened)) } label: { Text(h.text).lineLimit(2) }
+                }
+            } header: { aside("Held for later") }
         }
     }
+
+    // MARK: The day
 
     /// What waits on your yes or your answer: an approval put off with Later, a coding job with a question.
     @ViewBuilder private var needsYou: some View {
         let asks = store.approvals.filter { store.hiddenApprovals.contains($0.id) }
         let jobs = store.jobs.byID.values.filter(\.needsYou).sorted { ($0.startedAt ?? "") > ($1.startedAt ?? "") }
         if !asks.isEmpty || !jobs.isEmpty {
-            Rows {
+            Section {
                 ForEach(asks) { a in
                     waits(a.ask, a.minutesLeft(at: .now).map { "\($0) min left" } ?? "Waiting for your approval") { store.reopenApproval(a.id) }
                 }
                 ForEach(jobs) { j in
                     waits(j.title.isEmpty ? String(localized: "Coding job") : j.title, j.question?.text ?? "Waiting for your answer") { openJob = j.id }
                 }
-            }
-            .sheet(isPresented: Binding(get: { openJob != nil }, set: { if !$0 { openJob = nil } })) {
-                if let id = openJob { JobSheet(id: id).environment(store) }
-            }
+            } header: { aside("Needs you") }
         }
     }
 
     private func waits(_ title: String, _ line: String, open: @escaping () -> Void) -> some View {
         Button(action: open) {
             HStack(spacing: 12) {
-                Circle().fill(Color.otto).frame(width: 9, height: 9).accessibilityLabel("Needs you")
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title).fontWeight(.semibold).lineLimit(2)
-                    Text(line).font(.subheadline).foregroundStyle(Color.quietInk).lineLimit(2)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                Image(systemName: "chevron.right").font(size: 13, weight: .semibold, relativeTo: .footnote).foregroundStyle(Color.faintInk).accessibilityHidden(true)
+                Circle().fill(Color.otto).frame(width: 9, height: 9).accessibilityHidden(true)   // the part's name says it
+                twoLines(title, line)
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Color.faintInk).accessibilityHidden(true)
             }
-            .multilineTextAlignment(.leading)
-            .padding(.horizontal, 16).padding(.vertical, 12).contentShape(.rect).padding(.horizontal, -16)
         }
-        .buttonStyle(.press)
     }
 
-    /// The circle closes one, and opens it again; the page behind the Loops tile has the rest of what can be done with them.
-    private func openLoops(_ loops: [Loop]) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            PartTitle("Still open")
-            VStack(alignment: .leading, spacing: 0) {
+    private func today(_ b: Brief) -> some View {
+        Section {
+            if b.events.isEmpty { Text("Nothing on the calendar").foregroundStyle(Color.quietInk) }
+            ForEach(b.events.sorted { $0.start < $1.start }) { e in
+                TimelineView(.everyMinute) { tl in
+                    let now = tl.date, over = e.over(now)
+                    // How soon, once that's a matter of minutes; before that its hours say it all.
+                    let soon = !over && (e.on(now) || e.start.timeIntervalSince(now) < 3600)
+                    twoLines(e.title, soon ? "\(e.hours), \(e.on(now) ? "now" : NextUp.soon(e, now))" : e.hours, ink: over ? .quietInk : .primary)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityValue(over ? "Over" : "")
+                }
+            }
+        } header: { aside("Today") } footer: { aside("As of \(b.asOf.formatted(date: .omitted, time: .shortened))") }
+    }
+
+    /// The circle closes one, and opens it again; the Loops page has the rest of what can be done with them.
+    @ViewBuilder private func stillOpen(_ loops: [Loop]) -> some View {
+        if !loops.isEmpty {
+            Section {
                 ForEach(loops) { l in
                     let closed = store.loopMarks[l.id]?.done == true
                     Button {
                         Task { await store.setLoop(l.id, done: !closed) }
                     } label: {
-                        HStack(alignment: .firstTextBaseline, spacing: 14) {
+                        HStack(spacing: 14) {
                             LoopMark(closed: closed)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(l.title).strikethrough(closed).lineLimit(type.isAccessibilitySize ? nil : 2)
@@ -305,85 +349,61 @@ struct DetailsView: View {
                                 }
                                 if store.loopMissed == l.id { Text(OttoStore.loopMissedLine).font(.footnote).foregroundStyle(Color.redInk) }
                             }
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .multilineTextAlignment(.leading)
                         }
-                        .multilineTextAlignment(.leading)
-                        .padding(.vertical, 10).contentShape(.rect)   // the whole row: a plain button takes taps only on what it draws
                     }
-                    .buttonStyle(.plain)
                     .accessibilityValue(closed ? "Closed" : "Open")
                 }
-            }
-        }
-    }
-
-    // MARK: The pages
-
-    /// The pages behind the card: the ones with something to say as tiles, the rest by name.
-    private var pages: some View {
-        VStack(spacing: 20) {
-            let two = type.isAccessibilitySize ? 1 : 2
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: two), spacing: 10) {
-                // Counted from the page's own list: the brief names only the loops that matter today.
-                let open = loops?.open.filter { store.loopMarks[$0.id]?.done != true }
-                LiveTile(symbol: "checklist", title: "Loops", figure: open.map { $0.count.formatted() },
-                         line: open.map { $0.isEmpty ? "Nothing open" : "Still open" }) { LoopsScreen() }
-                let next = store.brief?.triggers.min { $0.next < $1.next }
-                LiveTile(symbol: "calendar.badge.clock", title: "Schedules", figure: next.map { $0.next.formatted(date: .omitted, time: .shortened) },
-                         line: next.map { Calendar.current.isDateInToday($0.next) ? $0.title : "\($0.title), \($0.next.formatted(.relative(presentation: .named)))" } ?? "Nothing scheduled") { SchedulesScreen() }
-                LiveTile(symbol: "creditcard", title: "Money", figure: spent?.byCurrency.first.map { money($0.total, $0.currency) },
-                         line: spent == nil ? nil : "Spent this month") { MoneyScreen() }
-                LiveTile(symbol: "shippingbox", title: "Packages", figure: parcels.map { ($0.arriving().parcels.isEmpty ? $0.packages.filter { $0.status != "delivered" }.count : $0.arriving().parcels.count).formatted() },
-                         line: parcels.map { $0.arriving().parcels.isEmpty ? "On the way" : "Arriving today" }) { PackagesScreen() }
-            }
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .top), count: type.isAccessibilitySize ? 1 : 4), spacing: 16) {
-                Place(symbol: "brain", title: "Memory") { MemoryScreen() }
-                Place(symbol: "person.2", title: "People") { PeopleScreen() }
-                if hasHealth { Place(symbol: "heart", title: "Health") { HealthScreen() } }
-                Place(symbol: "phone", title: "Calls") { CallsScreen() }
-                Place(symbol: "airplane", title: "Trips") { TripsScreen() }
-                Place(symbol: "globe.europe.africa", title: "Passport") { PassportScreen() }
-                Place(symbol: "waveform.path.ecg", title: "Activity") { ActivityScreen() }
-                Place(symbol: "eyeglasses", title: "Glasses") { GlassesScreen() }
-            }
+            } header: { aside("Still open") }
         }
     }
 
     @ViewBuilder private func inbox(_ b: Brief) -> some View {
         if !b.inbox.isEmpty || b.bulk > 0 {
-            VStack(alignment: .leading, spacing: 8) {
-                PartTitle("Worth a look")
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(b.inbox) { m in
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(m.subject).lineLimit(type.isAccessibilitySize ? nil : 2)
-                            Text(m.from).font(.subheadline).foregroundStyle(Color.quietInk)
-                        }
-                        .padding(.vertical, 10)
-                        .accessibilityElement(children: .combine)
-                    }
-                    if b.bulk > 0 { Text("\(b.bulk) more in your inbox").font(.subheadline).foregroundStyle(Color.quietInk).padding(.vertical, 8) }
-                }
-            }
+            Section {
+                ForEach(b.inbox) { m in twoLines(m.subject, m.from).accessibilityElement(children: .combine) }
+                if b.bulk > 0 { Text("\(b.bulk) more in your inbox").foregroundStyle(Color.quietInk) }
+            } header: { aside("Worth a look") }
         }
     }
 
-    @ViewBuilder private func comingUp(_ b: Brief) -> some View {
-        if !b.triggers.isEmpty {
-            VStack(alignment: .leading, spacing: 8) {
-                PartTitle("Coming up")
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(b.triggers.sorted { $0.next < $1.next }.prefix(5)) { t in
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(t.title).lineLimit(2)
-                            Text(t.next.formatted(.relative(presentation: .named))).font(.subheadline).foregroundStyle(Color.quietInk)
-                        }
-                        .padding(.vertical, 10)
-                        .accessibilityElement(children: .combine)
-                    }
-                    Text("As of \(b.asOf.formatted(date: .omitted, time: .shortened))").font(.subheadline).foregroundStyle(Color.quietInk).padding(.top, 6)
+    @ViewBuilder private func comingUp(_ triggers: [Trigger]) -> some View {
+        if !triggers.isEmpty {
+            Section {
+                ForEach(triggers.sorted { $0.next < $1.next }.prefix(5)) { t in
+                    LabeledContent { value(t.next.formatted(.relative(presentation: .named))) } label: { Text(t.title).lineLimit(2) }
                 }
-            }
+            } header: { aside("Coming up") }
+        }
+    }
+
+    // MARK: The pages
+
+    /// Every page behind the card, and in a word what the ones with news have to say.
+    private var pages: some View {
+        Section {
+            // Counted from the page's own list: the brief names only the loops that matter today.
+            let open = loops?.open.filter { store.loopMarks[$0.id]?.done != true }.count
+            page("Loops", "checklist", open.map { $0 == 0 ? "None open" : "\($0) open" }) { LoopsScreen() }
+            let next = store.brief?.triggers.map(\.next).min()
+            page("Schedules", "calendar.badge.clock", next.map { Calendar.current.isDateInToday($0) ? $0.formatted(date: .omitted, time: .shortened) : $0.formatted(.relative(presentation: .named)) }) { SchedulesScreen() }
+            page("Money", "creditcard", spent?.byCurrency.first.map { "\(money($0.total, $0.currency)) this month" }) { MoneyScreen() }
+            let arriving = parcels?.arriving().parcels.count ?? 0, coming = parcels?.packages.count { $0.status != "delivered" } ?? 0
+            page("Packages", "shippingbox", arriving > 0 ? "\(arriving) arriving today" : coming > 0 ? "\(coming) on the way" : nil) { PackagesScreen() }
+            page("Memory", "brain") { MemoryScreen() }
+            page("People", "person.2") { PeopleScreen() }
+            if hasHealth { page("Health", "heart") { HealthScreen() } }
+            page("Calls", "phone") { CallsScreen() }
+            page("Trips", "airplane") { TripsScreen() }
+            page("Passport", "globe.europe.africa") { PassportScreen() }
+            page("Activity", "waveform.path.ecg") { ActivityScreen() }
+            page("Glasses", "eyeglasses") { GlassesScreen() }
+        }
+    }
+
+    private func page(_ title: LocalizedStringKey, _ symbol: String, _ news: String? = nil, @ViewBuilder to page: @escaping () -> some View) -> some View {
+        NavigationLink(destination: page) {
+            LabeledContent { if let news { value(news) } } label: { Label(title, systemImage: symbol).labelStyle(PlainIcon()) }
         }
     }
 
@@ -391,49 +411,34 @@ struct DetailsView: View {
 
     /// Otto himself: how he's running, what he may do, and what changed in him.
     private var ottoRows: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            PartTitle("Otto")
-            Rows {
-                RowLink("Settings") { SettingsView() }
-                RowLink("Status") { StatusScreen() }
-                RowLink("Devices") { DevicesScreen() }
-                if hasRules || rulesSeen { RowLink("Allowed without asking") { RulesScreen() } }
-                if hasChangelog { whatsNew }
-            }
-        }
+        Section {
+            NavigationLink("Settings") { SettingsView() }
+            NavigationLink("Status") { StatusScreen() }
+            NavigationLink("Devices") { DevicesScreen() }
+            if hasRules || rulesSeen { NavigationLink("Allowed without asking") { RulesScreen() } }
+            if hasChangelog { whatsNew }
+        } header: { aside("Otto") }
     }
 
     /// What's new, with the version this copy runs and a dot until its newest release has been opened once.
     private var whatsNew: some View {
         let newest = changelog?.releases.first?.name
-        return RowLink(title: "What’s new") { WhatsNewScreen() } value: {
-            HStack(spacing: 8) {
-                // "2026-12-06:0.17" is 0.17 here; its day is on the page.
-                if let name = changelog?.currentName?.split(separator: ":").last { Text(verbatim: String(name)).font(.subheadline).monospacedDigit().lineLimit(1) }
-                if let newest, newest != changelogSeen {
-                    Circle().fill(Color.otto).frame(width: 9, height: 9).accessibilityLabel("New release")
+        return NavigationLink { WhatsNewScreen() } label: {
+            LabeledContent("What’s new") {
+                HStack(spacing: 8) {
+                    // "2026-12-06:0.17" is 0.17 here; its day is on the page.
+                    if let name = changelog?.currentName?.split(separator: ":").last { value(String(name)).lineLimit(1) }
+                    if let newest, newest != changelogSeen {
+                        Circle().fill(Color.otto).frame(width: 9, height: 9).accessibilityLabel("New release")
+                    }
                 }
             }
         }
     }
 
     private var phoneRows: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            PartTitle("This phone")
-            Rows {
-                if store.snooze?.until.map({ $0 > .now }) != true {
-                    Menu {
-                        ForEach([1, 2, 4], id: \.self) { h in
-                            Button("\(h) hour\(h == 1 ? "" : "s")") { Task { await store.setSnooze(.minutes(h * 60)) } }
-                        }
-                    } label: {
-                        HStack {
-                            Text("Snooze notifications").frame(maxWidth: .infinity, alignment: .leading)
-                            Image(systemName: "chevron.up.chevron.down").font(size: 13, weight: .semibold, relativeTo: .footnote).foregroundStyle(Color.faintInk)
-                        }
-                        .foregroundStyle(Color.primary).frame(minHeight: 54).contentShape(.rect)   // not `.primary`, which is the switches' green in here
-                    }
-                }
+        Section {
+            Group {
                 // The Mac's value, never a guess: no row until it has said, and it flips off by itself when the Mac does.
                 if let ring = store.ringPhone {
                     VStack(alignment: .leading, spacing: 4) {
@@ -448,7 +453,6 @@ struct DetailsView: View {
                                 .transition(.opacity)
                         }
                     }
-                    .padding(.vertical, 12)
                     .animation(.spring(duration: 0.3, bounce: 0), value: ringUnchanged)
                     .onChange(of: ring) { ringUnchanged = false }   // the Mac has said something newer
                     .id("ring")
@@ -464,89 +468,85 @@ struct DetailsView: View {
                 }
                 Toggle("Talk sounds", isOn: $talkSounds)
                 Toggle("Stay connected in background", isOn: $stayAwake)
-                // Off or never asked (onboarding's "Not now"): said here, with the way to turn them on. Only
-                // ever on this tap: the system's prompt is never thrown up unasked.
-                if let allowed, allowed != .yes {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("Notifications are off on this phone. You’ll only get reminders and approval requests if Bark is set up on your Mac.")
-                            .font(.subheadline).foregroundStyle(Color.quietInk)
-                        Button(allowed == .no ? "Turn on notifications in Settings" : "Turn on notifications") {
-                            Task {
-                                if allowed == .no, let url = URL(string: UIApplication.openNotificationSettingsURLString) { await UIApplication.shared.open(url) }
-                                else { _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) }
-                                self.allowed = await Notifier.allowed()
-                            }
-                        }
-                        .font(.subheadline.weight(.semibold)).quietButton()
-                    }
-                    .padding(.vertical, 14)
-                    .id("notifications")
-                }
             }
             .tint(.green)   // the switches' own; the card's is the text colour
-        }
-        .task(id: phase) { allowed = await Notifier.allowed() }
+            // Off or never asked (onboarding's "Not now"): said here, with the way to turn them on. Only
+            // ever on this tap: the system's prompt is never thrown up unasked.
+            if let allowed, allowed != .yes {
+                Text("Notifications are off on this phone. You’ll only get reminders and approval requests if Bark is set up on your Mac.")
+                    .font(.subheadline).foregroundStyle(Color.quietInk)
+                    .id("notifications")
+                Button(allowed == .no ? "Turn on notifications in Settings" : "Turn on notifications") {
+                    Task {
+                        if allowed == .no, let url = URL(string: UIApplication.openNotificationSettingsURLString) { await UIApplication.shared.open(url) }
+                        else { _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) }
+                        self.allowed = await Notifier.allowed()
+                    }
+                }
+                .fontWeight(.semibold)
+            }
+        } header: { aside("This phone") }
     }
 
     private var macRows: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            PartTitle("Your Mac")
-            Rows {
-                labeled("Server address") {
-                    TextField("Server address", text: $server, prompt: Text(verbatim: "https://your-mac.your-tailnet.ts.net"))
-                        .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
+        Section {
+            labeled("Server address") {
+                TextField("Server address", text: $server, prompt: Text(verbatim: "https://your-mac.your-tailnet.ts.net"))
+                    .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
+                    .onSubmit { submitted = UUID() }
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                labeled("App token") {
+                    // A one-time code field, so iOS offers a code it sees in Messages. The token isn't numeric: default keyboard.
+                    SecureField("App token", text: $token, prompt: Text(verbatim: ""))
+                        .textContentType(.oneTimeCode)
                         .onSubmit { submitted = UUID() }
                 }
-                VStack(alignment: .leading, spacing: 0) {
-                    labeled("App token") {
-                        // A one-time code field, so iOS offers a code it sees in Messages. The token isn't numeric: default keyboard.
-                        SecureField("App token", text: $token, prompt: Text(verbatim: ""))
-                            .textContentType(.oneTimeCode)
-                            .onSubmit { submitted = UUID() }
-                    }
-                    if let serverCheck { checkLine(serverCheck).padding(.bottom, 12) }
-                }
-                .id("server")
-                labeled("Otto’s phone number") {
-                    TextField("Otto’s phone number", text: $callNumber, prompt: Text(verbatim: "+1 555 0100")).keyboardType(.phonePad)
-                }
-                if DataScannerViewController.isSupported && DataScannerViewController.isAvailable {
-                    Button { scanning = true } label: {
-                        Label("Scan a pairing code", systemImage: "qrcode.viewfinder").frame(maxWidth: .infinity, minHeight: 54, alignment: .leading).contentShape(.rect)
-                    }
-                    .buttonStyle(.press)
-                }
+                if let serverCheck { checkLine(serverCheck) }
             }
-            Text("Over Tailscale. Paste a pairing link into the address to fill both. Quit and reopen the app after changing these.")
-                .font(.subheadline).foregroundStyle(Color.quietInk)
+            .id("server")
+            labeled("Otto’s phone number") {
+                TextField("Otto’s phone number", text: $callNumber, prompt: Text(verbatim: "+1 555 0100")).keyboardType(.phonePad)
+            }
+            if DataScannerViewController.isSupported && DataScannerViewController.isAvailable {
+                Button("Scan a pairing code") { scanning = true }.fontWeight(.semibold)
+            }
+        } header: { aside("Your Mac") } footer: {
+            aside("Over Tailscale. Paste a pairing link into the address to fill both. Quit and reopen the app after changing these.")
         }
-        .onChange(of: server) {
-            // A pairing link pasted into the address is the whole pairing: both fields, then the check.
-            if let link = PairingLink(server) { apply(link); return }
-            if linked?.server == server { return }   // just filled from a link: its check is on its way
-            submitted = nil; serverCheck = nil
-        }
-        .onChange(of: token) { if linked?.token == token { return }; submitted = nil; serverCheck = nil }
-        .task(id: submitted) { if submitted != nil { await checkServer() } }
     }
 
     private var callRows: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            PartTitle("Calls in the app")
-            Rows {
-                labeled("Vapi public key") {
-                    TextField("Vapi public key", text: $callKey, prompt: Text(verbatim: "from your Vapi dashboard"))
-                        .textInputAutocapitalization(.never).autocorrectionDisabled()
-                }
-                labeled("Vapi assistant ID") {
-                    TextField("Vapi assistant ID", text: $callAssistant, prompt: Text(verbatim: "the assistant that answers as Otto"))
-                        .textInputAutocapitalization(.never).autocorrectionDisabled()
-                }
+        Section {
+            labeled("Vapi public key") {
+                TextField("Vapi public key", text: $callKey, prompt: Text(verbatim: "from your Vapi dashboard"))
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
             }
-            Text(callKey.isEmpty || callAssistant.isEmpty ? "With both filled in, the phone button calls Otto inside the app. Without them it dials the number above."
+            labeled("Vapi assistant ID") {
+                TextField("Vapi assistant ID", text: $callAssistant, prompt: Text(verbatim: "the assistant that answers as Otto"))
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+            }
+        } header: { aside("Calls in the app") } footer: {
+            aside(callKey.isEmpty || callAssistant.isEmpty ? "With both filled in, the phone button calls Otto inside the app. Without them it dials the number above."
                  : "The phone button calls Otto inside the app.")
-                .font(.subheadline).foregroundStyle(Color.quietInk)
         }
+    }
+
+    // MARK: Pieces
+
+    /// A part's name, or what's said under it: in the grey the app reads in, since a list's own is too faint on white.
+    private func aside(_ words: LocalizedStringKey) -> Text { Text(words).foregroundStyle(Color.quietInk) }
+
+    /// What stands at the end of a row.
+    private func value(_ words: String) -> Text { Text(verbatim: words).monospacedDigit().foregroundStyle(Color.quietInk) }
+
+    private func twoLines(_ title: String, _ line: String, ink: Color = .primary) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).foregroundStyle(ink).lineLimit(type.isAccessibilitySize ? nil : 2)
+            Text(line).font(.subheadline).foregroundStyle(Color.quietInk).lineLimit(type.isAccessibilitySize ? nil : 2)
+        }
+        .multilineTextAlignment(.leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// As SettingsView's flips: the switch slides over at once; no answer from the Mac slides it back and says so.
@@ -577,7 +577,6 @@ struct DetailsView: View {
             Text(title).font(.subheadline).foregroundStyle(Color.quietInk).accessibilityHidden(true)
             field()
         }
-        .padding(.vertical, 12)
     }
 
     @ViewBuilder private func checkLine(_ check: ServerCheck) -> some View {
@@ -634,41 +633,30 @@ struct DetailsView: View {
         }
     }
 
-    /// How long Otto is holding things back, how far through the hold, and what's waiting.
-    private func snoozed(_ s: Snooze, until: Date) -> some View {
-        VStack(alignment: .leading, spacing: 16) {
-            TimelineView(.periodic(from: .now, by: 1)) { tl in
-                let start = s.since ?? tl.date
-                let span = until.timeIntervalSince(start)
-                VStack(alignment: .leading, spacing: 12) {
-                    // No clock of its own: the status bar has one.
-                    Text("Snoozed until \(until.formatted(date: .omitted, time: .shortened))").font(size: 22, weight: .semibold, relativeTo: .title2).tracking(-0.3)
-                    Meter(share: span > 0 ? min(1, max(0, tl.date.timeIntervalSince(start) / span)) : 1)
-                }
-            }
-            if !s.held.isEmpty {
-                VStack(alignment: .leading, spacing: 10) {
-                    ForEach(s.held, id: \.self) { h in
-                        HStack(alignment: .firstTextBaseline, spacing: 12) {
-                            Text(h.text).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                            Text(h.at, format: .dateTime.hour().minute()).monospacedDigit().foregroundStyle(Color.quietInk)
-                        }
-                        .font(.subheadline)
-                        .accessibilityElement(children: .combine)
-                    }
-                }
-            }
-            let buttons = Group {
-                Button { Task { await store.setSnooze(.clear) } } label: { Text("Hand them over now").lineLimit(1).minimumScaleFactor(0.8).frame(maxWidth: .infinity) }.mainButton()
-                Button { Task { await store.setSnooze(.minutes(60)) } } label: { Text("Another hour").frame(maxWidth: .infinity) }.quietButton()
-            }
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) { buttons }
-                VStack(spacing: 8) { buttons }
-            }
-            .font(.headline).controlSize(.large)
+}
+
+/// One of the contact card's round buttons, with what it does under it.
+private struct RoundAction<Content: View>: View {
+    let title: LocalizedStringKey
+    @ViewBuilder let circle: Content
+    var body: some View {
+        VStack(spacing: 8) {
+            circle
+            Text(title).font(size: 13, weight: .medium, relativeTo: .footnote).foregroundStyle(Color.primary).lineLimit(1).accessibilityHidden(true)
         }
-        .panelBox(18)
+        .frame(maxWidth: .infinity).contentShape(.rect)
+    }
+}
+
+private struct RoundGlyph: View {
+    let symbol: String
+    /// It's on now (snoozed): filled.
+    var on = false
+    var body: some View {
+        Image(systemName: symbol).font(.system(size: 22, weight: .medium))
+            .foregroundStyle(on ? Color.onMain : Color.primary)   // the colour, not the level: in a menu's label that one is the tint
+            .frame(width: 60, height: 60)
+            .glassEffect(on ? .regular.tint(Color.main).interactive() : .regular.interactive(), in: .circle)
     }
 }
 
@@ -695,6 +683,7 @@ struct CardZoom: UIViewRepresentable {
     let open: Bool
     let look: FaceLook
     let store: OttoStore
+    let act: (CardAction) -> Void
     /// Whether the header shows its face: not while the card is up.
     let face: (Bool) -> Void
     /// The card has gone, or couldn't come up.
@@ -708,7 +697,7 @@ struct CardZoom: UIViewRepresentable {
         seat.want(open ? card : nil)
     }
     private var card: AnyView {
-        AnyView(DetailsView(look: look).environment(store).background {
+        AnyView(DetailsView(look: look, act: act).environment(store).background {
             // Liquid Glass over the thread, as Messages does, with a wash in both modes so the thread's bubbles don't
             // show through as smudges.
             Color.clear.glassEffect(.regular, in: .rect)
