@@ -210,7 +210,7 @@ struct ChatView: View {
     /// `captioned`: the bubble above has a line under it ("Not delivered", "Sending…"). The next one keeps its
     /// distance, or the line reads as the next bubble's.
     private func gap(stamped: Bool, sameAuthor: Bool, captioned: Bool = false) -> CGFloat {
-        stamped ? 0 : sameAuthor && !captioned ? 4 : 10
+        stamped ? 0 : sameAuthor && !captioned ? 4 : 12
     }
 
     var body: some View {
@@ -239,7 +239,7 @@ struct ChatView: View {
             if !searchWords.isEmpty, fetching == nil { fetchOlder() }
         }
         .modifier(OlderMatch(message: $olderHit, words: searchWords, search: searchMac))
-        .background(Color(.systemBackground))
+        .background(Color.ground)
         .safeAreaBar(edge: .top, spacing: 0) {
             ottoTop
         }
@@ -276,7 +276,7 @@ struct ChatView: View {
         // and are gone by the top of the field, instead of reading through the glass.
         .overlay(alignment: .bottom) {
             LinearGradient(stops: [(0.0, 0.0), (0.15, 0.2), (0.5, 0.5), (0.85, 0.8), (1.0, 1.0)].map {
-                               .init(color: Color(.systemBackground).opacity($0.0), location: CGFloat($0.1) * 16 / (ui.bottomInset + 16)) },
+                               .init(color: Color.ground.opacity($0.0), location: CGFloat($0.1) * 16 / (ui.bottomInset + 16)) },
                            startPoint: .top, endPoint: .bottom)
                 .frame(height: ui.bottomInset + 16)
                 .ignoresSafeArea(edges: .bottom)
@@ -302,9 +302,8 @@ struct ChatView: View {
                         }
                     }
                     .padding(.horizontal, unread > 0 ? 12 : 0)
-                    .frame(minWidth: 40, minHeight: 40)
+                    .frame(minWidth: 44, minHeight: 44)
                     .glassEffect(.regular.interactive(), in: .capsule)
-                    .padding(2).contentShape(.rect).padding(-2)   // 44pt to tap, drawn at 40
                 }
                 .tint(.primary)
                 .accessibilityLabel(unread > 0 ? Text("^[\(unread) new message](inflect: true)") : Text("Scroll to bottom"))
@@ -384,6 +383,9 @@ struct ChatView: View {
                         CallLine(record: record, date: m.date, afterStamp: newBlock).id(m.id).threadRow(m.id.uuidString, scroller).transition(fade)
                     } else if m.from == .terminal {
                         TerminalLine(message: m, afterStamp: newBlock).id(m.id).threadRow(m.id.uuidString, scroller).transition(fade)
+                    } else if case .done(let what)? = m.component?.kind {
+                        DoneLine(what: what, time: m.date.formatted(date: .omitted, time: .shortened), afterStamp: newBlock)
+                            .id(m.id).threadRow(m.id.uuidString, scroller).transition(fade)
                     } else {
                         let quote = m.replyTo.flatMap { byWire[$0] }
                         let runEnds = next?.from != m.from || next.map { $0.date.timeIntervalSince(m.date) > 3600 } ?? true
@@ -568,14 +570,14 @@ struct ChatView: View {
         guard m.files == nil, m.buttons.isEmpty, m.replyTo == nil, m.draft == nil, Thumbs.image(for: m) == nil, Row.previewURL(m) == nil,
               let prev = store.messages.dropLast().last, m.date.timeIntervalSince(prev.date) <= 3600 else { return false }
         let body = UIFont.preferredFont(forTextStyle: .body)
-        let room = UIScreen.main.bounds.width - 32 - 89 - 28
+        let room = UIScreen.main.bounds.width - 32 - Bubble.inset - 2 * Bubble.h
         let lines = m.text.split(separator: "\n", omittingEmptySubsequences: false).reduce(0) { n, line in
             let width = line.reduce(0) { $0 + ($1.isASCII ? 0.6 : 1.05) * body.pointSize }
             return n + max(1, Int((width / room).rounded(.up)))
         }
         let mine = lastMine.flatMap { scroller.height(of: $0.uuidString) } ?? 0
         let dots = store.composing ? scroller.height(of: "composing") ?? 0 : 0   // they stay under it: another follows
-        return (CGFloat(lines) * body.lineHeight + 29) * 1.2 + mine + dots <= scroller.visibleHeight - 16
+        return (CGFloat(lines) * body.lineHeight + 2 * Bubble.v + 10) * 1.2 + mine + dots <= scroller.visibleHeight - 16
     }
 
     /// New rows at the end of the thread, told to ThreadScroller: yours sent from here go to the end from anywhere.
@@ -630,10 +632,9 @@ struct ChatView: View {
         .animation(still ? .easeOut(duration: 0.2) : .snappy, value: gate.card?.key)
         .animation(still ? .easeOut(duration: 0.2) : .snappy, value: store.pins.isEmpty)
         // The thread fades out under the bar, as in Messages: the soft scroll edge alone blurs only up by the
-        // status bar, so bubbles read sharp behind the face and the banners. Solid behind the bar's buttons and face,
-        // then a fade that starts 24pt up, behind the name, and is gone 12pt below the bar, eased at both ends so a
-        // line dissolves into the bar instead of being cut. The 40pt straight ramp it replaces sat wholly below the
-        // bar: it washed out a whole line of the thread and hid the top half of the line at its edge.
+        // status bar, so bubbles read sharp behind the face and the banners. Solid behind the bar's buttons, the face
+        // and the two lines under it, then a fade that starts 3pt up, under the second line, and is gone 25pt
+        // below the bar, eased at both ends so a line of the thread dissolves into the bar instead of being cut.
         // (A material under the fade, to blur the letters as they go, was tried: on black it shows as a grey band.)
         // A pull down on the bar's empty space opens search too: the top of a long thread is a long way up.
         // Behind the buttons, so they keep their own touches.
@@ -642,12 +643,12 @@ struct ChatView: View {
         .background {
             ZStack {
                 VStack(spacing: 0) {
-                    Color(.systemBackground)
-                    LinearGradient(stops: [(1.0, 0.0), (0.97, 0.12), (0.85, 0.28), (0.6, 0.45), (0.32, 0.62), (0.1, 0.82), (0.0, 1.0)].map { .init(color: Color(.systemBackground).opacity($0.0), location: $0.1) },
+                    Color.ground
+                    LinearGradient(stops: [(1.0, 0.0), (0.97, 0.12), (0.85, 0.28), (0.6, 0.45), (0.32, 0.62), (0.1, 0.82), (0.0, 1.0)].map { .init(color: Color.ground.opacity($0.0), location: $0.1) },
                                    startPoint: .top, endPoint: .bottom)
-                        .frame(height: 36)
+                        .frame(height: 28)
                 }
-                .padding(.bottom, -12)
+                .padding(.bottom, -25)
                 .ignoresSafeArea(edges: .top)
                 .allowsHitTesting(false)
                 Color.clear.contentShape(.rect)
@@ -659,8 +660,8 @@ struct ChatView: View {
     /// The face and name give a little under the finger before the card opens (Press).
     private var title: some View {
         Button { showDetails = true } label: {
-            HeaderTitle(status: offline, step: step) {
-                OttoAvatar(size: 68, listening: listening, hops: hops, joys: joys, fails: fails, roomAbove: false, look: ottoLook).launchSeat().background(cardZoom)
+            HeaderTitle(status: offline, step: step, next: { [brief = store.brief] in NextUp.line(brief, at: $0) }) {
+                OttoAvatar(size: 64, listening: listening, hops: hops, joys: joys, fails: fails, roomAbove: false, look: ottoLook).launchSeat().background(cardZoom)
             }
         }
         .buttonStyle(.press)
@@ -705,17 +706,25 @@ struct ChatView: View {
 
     private var header: some View {
         ZStack(alignment: Alignment(horizontal: .center, vertical: .headerRow)) {
-            HStack {
+            HStack(spacing: 8) {
+                // The whole conversation, searched: a pull down past the top of the thread opens it too.
+                Button(action: openSearch) {
+                    Image(systemName: "magnifyingglass").font(.system(size: 18, weight: .medium))
+                        .frame(width: 44, height: 44)
+                        .glassEffect(.regular.interactive(), in: .circle)
+                }
+                .tint(.primary)
+                .accessibilityLabel("Search messages")
                 if let u = store.update, let link = Self.sideStoreInstall(u.ipa) {
                     // SideStore downloads, re-signs and installs; it asks before replacing the app.
                     // A glass circle like the bar's others, so it never crowds the face.
                     Button { openURL(link) } label: {
                         // An app with an arrow into it, not the bare arrow that means "jump to the newest message".
                         Image(systemName: "arrow.down.app").font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(Color.onMain)
                             .frame(width: 44, height: 44)
-                            .glassEffect(.regular.tint(.accentColor).interactive(), in: .circle)
+                            .glassEffect(.regular.tint(Color.main).interactive(), in: .circle)
                     }
-                    .tint(.white)
                     .accessibilityLabel("Update Otto")
                 }
                 Spacer()
@@ -830,6 +839,7 @@ struct Composer: View {
     let ui: ComposerUI
     @State private var draft = ""
     @State private var focused = false
+    private var raised: Bool { focused || ui.cardField }
     @State private var attachments: [Attachment] = []
     static let draftKey = "otto.draft.app"
     @State private var showCamera = false
@@ -892,85 +902,83 @@ struct Composer: View {
         } else if !atWork, capsule {
             HelperCapsule(helpers: helpers) { helpersOpen = true }.transition(.opacity)
         }
-        HStack(alignment: .bottom, spacing: 12) {
-            ZStack {
-                if recorder.started != nil {
-                    Button { withAnimation(still ? nil : SpokenWords.grow) { recorder.cancel() } } label: { PlusGlyph(turned: true) }
-                        .accessibilityLabel("Cancel recording")
-                        .transition(still ? .opacity : PlusGlyph.turn(-45))
-                } else {
-                    Menu {
-                        Button("Camera", systemImage: "camera") { showCamera = true }
-                            .disabled(!UIImagePickerController.isSourceTypeAvailable(.camera))   // none (a restriction, the simulator): UIKit raises on presenting it
-                        Button("PDF", systemImage: "doc") { pickingPDF = true }
-                        Button("Photos", systemImage: "photo.on.rectangle") { showLibrary = true }
-                    } label: { PlusGlyph() }
-                    .accessibilityLabel("Add photo")
-                    .transition(still ? .opacity : PlusGlyph.turn(45))
-                }
-            }
-            .tint(.secondary)
-            .glassEffect(.regular.interactive(), in: .circle)
-
-            VStack(alignment: .leading, spacing: 0) {
-                if let m = replying, recorder.started == nil { replyBar(m) }
-                if !attachments.isEmpty && recorder.started == nil { strip }
-                HStack(alignment: .bottom, spacing: 0) {
+        // One capsule for all of it: the plus, the words, and at the end the microphone or Send.
+        VStack(alignment: .leading, spacing: 0) {
+            if let m = replying, recorder.started == nil { replyBar(m) }
+            if !attachments.isEmpty && recorder.started == nil { strip }
+            HStack(alignment: .bottom, spacing: 0) {
+                ZStack {
                     if recorder.started != nil {
-                        RecordingField(recorder: recorder, resized: ui.relayout, send: sendVoice)
-                            .transition(Self.swap)
+                        Button { withAnimation(still ? nil : SpokenWords.grow) { recorder.cancel() } } label: { PlusGlyph(turned: true) }
+                            .accessibilityLabel("Cancel recording")
+                            .transition(still ? .opacity : PlusGlyph.turn(-45))
                     } else {
-                        ComposerTextView(text: $draft, focused: $focused, placeholder: "Message", onHold: holdToRecord) { images in
-                            withAnimation(.snappy) { attachments += images.map { Attachment(image: $0) } }
-                        }
-                        // One line (38pt) centred in the 40pt row whatever sits beside it: without this the bottom-aligned
-                        // row centred it only while empty, and the send button's 40pt dropped the text 1pt on the first letter.
-                        .frame(minHeight: 40)
+                        Menu {
+                            Button("Camera", systemImage: "camera") { showCamera = true }
+                                .disabled(!UIImagePickerController.isSourceTypeAvailable(.camera))   // none (a restriction, the simulator): UIKit raises on presenting it
+                            Button("PDF", systemImage: "doc") { pickingPDF = true }
+                            Button("Photos", systemImage: "photo.on.rectangle") { showLibrary = true }
+                        } label: { PlusGlyph() }
+                        .accessibilityLabel("Add photo")
+                        .transition(still ? .opacity : PlusGlyph.turn(45))
+                    }
+                }
+                .tint(.primary)
+                if recorder.started != nil {
+                    RecordingField(recorder: recorder, resized: ui.relayout, send: sendVoice)
                         .transition(Self.swap)
-                        if !canSend {
-                            Button { recorder.start(store.backend) } label: {
-                                // 38 tall: a one-line field's height, so it sits where it did beside one before the field took 40.
-                                Image(systemName: "waveform").foregroundStyle(.secondary).frame(width: 36, height: 38)
-                                    .padding(4).contentShape(.rect).padding(-4)   // 44pt or more to tap
-                            }
-                            .buttonStyle(Press { $0 ? recorder.press(store.backend) : recorder.lift() })   // the microphone opens as the finger lands
-                            .onDisappear { recorder.lift() }   // gone from under a finger that's still on it
-                            .accessibilityLabel("Record voice message")
-                            .transition(still ? .opacity.animation(.easeOut(duration: 0.15)) : .scale(scale: 0.6).combined(with: .opacity))
-                        } else {
-                            Button(action: send) { SendArrow() }
-                            .buttonStyle(.press)
-                            .padding(4)   // all round: a 40pt row, so one line centres it rather than the field
-                            .accessibilityLabel("Send")
-                            .transition(still ? .opacity.animation(.easeOut(duration: 0.15)) : .scale(scale: 0.6).combined(with: .opacity))
+                } else {
+                    ComposerTextView(text: $draft, focused: $focused, placeholder: "Message", onHold: holdToRecord) { images in
+                        withAnimation(.snappy) { attachments += images.map { Attachment(image: $0) } }
+                    }
+                    // One line centred in the bar whatever sits beside it: without this the bottom-aligned
+                    // row centred it only while empty, and the send button dropped the text 1pt on the first letter.
+                    .frame(minHeight: ComposerUI.bar)
+                    .transition(Self.swap)
+                    if !canSend {
+                        Button { recorder.start(store.backend) } label: {
+                            Image(systemName: "waveform").font(.system(size: 19, weight: .medium)).foregroundStyle(.primary)
+                                .frame(width: 48, height: ComposerUI.bar).contentShape(.rect)
                         }
+                        .buttonStyle(Press { $0 ? recorder.press(store.backend) : recorder.lift() })   // the microphone opens as the finger lands
+                        .onDisappear { recorder.lift() }   // gone from under a finger that's still on it
+                        .accessibilityLabel("Record voice message")
+                        .transition(still ? .opacity.animation(.easeOut(duration: 0.15)) : .scale(scale: 0.6).combined(with: .opacity))
+                    } else {
+                        Button(action: send) { SendArrow() }
+                        .buttonStyle(.press)
+                        .padding(SendArrow.margin)   // all round: the bar's height, so one line centres it rather than the field
+                        .accessibilityLabel("Send")
+                        .transition(still ? .opacity.animation(.easeOut(duration: 0.15)) : .scale(scale: 0.6).combined(with: .opacity))
                     }
                 }
             }
-            // Reduce Motion: the field takes its new shape at once, and only the button fades (its transition has its own clock).
-            .animation(still ? nil : .snappy(duration: 0.22), value: canSend)
-            .animation(still ? nil : .snappy(duration: 0.22), value: recorder.started != nil)
-            .frame(minHeight: 40)
-            .clipShape(.rect(cornerRadius: 20, style: .continuous))   // words on their way out of a field already smaller than them
-            .glassEffect(.regular, in: .rect(cornerRadius: 20, style: .continuous))
-            // A sent bubble starts this wide (Row's FieldWide).
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { ui.fieldWidth = $0 }
         }
+        // Reduce Motion: the field takes its new shape at once, and only the button fades (its transition has its own clock).
+        .animation(still ? nil : .snappy(duration: 0.22), value: canSend)
+        .animation(still ? nil : .snappy(duration: 0.22), value: recorder.started != nil)
+        .frame(minHeight: ComposerUI.bar)
+        // Grey words over the glow at its brightest were under 3:1: behind them the bar is nearly plain.
+        .background { Color.ground.opacity(recorder.words?.begun == true ? 0.75 : 0) }
+        .clipShape(.rect(cornerRadius: ComposerUI.bar / 2, style: .continuous))   // words on their way out of a field already smaller than them
+        .glassEffect(.regular, in: .rect(cornerRadius: ComposerUI.bar / 2, style: .continuous))
+        // A sent bubble starts this wide (Row's FieldWide).
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { ui.fieldWidth = $0 }
         }
         .animation(still ? nil : .snappy(duration: 0.22), value: capsule)
         .animation(still ? nil : .snappy(duration: 0.22), value: atWork)
         }
-        // Messages pulls the bar in toward the edges while the keyboard is up.
-        .padding(.horizontal, focused ? 15 : 27)
+        // Nearer the edges while the keyboard is up; a little further in under it, clear of the display's own corners.
+        .padding(.horizontal, raised ? 12 : 20)
         // Measured off Messages: 16pt from the field to the keyboard, 28pt to the screen edge without it.
         // The dock stops at the home indicator (34pt), so without the keyboard the bar sinks 10pt past it: 22 down
         // from its 12 above the keyboard. The 12 stays either way, so the composer is as tall with the keyboard as
         // without: a height that changed with it was re-measured over 0.2 s while this moved on the keyboard's
         // curve, and the hosting controller, centring its root, drew the bar 6pt lower meanwhile.
         .padding(.bottom, 12)
-        .offset(y: focused ? 0 : 22)
+        .offset(y: raised ? 0 : 22)
         // On the keyboard's own curve: it moves with the keyboard, and .snappy's bounce beside it showed.
-        .animation(ComposerUI.keyboard, value: focused)
+        .animation(ComposerUI.keyboard, value: raised)
         .padding(.top, 6)   // this 6 and the offset's 22: the empty strip KeyboardDock.loadView passes to the thread (keyboard down)
         .padding(.bottom, 4)
         // Folded away, not removed, while the thread is searched: a draft stays as it was. Not clipped:
@@ -982,6 +990,7 @@ struct Composer: View {
         .onChange(of: ui.searching) { ui.relayout() }
         // Re-measured: the bar's bottom padding changes with focus, and a stale height left the thread resting 12pt high.
         .onChange(of: focused) { ui.focused = focused; ui.relayout() }
+        .onChange(of: ui.cardField) { ui.relayout() }
         .task(id: working) {
             if working { atWork = true; return }
             if store.typing { try? await Task.sleep(for: Self.grace) }
@@ -1097,9 +1106,9 @@ struct Composer: View {
     private func replyBar(_ m: Message) -> some View {
         HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 1) {
-                Text(m.from == .me ? "Replying to yourself" : "Replying to Otto").font(size: 12, weight: .semibold, relativeTo: .caption)
+                Text(m.from == .me ? "Replying to yourself" : "Replying to Otto").font(size: 13, weight: .semibold, relativeTo: .footnote)
                 Text(Row.summary(m))
-                    .font(size: 13, relativeTo: .footnote).foregroundStyle(.secondary).lineLimit(1)
+                    .font(size: 14, relativeTo: .subheadline).foregroundStyle(Color.quietInk).lineLimit(1)
             }
             Spacer(minLength: 0)
             Button { withAnimation(.snappy) { store.replyingTo = nil } } label: {
@@ -1110,7 +1119,7 @@ struct Composer: View {
             .accessibilityLabel("Cancel reply")
         }
         .accessibilityElement(children: .contain)
-        .padding(.horizontal, 14).padding(.top, 10)
+        .padding(.leading, 18).padding(.trailing, 14).padding(.top, 12)
         .transition(.opacity)
     }
 
@@ -1120,8 +1129,8 @@ struct Composer: View {
             HStack(spacing: 8) {
                 ForEach(attachments) { a in
                     Image(uiImage: a.image).resizable().scaledToFill()
-                        .frame(width: 64, height: 64)
-                        .clipShape(.rect(cornerRadius: 12, style: .continuous))
+                        .frame(width: 72, height: 72)
+                        .clipShape(.rect(cornerRadius: 16, style: .continuous))
                         .overlay(alignment: .topTrailing) {
                             Button { withAnimation(still ? nil : .snappy) { attachments.removeAll { $0.id == a.id } } } label: {
                                 Image(systemName: "xmark.circle.fill")
@@ -1137,7 +1146,7 @@ struct Composer: View {
                         .transition(still ? .opacity : .scale(scale: 0.6).combined(with: .opacity))
                 }
             }
-            .padding(.horizontal, 10).padding(.top, 10)
+            .padding(.horizontal, 10).padding(.top, 10)   // 26 less 10: concentric with the bar
         }
     }
 
@@ -1174,9 +1183,11 @@ struct ComposerTextView: UIViewRepresentable {
         v.font = .preferredFont(forTextStyle: .body)
         v.adjustsFontForContentSizeCategory = true
         v.backgroundColor = .clear
+        v.tintColor = UIColor(Color.otto)   // the caret, where what you say is about to be
         v.isScrollEnabled = false
         v.scrollsToTop = false   // the status-bar tap belongs to the thread; UIKit honours it only with one taker
-        v.textContainerInset = UIEdgeInsets(top: 8, left: 14, bottom: 8, right: 4)
+        // Past the plus by a hair, and one line exactly as tall as the bar.
+        v.textContainerInset = UIEdgeInsets(top: 15, left: ComposerUI.textInset - PlusGlyph.width, bottom: 15, right: 4)
         v.textContainer.lineFragmentPadding = 0
         v.delegate = context.coordinator
         v.placeholder.text = placeholder
@@ -1256,6 +1267,23 @@ final class PastingTextView: UITextView {
                                    width: bounds.width - textContainerInset.left - textContainerInset.right,
                                    height: placeholder.intrinsicContentSize.height)
         LaunchMorph.shared.hold(placeholder)   // where the launch's greeting lands
+        fadeEdges()
+    }
+
+    /// With more of the draft above or below than the box holds, its words fade out at that edge instead of being cut by it.
+    /// Laid out again on every scroll, so it follows the finger.
+    private let fade = CAGradientLayer()
+    private func fadeEdges() {
+        let h = bounds.height
+        guard isScrollEnabled, h > 60 else { layer.mask = nil; return }
+        let above = contentOffset.y > 1, below = contentOffset.y + h < contentSize.height - 1
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        fade.frame = bounds   // its origin is the scroll, so the mask stays on the box
+        fade.colors = [above ? UIColor.clear : .black, .black, .black, below ? .clear : .black].map(\.cgColor)
+        fade.locations = [0, 18 / h, 1 - 18 / h, 1].map { NSNumber(value: Double($0)) }
+        layer.mask = fade
+        CATransaction.commit()
     }
 
     // Paste is offered when the clipboard holds an image, which a plain text view refuses.
@@ -1300,10 +1328,10 @@ struct Stamp: View {
     let date: Date
     var body: some View {
         (Text(messageDay(date)).fontWeight(.semibold) + Text(" " + date.formatted(date: .omitted, time: .shortened)))
-            .font(size: 11, relativeTo: .caption2)
-            .foregroundStyle(.secondary)
+            .font(size: 12, relativeTo: .caption)
+            .foregroundStyle(Color.quietInk)
             .frame(maxWidth: .infinity)
-            .padding(.top, 14).padding(.bottom, 8)
+            .padding(.top, 20).padding(.bottom, 12)
     }
 }
 
@@ -1323,15 +1351,17 @@ private struct CallLine: View {
     #endif
     var body: some View {
         Button { open = true } label: {
-            (Text(Image(systemName: "phone.fill")) + Text(" Call with Otto · \(record.length)\(record.dropped == true ? " · dropped" : "")").fontWeight(.semibold)
-             + Text(record.lines.isEmpty ? "" : " · Transcript").foregroundStyle(Color.actionInk))
-                .font(size: 11, relativeTo: .caption2)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: .infinity)
-                .padding(.horizontal, 24)
-                // 44pt to tap around a line of small type.
-                .padding(.vertical, 15).contentShape(.rect).padding(.vertical, -15)
+            HStack(spacing: 8) {
+                Image(systemName: "phone.fill").imageScale(.small).foregroundStyle(Color.quietInk)
+                Text("Call with Otto").fontWeight(.medium).foregroundStyle(.primary)
+                Text(record.dropped == true ? "\(record.length), dropped" : record.length).monospacedDigit().foregroundStyle(Color.quietInk)
+                if !record.lines.isEmpty { Image(systemName: "chevron.right").imageScale(.small).foregroundStyle(Color.faintInk) }
+            }
+            .font(size: 14, relativeTo: .subheadline)
+            .padding(.horizontal, 14).padding(.vertical, 9)
+            .background(Color.panel, in: .capsule)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 4).contentShape(.rect).padding(.vertical, -4)   // 44pt to tap
         }
         .buttonStyle(.press)
         .disabled(record.lines.isEmpty)
@@ -1352,8 +1382,8 @@ private struct TerminalLine: View {
     var body: some View {
         (Text(Image(systemName: "terminal")) + Text(" " + message.date.formatted(date: .omitted, time: .shortened)).fontWeight(.semibold)
             + Text(" \u{201C}\(message.text)\u{201D}").foregroundStyle(Color.quietInk))
-            .font(size: 11, relativeTo: .caption2)
-            .foregroundStyle(.secondary)
+            .font(size: 12, relativeTo: .caption)
+            .foregroundStyle(Color.quietInk)
             // One line, until the text is so large that one line would hold only the time.
             .lineLimit(type.isAccessibilitySize ? 3 : 1).truncationMode(.tail)
             .multilineTextAlignment(.center)
@@ -1402,10 +1432,16 @@ private struct Row: View {
     let onTap: (ActionButton) -> Void
     @Environment(OttoStore.self) private var store
     /// The empty space beside the bubble.
-    private static let inset: CGFloat = 89
-    /// At the accessibility sizes the bubble takes the whole row: huge words in a column 89pt short of it wrap every one or two.
+    private static let inset = Bubble.inset
+    /// At the accessibility sizes the bubble takes the whole row: huge words in a column short of it wrap every one or two.
     @Environment(\.dynamicTypeSize) private var type
-    private var beside: CGFloat { type.isAccessibilitySize ? 0 : Self.inset }
+    private var beside: CGFloat {
+        if type.isAccessibilitySize { return 0 }
+        // A component keeps the width it has on a full-size phone (306) for as long as the row has it to give.
+        return component == nil ? Self.inset : min(Self.inset, max(0, UIScreen.main.bounds.width - 32 - 306))
+    }
+    /// What the server wrote by itself, drawn instead of the bubble and the card.
+    private var component: Component.Kind? { mine ? nil : message.component?.kind }
     @GestureState private var dragging = false
     // Where a fresh or growing bubble is on its way in. They start at the start, so the first frame drawn is there:
     // set to it on appear and animated back in the same turn, SwiftUI saw no change and drew none of the way.
@@ -1434,12 +1470,20 @@ private struct Row: View {
     @State private var selecting = false
     @State private var link: URL?
     @State private var sharing: URL?
+    #if DEBUG
+    /// `-whyOpen`: the reasons sheet up from the start, for screenshots.
     @State private var whyShown = false
+    private func openWhy() { if message.why != nil, ProcessInfo.processInfo.arguments.contains("-whyOpen") { whyShown = true } }
+    #else
+    @State private var whyShown = false
+    #endif
     @State private var preview: LPLinkMetadata?
     @Environment(\.openURL) private var openURL
     @Environment(\.threadScroller) private var threadScroller
     private var mine: Bool { message.from == .me }
-    private var text: AttributedString { Self.linked(message.text) }
+    private var text: AttributedString { Self.linked(said) }
+    /// Its words, less the "(held while …)" the label over it says.
+    private var said: String { message.held == nil ? message.text : Held.strip(message.text) }
 
     /// The text with its URLs marked as links (underlined, so they read on either bubble colour).
     /// A long one shows as its start and "…"; the link itself stays whole.
@@ -1477,43 +1521,35 @@ private struct Row: View {
     /// What goes in the bubble: a draft card, a voice note, or the text.
     @ViewBuilder private var content: some View {
         if let d = message.draft {
-            // A draft is a card: what it is and that it waits on you, who it's for, the words in a
-            // well, and its buttons inside the frame. The first button is the one that sends.
+            // A draft is a card: who it's for and that it waits on you, the words as they'd go out, and its two
+            // buttons across the foot. The first button is the one that sends.
+            let to = Self.draftTitle(d.head)
             VStack(alignment: .leading, spacing: 0) {
-                CardHead(symbol: "square.and.pencil", kind: String(localized: "Draft")) { if !message.buttons.isEmpty { NeedsMark() } }
-                if let to = Self.draftTitle(d.head) {
-                    Text(to).font(size: 16, weight: .semibold, relativeTo: .callout).padding(.top, 6)
-                } else if !message.buttons.isEmpty {
-                    // A send with no name on it is said as that, before the button that sends it.
-                    Text("Otto didn’t say who this goes to. Ask before you send.")
-                        .font(size: 14, relativeTo: .subheadline).foregroundStyle(Color.quietInk).padding(.top, 6)
+                CardHead(symbol: "square.and.pencil", title: to ?? String(localized: "Draft"), line: to == nil ? nil : String(localized: "Draft")) {
+                    if !message.buttons.isEmpty { NeedsMark().padding(.top, 2) }
                 }
                 Text(Self.linked(d.body))
-                    .font(size: 15, relativeTo: .subheadline)
+                    .font(size: 16, relativeTo: .callout)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 12).padding(.vertical, 10)
-                    .background(Color.well, in: .rect(cornerRadius: 8, style: .continuous))
-                    .padding(.top, 10)
+                    .padding(.top, 12)
+                if to == nil, !message.buttons.isEmpty {
+                    // A send with no name on it is said as that, before the button that sends it.
+                    Text("Otto didn’t say who this goes to. Ask before you send.")
+                        .font(size: 14, relativeTo: .subheadline).foregroundStyle(Color.ottoInk).padding(.top, 10)
+                }
                 if !message.buttons.isEmpty {
                     // Side by side while they fit; a third button or a long label stacks them.
-                    // With nobody named, the button that sends isn't the blue one and asks first: the card says to ask
+                    // With nobody named, the button that sends isn't the filled one and asks first: the card says to ask
                     // who it goes to, and a filled Send one tap away said the opposite.
-                    let unnamed = Self.draftTitle(d.head) == nil
+                    let unnamed = to == nil
                     let buttons = ForEach(Array(message.buttons.enumerated()), id: \.element.id) { i, b in
-                        // 44pt to tap, laid out as drawn: the slop goes up and down only, so neighbours don't overlap.
-                        let button = Button(Self.buttonTitle(b.label)) { if unnamed && i == 0 { blindSend = b } else { press(b) } }
-                            .font(size: 15, weight: .semibold, relativeTo: .subheadline).buttonBorderShape(.capsule)
-                            .padding(.vertical, 6).contentShape(.rect).padding(.vertical, -6)
-                        // White by hand: the bubble's own ink reaches in here, and in light that put black on the blue.
-                        if i == 0 && !unnamed { button.buttonStyle(.borderedProminent).tint(.blue).foregroundStyle(.white) }
-                        // Unnamed, Send stays unfilled (it asks first) but takes blue as its ink: it was Discard's twin.
-                        else { button.quietButton(ink: i == 0 ? .actionInk : .primary) }
+                        let button = Button { if unnamed && i == 0 { blindSend = b } else { press(b) } } label: {
+                            Text(b.words).frame(maxWidth: .infinity)
+                        }
+                        .font(size: 16, weight: .semibold, relativeTo: .callout).controlSize(.large)
+                        if i == 0 && !unnamed { button.mainButton() } else { button.quietButton() }
                     }
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 8) { buttons }
-                        VStack(alignment: .leading, spacing: 8) { buttons }
-                    }
-                    .padding(.top, 12)
+                    ButtonRow { buttons }.padding(.top, 16)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1541,18 +1577,13 @@ private struct Row: View {
         let s = t.trimmingCharacters(in: CharacterSet(charactersIn: ":").union(.whitespaces))
         return s.isEmpty ? nil : s.prefix(1).uppercased() + s.dropFirst()
     }
-    /// A button's label for a capsule: "send ✓" is "Send".
-    static func buttonTitle(_ label: String) -> String {
-        let s = label.trimmingCharacters(in: .symbols.union(.whitespaces))
-        return s.isEmpty ? label : s.prefix(1).uppercased() + s.dropFirst()
-    }
 
     static func lessOfThis(_ m: Message) -> String {
         "less of this: \(m.src ?? "unknown") — re: \"\(m.text.prefix(40))\""
     }
     /// The first link worth a card: not for photos, voice notes, audio or drafts.
     static func previewURL(_ m: Message) -> URL? {
-        if m.isPhoto || m.isVoice || m.audio != nil || m.draft != nil { return nil }
+        if m.isPhoto || m.isVoice || m.audio != nil || m.draft != nil || m.component?.kind != nil { return nil }
         return linked(m.text).runs.lazy.compactMap(\.link).first
     }
     /// A message that is nothing but the link: the bubble gives way to the card once metadata lands (Messages behaviour).
@@ -1563,7 +1594,7 @@ private struct Row: View {
     /// A photo or file with no words is only itself: no empty bubble under it. A voice note is its bubble.
     private var textShown: Bool {
         let attached = message.isPhoto || !(message.files ?? []).isEmpty || !(message.card?.shown.isEmpty ?? true)
-        return (!attached || !message.text.isEmpty || message.isVoice || message.audio != nil) && !hidesText
+        return component == nil && (!attached || !message.text.isEmpty || message.isVoice || message.audio != nil) && !hidesText
     }
     private var hidesText: Bool { preview != nil && Self.previewURL(message).map { Self.isOnlyLink(message, $0) } == true }
 
@@ -1642,7 +1673,7 @@ private struct Row: View {
         let who = mine ? "You" : "Otto"
         if message.isVoice || message.audio != nil { return "\(who): voice message. \(message.text), \(sentAt)" }
         if let d = message.draft { return "\(who): \(d.head) \(d.body), \(sentAt)" }
-        return "\(who): \(message.text), \(sentAt)"
+        return "\(who): \(said), \(sentAt)"
     }
     /// When it was sent, as the thread pulled left shows it (SendTime) and VoiceOver reads it after the words.
     private var sentAt: String { message.date.formatted(date: .omitted, time: .shortened) }
@@ -1654,6 +1685,18 @@ private struct Row: View {
         if !mine, message.why != nil { a.append(("Why this?", { whyShown = true })) }
         if let url = firstLink { a.append(("Open Link", { openURL(url) })) }
         return a
+    }
+    /// Rows inside the bubble: a schedule, a payment, a person, a place, a code. The rest of what Otto wrote down is one line
+    /// under it (NotesLine).
+    private var hasChips: Bool { message.otp != nil || (message.recorded ?? []).contains { !$0.isNote } || !(message.scheduled ?? []).isEmpty }
+    private var notes: [RecordedCard] { mine ? [] : (message.recorded ?? []).filter(\.isNote) }
+    private var chips: some View {
+        VStack(spacing: 4) {
+            ForEach(message.scheduled ?? []) { ScheduleChip(trigger: $0) }
+            ForEach((message.recorded ?? []).filter { !$0.isNote }) { RecordedChip(card: $0, message: message.id) }
+            OTPChip(message: message)
+        }
+        .padding(.horizontal, 8 - Bubble.h).padding(.top, 2)
     }
     /// A long message lifts as its first lines: the whole of it filled the screen and ran under the menu.
     // ponytail: a length/line-count guess, not a measurement; at the largest text sizes a shorter bubble can still fill the screen.
@@ -1686,10 +1729,10 @@ private struct Row: View {
             .font(.body.leading(.tight))
             // Fewer lines at large text sizes: never more than about 40% of the screen.
             .frame(maxHeight: UIScreen.main.bounds.height * 0.4, alignment: .top)
-            .foregroundStyle(mine ? .white : .primary)
-            .padding(.horizontal, 14).padding(.vertical, 9.5)
-            .frame(width: UIScreen.main.bounds.width - 121, alignment: .leading)
-            .background(mine ? Color.outgoingBubble : Color.incomingBubble)
+            .foregroundStyle(mine ? Color.onMine : .primary)
+            .padding(.horizontal, Bubble.h).padding(.vertical, Bubble.v)
+            .frame(width: UIScreen.main.bounds.width - 32 - Bubble.inset, alignment: .leading)
+            .background(mine ? Color.mine : Color.incomingBubble)
     }
 
     var body: some View {
@@ -1707,8 +1750,7 @@ private struct Row: View {
                         .multilineTextAlignment(.leading)
                         .padding(.horizontal, 10).padding(.vertical, 6)
                         .frame(maxWidth: 240, alignment: .leading)
-                        .background(quoteMine ? AnyShapeStyle(Color.outgoingBubble.opacity(0.35)) : AnyShapeStyle(Color.incomingBubble.opacity(0.6)),
-                                    in: .rect(cornerRadius: 14, style: .continuous))
+                        .background(quoteMine ? AnyShapeStyle(Color.mine.opacity(0.45)) : AnyShapeStyle(Color.panel), in: .rect(cornerRadius: 14, style: .continuous))
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .buttonStyle(.press)
@@ -1717,14 +1759,15 @@ private struct Row: View {
                 .accessibilityRemoveTraits(quote == nil ? .isButton : [])
                 .frame(maxWidth: .infinity, alignment: quoteMine ? .trailing : .leading)
                 // Out past the row's inset when it's the other side's, so it lines up with their bubbles.
-                .padding(mine ? .leading : .trailing, quoteMine == mine || type.isAccessibilitySize ? 0 : -89)
+                .padding(mine ? .leading : .trailing, quoteMine == mine || type.isAccessibilitySize ? 0 : -Bubble.inset)
                 .accessibilityLabel(quote.map { "In reply to \($0.from == .me ? "you" : "Otto"): \(Self.summary($0))" } ?? String(localized: "In reply to a deleted message"))
                 .accessibilityHint(quote == nil ? "" : "Shows the original message")
             }
+            if let held = message.held { HeldLine(held: held) }
             if let img = Thumbs.image(for: message) {
                 Image(uiImage: img).resizable().scaledToFit()
-                    .frame(maxWidth: 253, maxHeight: 320)
-                    .clipShape(.rect(cornerRadius: 18, style: .continuous))
+                    .frame(maxWidth: 280, maxHeight: 340)
+                    .clipShape(.rect(cornerRadius: Bubble.radius, style: .continuous))
                     .bubbleMid()
                     .onTapGesture { MediaViewer.shared.start = message.id.uuidString }
                     .accessibilityLabel(mine ? "You: photo" : "Otto: photo")
@@ -1743,12 +1786,10 @@ private struct Row: View {
                 content
                     .modifier(SpokenActions(message: message, label: spoken, reactor: reactor, react: react, reply: reply,
                                             copy: copyText, extra: spokenExtras))
-                ForEach(message.scheduled ?? []) { ScheduleChip(trigger: $0) }
-                ForEach(message.recorded ?? []) { RecordedChip(card: $0, message: message.id) }
-                OTPChip(message: message)
+                if hasChips { chips }
             }
                 .font(.body.leading(.tight))
-                .tint(mine ? .white : .actionInk)
+                .tint(mine ? Color.onMine : .actionInk)
                 // A tapped link asks what to do with it rather than leaving the app.
                 .environment(\.openURL, OpenURLAction { url in link = url; return .handled })
                 .confirmationDialog(link?.absoluteString ?? "", isPresented: Binding(get: { link != nil }, set: { if !$0 { link = nil } }), titleVisibility: .visible) {
@@ -1758,18 +1799,17 @@ private struct Row: View {
                         Button("Share…") { sharing = url }
                     }
                 }
-                .padding(.horizontal, 14).padding(.top, message.draft != nil ? 14 : 9.5)
-                // A chip that ends the bubble gets the same 14 under it as beside it.
-                .padding(.bottom, message.draft != nil || message.otp != nil || !(message.recorded ?? []).isEmpty || !(message.scheduled ?? []).isEmpty ? 14 : 9.5)
-                .foregroundStyle(mine ? .white : .primary)
+                .padding(.horizontal, message.draft != nil ? 14 : Bubble.h).padding(.top, message.draft != nil ? 14 : Bubble.v)
+                // A chip reaches out to 8 from the bubble's edge (Row.chips): the one that ends it has the same 8 under it.
+                .padding(.bottom, message.draft != nil ? 14 : hasChips ? 8 : Bubble.v)
+                .foregroundStyle(mine ? Color.onMine : .primary)
                 .opacity(grow || grew ? words : 1)
                 .modifier(FromField(wide: sending, field: sentField))
                 .background {
                     if message.draft != nil {
-                        RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.card)
-                            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Color.cardEdge, lineWidth: 0.5))
+                        RoundedRectangle(cornerRadius: Bubble.radius, style: .continuous).fill(Color.card)
                     } else {
-                        FieldWide(mine: mine, tail: tail, wide: sending, field: sentField).fill(mine ? Color.outgoingBubble : Color.incomingBubble)
+                        FieldWide(mine: mine, tail: tail, wide: sending, field: sentField).fill(mine ? Color.mine : Color.incomingBubble)
                     }
                 }
                 .clipShape(OutOfDots(width: grow || grew ? grownWidth : 1, height: grow || grew ? grownHeight : 1, tail: tail))
@@ -1807,13 +1847,9 @@ private struct Row: View {
                 .bubbleMenu(long: longPreview) { bubbleMenu } preview: { shortBubble }
                 .sheet(isPresented: $selecting) {
                     SelectableText(text: message.text)
-                        .presentationDetents([.medium, .large])
+                        .readingSheet()
                         .presentationDragIndicator(.visible)
                 }
-                .alert("Why this?", isPresented: $whyShown, presenting: message.why) { _ in
-                    Button("Less of this", role: .destructive) { onTap(ActionButton(label: "Less of this", data: Self.lessOfThis(message))) }
-                    Button("OK", role: .cancel) {}
-                } message: { Text($0) }
                 // Messages' mark for a send that didn't make it, beside the bubble; the line under it has the retry.
                 // It grows in beside the bubble as the bubble steps aside for it (a fade under Reduce Motion).
                 .overlay(alignment: .trailing) {
@@ -1827,7 +1863,13 @@ private struct Row: View {
                 // Under Reduce Motion the bubble steps aside at once and only the mark fades in.
                 .animation(still ? nil : .spring(duration: 0.35, bounce: 0), value: message.failed)
             }
-            if !mine, let card = message.card, !card.shown.isEmpty {
+            if let component {
+                ComponentView(message: message, kind: component, press: press)
+                    .bubbleMid(!message.isPhoto && (message.files ?? []).isEmpty)
+                    .modifier(Reactable(message: message, badge: true, reactor: reactor, react: react, reply: reply, pin: pinChoice, copy: copyText,
+                                        why: message.why == nil ? nil : { whyShown = true }))
+            }
+            if !mine, component == nil, let card = message.card, !card.shown.isEmpty {
                 // A card with no bubble over it carries the message's menu (Pin, and the rest a bubble has).
                 if textShown || Thumbs.image(for: message) != nil || !(message.files ?? []).isEmpty { CardView(card: card, press: press) }
                 else { CardView(card: card, press: press).bubbleMid().modifier(Reactable(message: message, badge: true, reactor: reactor, react: react, reply: reply, pin: pinChoice)) }
@@ -1846,7 +1888,7 @@ private struct Row: View {
                 // No frame here: a maxWidth frame is 280 wide and centres a narrower card in it.
                 // LinkPreview already caps itself at 280 and hugs its content.
                 LinkPreview(metadata: md)
-                    .clipShape(.rect(cornerRadius: 18, style: .continuous))
+                    .clipShape(.rect(cornerRadius: Bubble.radius, style: .continuous))
                     // A bare link: its card is the message's only bubble.
                     .bubbleMid(!textShown && !message.isPhoto && (message.files ?? []).isEmpty && (mine || message.card?.shown.isEmpty ?? true))
                     // Before the menu, so a bare link's card lifts with its tapback.
@@ -1854,7 +1896,7 @@ private struct Row: View {
                         if !textShown, let r = message.reaction { Tapback(emoji: r, mine: mine) }
                     }
                     .padding(.top, !textShown && message.reaction != nil ? 14 : 0)
-                    .contentShape(.contextMenuPreview, BubblePreview(mine: mine, badge: !textShown && message.reaction != nil, corner: 18))
+                    .contentShape(.contextMenuPreview, BubblePreview(mine: mine, badge: !textShown && message.reaction != nil, corner: Bubble.radius))
                     .contextMenu {
                         // Part of the same message, so the same tapbacks and Reply as its bubble.
                         Self.palette(message, react: react)
@@ -1879,8 +1921,11 @@ private struct Row: View {
                     .padding(.top, -1)   // 3pt from its note: halfway to the next bubble it read as neither's
             }
 
-            // Otto's buttons, as pills under the bubble. A draft keeps its buttons inside its card.
-            if !message.buttons.isEmpty, message.draft == nil {
+            // What Otto wrote down while answering, in one line.
+            if !notes.isEmpty { NotesLine(notes: notes, message: message.id) }
+
+            // Otto's buttons, as pills under the bubble. A draft or a component keeps its buttons inside its card.
+            if !message.buttons.isEmpty, message.draft == nil, component == nil {
                 ActionPills(buttons: message.buttons, press: press).padding(.top, 2)   // 6 under the bubble, for their tap targets (hitSlop)
             }
 
@@ -1889,26 +1934,26 @@ private struct Row: View {
             Group {
             if message.pending == true && !store.connected {
                 // Offline: it waits in the outbox and goes out on the next connection, as on the Mac.
-                Text("Will send when back online").font(size: 11, relativeTo: .caption2).foregroundStyle(.secondary)
+                Text("Will send when back online").font(size: 12, relativeTo: .caption).foregroundStyle(Color.quietInk)
                     .padding(.trailing, 4)
             } else if message.failed == true && message.pending == true {
                 // Still retried on its own at the next connection; the tap just doesn't wait for one.
                 Button { store.retry(message.id) } label: {
-                    (Text("Not delivered · ").foregroundStyle(Color.redInk) + Text("Try again").foregroundStyle(Color.actionInk)).hitSlop()
+                    (Text("Not delivered. ").foregroundStyle(Color.redInk) + Text("Try again").fontWeight(.semibold).foregroundStyle(Color.actionInk)).hitSlop()
                 }
-                .font(size: 11, relativeTo: .caption2).buttonStyle(.plain)
+                .font(size: 12, relativeTo: .caption).buttonStyle(.plain)
                 .multilineTextAlignment(.trailing)
                 .padding(.trailing, 4)
             } else if message.failed == true {
                 // Nothing left to send (a voice note whose audio is gone).
-                Text("Not delivered").font(size: 11, relativeTo: .caption2).foregroundStyle(Color.redInk)
+                Text("Not delivered").font(size: 12, relativeTo: .caption).foregroundStyle(Color.redInk)
                     .padding(.trailing, 4)
             } else if message.pending == true {
                 // As tall as the receipt that takes its place, so the thread doesn't move by the difference.
-                Text("Sending…").font(size: 11, relativeTo: .caption2).foregroundStyle(.secondary)
+                Text("Sending…").font(size: 12, relativeTo: .caption).foregroundStyle(Color.quietInk)
                     .padding(.trailing, 4).padding(.top, -2)
             } else if let receipt {
-                Text(receipt ? "Read" : "Delivered").font(size: 11, relativeTo: .caption2).foregroundStyle(.secondary)
+                Text(receipt ? "Read" : "Delivered").font(size: 12, relativeTo: .caption).foregroundStyle(Color.quietInk)
                     .padding(.trailing, 4).padding(.top, -2)   // 4: the same right edge as "Not delivered" and "Sending…"
                     .contentTransition(.opacity)
                     .animation(.snappy, value: receipt)
@@ -1918,6 +1963,12 @@ private struct Row: View {
             .modifier(SendMorph(progress: (fresh && textShown) || sent ? morph : 1, lift: sentLift ?? lift, still: still))
             // "Sending…" to "Delivered" to "Read": the same height, and a fade between them.
             .animation(.easeOut(duration: 0.2), value: message.pending)
+        }
+        #if DEBUG
+        .onAppear(perform: openWhy)
+        #endif
+        .sheet(isPresented: $whyShown) {
+            WhySheet(why: message.why ?? "", src: message.src) { onTap(ActionButton(label: "Less of this", data: Self.lessOfThis(message))) }
         }
         // On the row, not the bubble: a bare link's bubble gives way to its card, and the card shares too.
         .sheet(item: $sharing) { ShareSheet(items: [$0]).presentationDetents([.medium, .large]) }
@@ -2052,7 +2103,7 @@ private struct OlderMatch: ViewModifier {
                     MessagePage(message: m)
                         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { message = nil } } }
                 }
-                .presentationDetents([.medium, .large])
+                .readingSheet()
                 .presentationDragIndicator(.visible)
             }
     }
@@ -2128,8 +2179,8 @@ struct RemoteFileView: View {
         Group {
             if file.kind == "image", let data, let img = UIImage(data: data) {
                 Image(uiImage: img).resizable().scaledToFit()
-                    .frame(maxWidth: 240, maxHeight: 320)
-                    .clipShape(.rect(cornerRadius: 18, style: .continuous))
+                    .frame(maxWidth: 280, maxHeight: 340)
+                    .clipShape(.rect(cornerRadius: Bubble.radius, style: .continuous))
                     .onTapGesture { MediaViewer.shared.start = file.id }
                     .accessibilityLabel("Otto: photo").accessibilityAddTraits([.isImage, .isButton])
             } else if file.kind == "video", let thumb {
@@ -2139,7 +2190,7 @@ struct RemoteFileView: View {
                         Image(systemName: "play.fill").font(.system(size: 22, weight: .semibold)).foregroundStyle(.white)
                             .frame(width: 56, height: 56).glassEffect(.regular, in: .circle)
                     }
-                    .clipShape(.rect(cornerRadius: 18, style: .continuous))
+                    .clipShape(.rect(cornerRadius: Bubble.radius, style: .continuous))
                     .contentShape(.rect)
                     .onTapGesture { MediaViewer.shared.start = file.id }
                     .accessibilityLabel("Video, \(file.name)").accessibilityAddTraits(.isButton)
@@ -2159,18 +2210,18 @@ struct RemoteFileView: View {
                     }
                 }
                 .frame(width: file.kind == "video" ? 180 : 220, height: file.kind == "video" ? 320 : 220)
-                .clipShape(.rect(cornerRadius: 18, style: .continuous))
+                .clipShape(.rect(cornerRadius: Bubble.radius, style: .continuous))
             } else {
                 Button(action: open) {
-                    HStack(spacing: 8) {
-                        if opening { ProgressView().controlSize(.small) }
-                        else { Image(systemName: missing ? "exclamationmark.triangle" : failed ? "arrow.clockwise" : isPass ? "wallet.pass" : "doc") }
+                    HStack(spacing: 12) {
+                        GlyphTile(symbol: missing ? "exclamationmark.triangle" : failed ? "arrow.clockwise" : isPass ? "wallet.pass" : "doc")
+                            .opacity(opening ? 0 : 1).overlay { if opening { ProgressView().controlSize(.small) } }
                         if failed { Text.couldntLoad.lineLimit(1) }
                         else { Text(missing ? "\(file.name) — no longer available" : isPass ? (passNumber.map { "Add Pass \($0) to Apple Wallet" } ?? "Add to Apple Wallet") : file.name).lineLimit(2) }
                     }
-                    .font(.body.leading(.tight))   // a one-line bubble: the same type, padding and corner as the rest of the run
-                    .padding(.horizontal, 14).padding(.vertical, 9.5)
-                    .background(.incomingBubble, in: .rect(cornerRadius: 19, style: .continuous))
+                    .font(.body.leading(.tight)).multilineTextAlignment(.leading)
+                    .padding(.leading, 8).padding(.trailing, Bubble.h).padding(.vertical, 8)
+                    .background(.incomingBubble, in: .rect(cornerRadius: Bubble.radius, style: .continuous))
                 }
                 .tint(.primary)
                 .disabled(missing || opening)
@@ -2247,7 +2298,7 @@ enum VoiceStore {
 private struct VoiceRow: View {
     @Environment(OttoStore.self) private var store
     /// The play button grows with the length beside it.
-    @ScaledMetric(relativeTo: .subheadline) private var disc: CGFloat = 26
+    @ScaledMetric(relativeTo: .subheadline) private var disc: CGFloat = 34
     let message: Message
     let mine: Bool
     @State private var duration: TimeInterval?
@@ -2265,37 +2316,32 @@ private struct VoiceRow: View {
         let playing = player.playing == key
         // Paused, the bars stay filled to where it stopped; a clip that wouldn't load says so where its length was.
         let held = player.paused == key, failed = player.failed == key
-        let ink: Color = mine ? .white : .primary
-        // Otto's text is in, its voice isn't yet: an empty bar that breathes until the clip lands.
+        let ink: Color = mine ? .onMine : .primary
+        // Otto's text is in, its voice isn't yet: a row of dots that breathes until the clip lands.
         let waiting = !mine && message.audio == nil
-        HStack(spacing: 8) {
+        HStack(spacing: 10) {
             Button { Task { await player.toggle(key, load: load) } } label: {
                 Image(systemName: playing ? "pause.fill" : "play.fill")
-                    .font(.system(size: disc * 11 / 26, weight: .bold))
-                    .foregroundStyle(mine ? .outgoingBubble : .incomingBubble)
+                    .font(.system(size: disc * 13 / 34, weight: .bold))
+                    .foregroundStyle(mine ? Color.mine : .incomingBubble)
                     .frame(width: disc, height: disc)
                     .background(ink, in: .circle)
                     .contentTransition(still ? .opacity : .symbolEffect(.replace))
                     .opacity(waiting ? 0.4 : 1)
-                    // A 44pt target around the 26pt disc; the bubble's padding has the room.
-                    .padding(9).contentShape(.rect).padding(-9)
+                    // A 44pt target around the 34pt disc; the bubble's padding has the room.
+                    .padding(5).contentShape(.rect).padding(-5)
             }
             .accessibilityLabel(playing ? "Pause voice message" : failed ? "Couldn’t play. Try again" : held ? "Resume voice message" : "Play voice message")
             .buttonStyle(.press)
             .disabled(waiting)
-            // Reduce Motion: the waiting bar holds still at half strength instead of breathing.
+            // Reduce Motion: the waiting row holds still at half strength instead of breathing.
             TimelineView(.animation(paused: !playing && (!waiting || still))) { tl in
                 let done = playing || held ? player.progress : 0
-                let bars = levels ?? Array(repeating: 0, count: Self.slices)
                 let t = tl.date.timeIntervalSinceReferenceDate
-                HStack(spacing: 2) {
-                    ForEach(bars.indices, id: \.self) { i in
-                        Capsule().fill(ink.opacity(waiting ? (still ? 0.3 : 0.2 + 0.25 * (1 + sin(t * 4 - Double(i) * 0.45)) / 2)
-                                                   : Double(i) / Double(bars.count) < done ? 1 : mine ? 0.65 : 0.55))   // 0.65: white on slate needs it for 3:1
-                            .frame(width: 2.5, height: 3 + bars[i] * 17)
-                    }
+                DotWave(levels: levels ?? [], columns: Self.slices, ink: ink) { i in
+                    waiting ? (still ? 0.3 : 0.2 + 0.25 * (1 + sin(t * 4 - Double(i) * 0.45)) / 2)
+                        : Double(i) / Double(Self.slices) < done || done == 0 ? 1 : 0.5
                 }
-                .frame(height: 20)
             }
             if failed {
                 Text("Couldn’t play").font(size: 14, weight: .medium, relativeTo: .subheadline).foregroundStyle(ink)
@@ -2357,7 +2403,7 @@ private struct VoiceRow: View {
         return d
     }
 
-    static let slices = 22
+    static let slices = 24
 
     /// The loudest sample in each slice of the note, scaled so the loudest slice is 1.
     /// Nil when the audio can't be decoded, which leaves the bars flat.
@@ -2379,6 +2425,35 @@ private struct VoiceRow: View {
         }
         guard let top = peaks.max(), top > 0 else { return nil }
         return peaks.map { $0 / top }
+    }
+}
+
+/// Sound as columns of dots, louder ones taller, mirrored about the middle row: a voice note, and the microphone while one
+/// records. Unlit dots stay faintly there, so a quiet stretch still reads as sound that was quiet.
+struct DotWave: View {
+    /// 0…1 a column; past the end, silence.
+    let levels: [CGFloat]
+    let columns: Int
+    let ink: Color
+    var rows = 5
+    /// How strong a column's lit dots are.
+    var strength: (Int) -> Double = { _ in 1 }
+    private let dot: CGFloat = 3, gap: CGFloat = 1.5
+
+    var body: some View {
+        Canvas { ctx, _ in
+            let mid = rows / 2
+            for i in 0..<columns {
+                let reach = Int((CGFloat(mid) * (i < levels.count ? min(1, max(0, levels[i])) : 0)).rounded())
+                for r in 0..<rows {
+                    let lit = abs(r - mid) <= reach
+                    let box = CGRect(x: CGFloat(i) * (dot + gap), y: CGFloat(r) * (dot + gap), width: dot, height: dot)
+                    ctx.fill(Path(ellipseIn: box), with: .color(ink.opacity(lit ? strength(i) : 0.16)))
+                }
+            }
+        }
+        .frame(width: CGFloat(columns) * (dot + gap) - gap, height: CGFloat(rows) * (dot + gap) - gap)
+        .accessibilityHidden(true)
     }
 }
 
@@ -2487,14 +2562,14 @@ private struct FieldWide: Shape {
     }
 }
 
-/// The words of a sent bubble on its way out of the field: where the field had them (at its leading edge) at 1, in the
+/// The words of a sent bubble on its way out of the field: where the field had them (past the plus) at 1, in the
 /// bubble at 0, with FieldWide.
 private struct FromField: ViewModifier, Animatable {
     var wide: Double
     let field: CGFloat
     var animatableData: Double { get { wide } set { wide = newValue } }
     func body(content: Content) -> some View {
-        content.visualEffect { [wide, field] c, g in c.offset(x: -max(0, field - g.size.width) * wide) }
+        content.visualEffect { [wide, field] c, g in c.offset(x: -max(0, field - g.size.width - ComposerUI.textInset + Bubble.h) * wide) }
     }
 }
 
@@ -2517,16 +2592,16 @@ struct HoldsBottom: GeometryEffect {
 /// fades in, open.
 struct ComposingDots: View {
     /// Open: three dots wide, and one line of a reply tall (`body`).
-    static let width: CGFloat = 57
+    static let width: CGFloat = 29 + 2 * Bubble.h
     /// One line of a reply's bubble, for the reply growing out of the dots (OutOfDots); the dots measure theirs.
-    static var lineHeight: CGFloat { UIFont.preferredFont(forTextStyle: .body).lineHeight + 19 }
+    static var lineHeight: CGFloat { UIFont.preferredFont(forTextStyle: .body).lineHeight + 2 * Bubble.v }
     @State private var open: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var still
 
     var body: some View {
         // As tall as a one-line reply (its words' font and padding, unseen): one taking the dots' place leaves the
         // thread where it is.
-        Text(verbatim: "A").font(.body.leading(.tight)).padding(.vertical, 9.5).hidden()
+        Text(verbatim: "A").font(.body.leading(.tight)).padding(.vertical, Bubble.v).hidden()
             .frame(width: Self.width)
             .overlay(alignment: .leading) { Opening(progress: still ? 1 : open) }
             .opacity(still ? open : 1)
@@ -2546,7 +2621,7 @@ struct ComposingDots: View {
             ZStack(alignment: .leading) {
                 Widening(dot: 8 * min(1, p * 4), open: q).fill(.incomingBubble)
                 BubbleShape(mine: false, tail: true).fill(.incomingBubble).opacity(max(0, (q - 0.7) / 0.3))
-                TypingDots().frame(width: 29, height: 7).padding(.leading, 14).opacity(max(0, (q - 0.6) / 0.4))
+                TypingDots().frame(width: 29, height: 7).padding(.leading, Bubble.h).opacity(max(0, (q - 0.6) / 0.4))
             }
         }
     }
@@ -2585,7 +2660,7 @@ struct BubbleShape: Shape {
     let tail: Bool
 
     func path(in rect: CGRect) -> Path {
-        let p = Path(roundedRect: rect, cornerRadius: 19, style: .continuous)   // measured: Messages' corner is a touch rounder than 18
+        let p = Path(roundedRect: rect, cornerRadius: Bubble.radius, style: .continuous)
         guard tail else { return p }
         // Drawn for the left side, mirrored for yours. Union, not addPath: opposite
         // It leaves the bubble where its side is still straight (the corner's widest point), and its underside
@@ -2593,13 +2668,13 @@ struct BubbleShape: Shape {
         // corner left a waist above the tail and a 1.5pt notch under it, where the two outlines crossed; dead flat,
         // the underside read as a foot.
         var t = Path()
-        let x = rect.minX
-        t.move(to: CGPoint(x: x, y: rect.maxY - 20))
-        t.addCurve(to: CGPoint(x: x - 5, y: rect.maxY - 1),
-                    control1: CGPoint(x: x, y: rect.maxY - 7), control2: CGPoint(x: x - 2, y: rect.maxY - 2))
-        t.addCurve(to: CGPoint(x: x + 20, y: rect.maxY),
-                    control1: CGPoint(x: x + 3, y: rect.maxY - 3), control2: CGPoint(x: x + 11, y: rect.maxY))
-        t.addLine(to: CGPoint(x: x + 20, y: rect.maxY - 20))
+        let x = rect.minX, r = Bubble.radius + 1
+        t.move(to: CGPoint(x: x, y: rect.maxY - r))
+        t.addCurve(to: CGPoint(x: x - 5.5, y: rect.maxY - 1),
+                    control1: CGPoint(x: x, y: rect.maxY - 8), control2: CGPoint(x: x - 2, y: rect.maxY - 2))
+        t.addCurve(to: CGPoint(x: x + r, y: rect.maxY),
+                    control1: CGPoint(x: x + 3, y: rect.maxY - 3), control2: CGPoint(x: x + 12, y: rect.maxY))
+        t.addLine(to: CGPoint(x: x + r, y: rect.maxY - r))
         t.closeSubpath()
         if mine {
             t = t.applying(CGAffineTransform(translationX: rect.maxX + rect.minX, y: 0).scaledBy(x: -1, y: 1))
@@ -2637,6 +2712,8 @@ private struct Reactable: ViewModifier {
     var pin: PinChoice? = nil
     /// A photo copies as the picture; other files have nothing to copy.
     var copy: (() -> Void)? = nil
+    /// Why Otto sent it, on a component (a bubble's menu has its own).
+    var why: (() -> Void)? = nil
     func body(content: Content) -> some View {
         let shown = badge && message.reaction != nil
         content
@@ -2645,16 +2722,17 @@ private struct Reactable: ViewModifier {
                 if badge, let r = message.reaction { Tapback(emoji: r, mine: message.from == .me) }
             }
             .padding(.top, shown ? 14 : 0)
-            .contentShape(.contextMenuPreview, BubblePreview(mine: message.from == .me, badge: shown, corner: 18))
+            .contentShape(.contextMenuPreview, BubblePreview(mine: message.from == .me, badge: shown, corner: Bubble.radius))
             .contextMenu {
                 Row.palette(message, react: react)
                 Button("Reply", systemImage: "arrowshape.turn.up.left", action: reply)
                 if let pin { pin.button }
                 if let copy { Button("Copy", systemImage: "doc.on.doc", action: copy) }
+                if let why { Divider(); Button("Why this?", systemImage: "questionmark.circle", action: why) }
             }
             // The message's own actions once (where the tapback sits); a photo's Copy on every photo.
             .modifier(SpokenActions(message: message, label: nil, reactor: reactor, react: react, reply: reply, copy: copy,
-                                    extra: pin.map { [($0.label, $0.toggle)] } ?? [], enabled: badge))
+                                    extra: (pin.map { [($0.label, $0.toggle)] } ?? []) + (why.map { [("Why this?", $0)] } ?? []), enabled: badge))
     }
 }
 
@@ -2709,8 +2787,8 @@ private struct Tapback: View {
     var body: some View {
         Text(emoji).font(.system(size: 16))
             .frame(width: 32, height: 32)
-            .background(mine ? Color(.systemGray5) : Color.outgoingBubble, in: .circle)
-            .overlay(Circle().strokeBorder(Color(.systemBackground), lineWidth: 2.5))
+            .background(mine ? Color.incomingBubble : Color.mine, in: .circle)
+            .overlay(Circle().strokeBorder(Color.ground, lineWidth: 2.5))
             .offset(x: mine ? -14 : 14, y: -17)
             // Pops onto the corner with a little overshoot, and a new pick pops in over the old.
             .id(emoji)
@@ -2778,12 +2856,12 @@ struct TodoBubble: View {
             TodoWindow(items: todos.isEmpty ? last : todos)
         }
         .foregroundStyle(.secondary)
-        .padding(.horizontal, 14).padding(.vertical, 12)
-        // One width while the list changes: as wide as any bubble of Otto's gets, stopping at the row's 89pt inset
-        // (Row.inset); at the accessibility sizes the whole row, as a message's bubble takes.
+        .padding(.horizontal, Bubble.h).padding(.vertical, 14)
+        // One width while the list changes: as wide as any bubble of Otto's gets, stopping at the row's inset
+        // (Bubble.inset); at the accessibility sizes the whole row, as a message's bubble takes.
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(BubbleShape(mine: false, tail: true).fill(.incomingBubble))
-        .padding(.trailing, type.isAccessibilitySize ? 0 : 89)
+        .padding(.trailing, type.isAccessibilitySize ? 0 : Bubble.inset)
         // Under Reduce Motion the rows change at once; this would otherwise override the thread's nil.
         .animation(still ? nil : ThreadScroller.follow, value: helpers)
         .onChange(of: todos, initial: true) { if !todos.isEmpty { last = todos } }
@@ -2801,9 +2879,9 @@ struct TodoWindow: View {
     @State private var open = ProcessInfo.processInfo.arguments.contains("-todoWindowOpen")
     /// The window's first row as last laid out, to tell a short step from a long hop.
     @State private var was = 0
-    @ScaledMetric(relativeTo: .footnote) private var row: CGFloat = 18
+    @ScaledMetric(relativeTo: .subheadline) private var row: CGFloat = 20
     /// TodoList's own spacing: the pitch the window steps by is a row and this.
-    private let gap: CGFloat = 5
+    private let gap: CGFloat = 8
     @Environment(\.accessibilityReduceMotion) private var still
 
     /// The window's first row: one above the to-do in progress (or the last done), clamped to the list.
@@ -2920,7 +2998,7 @@ struct BrowserTileView: View {
 
     var body: some View {
         if full { tile } else {
-            tile.containerRelativeFrame(.horizontal, alignment: .leading) { w, _ in w * 0.6 }
+            tile.containerRelativeFrame(.horizontal, alignment: .leading) { w, _ in w * 0.72 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(.rect)   // the row's width takes the tap, as before
         }
@@ -2931,12 +3009,12 @@ struct BrowserTileView: View {
             // A ZStack, so old and new frames overlap while they cross-fade.
             ZStack { BrowserShot(shot: browser.shot).id(browser.tile.ts).transition(.opacity) }
                 .aspectRatio(16 / 10, contentMode: .fit)
-                .clipShape(.rect(cornerRadius: 14, style: .continuous))
+                .clipShape(.rect(cornerRadius: Bubble.radius, style: .continuous))
                 // Opacity only, so Reduce Motion keeps it as is.
                 .animation(.easeOut(duration: 0.3), value: browser.tile.ts)
             Text(browser.tile.caption)
-                .font(size: 12, relativeTo: .caption)
-                .foregroundStyle(.secondary)
+                .font(size: 14, relativeTo: .subheadline)
+                .foregroundStyle(Color.quietInk)
                 .lineLimit(2, reservesSpace: true)
         }
         .contentShape(.rect)
@@ -2948,13 +3026,13 @@ private struct BrowserShot: View {
     let shot: UIImage?
 
     var body: some View {
-        Color(.secondarySystemFill)
+        Color.panel
             .overlay {
                 if let shot { Image(uiImage: shot).resizable().scaledToFill() }
                 else { Image(systemName: "globe").font(.system(size: 24, weight: .regular)).foregroundStyle(.tertiary) }
             }
             // A hairline in pure black or white, so a white page doesn't melt into a light thread.
-            .overlay { RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.primary.opacity(0.1), lineWidth: 1) }
+            .overlay { RoundedRectangle(cornerRadius: Bubble.radius, style: .continuous).strokeBorder(Color.primary.opacity(0.1), lineWidth: 1) }
             .accessibilityHidden(true)
     }
 }
@@ -3056,7 +3134,7 @@ struct BrowserFullScreen: View {
                         Button { Task { await take() } } label: {
                             Label("Take over", systemImage: "faceid").frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).controlSize(.large).font(.headline)
+                        .mainButton().controlSize(.large).font(.headline)
                         .disabled(busy)
                         .padding(.horizontal, 20).padding(.bottom, 12)
                     }
@@ -3120,7 +3198,7 @@ struct BrowserFullScreen: View {
 
     private var handBackButton: some View {
         Button { Task { await handBack() } } label: { Text("Hand back") }
-            .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).disabled(busy)
+            .mainButton().disabled(busy)
     }
 
     /// Where on the page a point of the frame is, as fractions of the picture, undoing the zoom (about the
@@ -3229,13 +3307,13 @@ struct TodoList: View {
 
     var body: some View {
         let done = items.filter { $0.status == .completed }.count
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 8) {
             ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-                HStack(alignment: .firstTextBaseline, spacing: 7) {
+                HStack(alignment: .firstTextBaseline, spacing: 9) {
                     let ticked = item.status == .completed
                     Image(systemName: icon(item.status))
-                        .font(size: 12, weight: .semibold, relativeTo: .caption)
-                        .foregroundStyle(item.status == .in_progress ? Color.primary : Color.quietInk)
+                        .font(size: 13, weight: .semibold, relativeTo: .footnote)
+                        .foregroundStyle(item.status == .in_progress ? Color.otto : Color.quietInk)
                         .symbolEffect(.pulse, isActive: working && item.status == .in_progress)
                         // The check is cut out of the disc and drawn in when the row is ticked off: the row persists,
                         // so this runs on the change and never for a list that arrives already done.
@@ -3249,7 +3327,7 @@ struct TodoList: View {
                         .compositingGroup()
                         .frame(minWidth: 14)
                     Text(item.text)
-                        .font(size: 13, weight: item.status == .in_progress ? .medium : .regular, relativeTo: .footnote)
+                        .font(size: 15, weight: item.status == .in_progress ? .medium : .regular, relativeTo: .subheadline)
                         .foregroundStyle(item.status == .in_progress ? Color.primary : Color.quietInk)
                         .strikethrough(item.status == .completed, color: Color.quietInk)
                         .lineLimit(row == nil ? nil : 1)
@@ -3329,6 +3407,8 @@ struct TodoPill: View {
             // The bar caps its text size; the list, in a popover of its own, takes the reader's.
             .dynamicTypeSize(DynamicTypeSize(UIApplication.shared.preferredContentSizeCategory) ?? .large)
             .presentationCompactAdaptation(.popover)
+            // Thicker than the popover's own glass, which let your orange bubbles through behind grey words.
+            .presentationBackground(.thickMaterial)
         }
     }
 }
@@ -3348,14 +3428,14 @@ private struct EmptyChat: View {
         return "Reminders, mail, plans: I’ll keep track of the rest."
     }
     var body: some View {
-        VStack(spacing: 10) {
-            Text(title).font(.title2.weight(.semibold))
+        VStack(spacing: 8) {
+            Text(title).font(size: 30, weight: .semibold, relativeTo: .title).tracking(-0.6)
                 .contentTransition(.opacity)
             Text(line)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .font(size: 17, relativeTo: .body)
+                .foregroundStyle(Color.quietInk)
                 .multilineTextAlignment(.center)
-                .frame(maxWidth: 260)
+                .frame(maxWidth: 290)
                 .contentTransition(.opacity)
         }
         // Getting your conversation → Say hi (or Waiting for your Mac): the words cross-fade, nothing moves.
@@ -3501,6 +3581,10 @@ enum Thumbs {
 /// What the thread needs to know about the composer, across the two hosting controllers.
 @Observable final class ComposerUI {
     var focused = false
+    /// A field in one of the thread's own cards has the keyboard (ChaptersCard).
+    var cardField = false
+    /// The keyboard is up, whoever has it: the bar stands on it instead of sinking to the screen's edge.
+    var raised: Bool { focused || cardField }
     /// How much of the thread's bottom the composer covers.
     var bottomInset: CGFloat = 0
     /// The text field's width, for a sent bubble starting out as wide as it.
@@ -3516,7 +3600,10 @@ enum Thumbs {
     var recording = false
     @ObservationIgnored var level: () -> Double = { 0 }
     /// The composer's height, so a sent bubble knows how far below it the text field was.
-    @ObservationIgnored var height: CGFloat = 50
+    @ObservationIgnored var height: CGFloat = 68
+    /// The bar with one line in it, and where its words start.
+    static let bar: CGFloat = 52
+    static let textInset: CGFloat = 50
     /// The thread is being searched: the composer steps aside, so there's one text field at a time.
     var searching = false
 }
@@ -3534,7 +3621,11 @@ private struct ScreenGlow: View {
                        cornerRadius: 55, options: {   // roughly the display's own corner
                            var o = VoiceGlowOptions()
                            o.sensitivity = 10; o.attack = 0.12; o.release = 0.5; o.idle = 0.4
-                           o.brightness = 1.4; o.saturation = 1.5
+                           o.brightness = 1.2
+                           // Your side's orange, from ember to amber, and only that: its own rainbow was another app's.
+                           o.colors = [(255, 122, 26), (255, 160, 60), (230, 92, 16), (255, 138, 40), (214, 76, 12), (255, 176, 84), (240, 108, 24)].map { VoiceGlowColor($0.0, $0.1, $0.2) }
+                           o.hueRange = 0
+                           o.bandStrength = 0   // the bent line in it splits into red, green and blue
                            return o
                        }())
             .ignoresSafeArea()
@@ -3577,7 +3668,7 @@ final class KeyboardDock: UIViewController {
     private let scroller: ThreadScroller
     /// The composer's own height. Its host is as tall as the screen and never changes: see-through above the composer,
     /// where touches go to the thread (DockView).
-    private var composerHeight: CGFloat = 52
+    private var composerHeight: CGFloat = 74
     private var glowBottom: NSLayoutConstraint!
     /// How far the bar was sunk below its frame (Composer's offset) at the last layout.
     private var lastSink: CGFloat = 12
@@ -3589,11 +3680,12 @@ final class KeyboardDock: UIViewController {
         self.ui = ui
         let scroller = ThreadScroller()
         self.scroller = scroller
-        thread = UIHostingController(rootView: AnyView(ChatView(ui: ui, scroller: scroller).environment(store)))
+        // No blue: what can be pressed is told apart by its shape and its weight, in the text colour.
+        thread = UIHostingController(rootView: AnyView(ChatView(ui: ui, scroller: scroller).tint(.primary).environment(store).environment(ui)))
         composer = UIHostingController(rootView: AnyView(StandsOnBottom {
             // Another height for whatever reason (an approval waiting, a line more): the thread makes room for it.
             Composer(ui: ui).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _ in ui.relayout() }
-        }.environment(store)))
+        }.tint(.primary).environment(store)))
         glow = UIHostingController(rootView: AnyView(ScreenGlow(ui: ui)))
         super.init(nibName: nil, bundle: nil)
     }
@@ -3605,14 +3697,14 @@ final class KeyboardDock: UIViewController {
         dock.composer = composer.view
         // Composer's .padding(.top, 6) plus its .offset(y: 22), while the keyboard is down. Not while
         // typing: a tap just above the field would land on the thread and close the keyboard.
-        dock.emptyTop = { [ui] in ui.focused ? 0 : 28 }
+        dock.emptyTop = { [ui] in ui.raised ? 0 : 28 }
         dock.composerTop = { [weak self] in self?.composerTop ?? 0 }
         view = dock
     }
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .systemBackground
+        view.backgroundColor = .ground
         for host in [thread, glow, composer] {   // back to front
             addChild(host)
             view.addSubview(host.view)
@@ -3672,7 +3764,7 @@ final class KeyboardDock: UIViewController {
             if abs(glowBottom.constant - gap) > 0.5 { glowBottom.constant = gap }
         }
         // Less the 12 the bar has sunk below its frame with the keyboard down (Composer's offset).
-        let sink: CGFloat = ui.focused ? 0 : 12
+        let sink: CGFloat = ui.raised ? 0 : 12
         let covered = max(0, view.bounds.maxY - composerTop - view.safeAreaInsets.bottom - sink)
         // Inside the keyboard's (or the composer's) animation block when they animate: the thread's offset change
         // is then part of the same animation, curve and all, so the newest line rides the composer exactly. The sink
@@ -3770,34 +3862,6 @@ extension Message {
 }
 
 extension ShapeStyle where Self == Color {
-    /// Yours: the slate grey of the user's side in the reference (sampled #60656B in dark mode).
-    /// Light mode is a shade darker than a straight lift, so white text clears 4.5:1.
-    /// Increase Contrast pushes both a step further from the background, as the system greys do.
-    static var outgoingBubble: Color {
-        Color(UIColor { t in
-            let high = t.accessibilityContrast == .high
-            return t.userInterfaceStyle == .dark
-                ? UIColor(red: 0.376, green: 0.396, blue: 0.420, alpha: 1).adjusted(by: high ? 0.06 : 0)   // 0.08 took white text on it to 4.4:1
-                : UIColor(red: 0.420, green: 0.443, blue: 0.471, alpha: 1).adjusted(by: high ? -0.08 : 0)
-        })
-    }
-    /// Messages' grey for the other side, a shade darker than systemGray5 in dark mode.
-    static var incomingBubble: Color {
-        Color(UIColor { t in
-            let high = t.accessibilityContrast == .high
-            return t.userInterfaceStyle == .dark
-                ? UIColor(red: 0.149, green: 0.145, blue: 0.165, alpha: 1).adjusted(by: high ? 0.08 : 0)
-                : UIColor(red: 0.914, green: 0.914, blue: 0.922, alpha: 1).adjusted(by: high ? -0.08 : 0)
-        })
-    }
-}
-
-private extension UIColor {
-    /// The same grey, lighter (+) or darker (−) by `d` on each channel.
-    func adjusted(by d: CGFloat) -> UIColor {
-        guard d != 0 else { return self }
-        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-        getRed(&r, green: &g, blue: &b, alpha: &a)
-        return UIColor(red: r + d, green: g + d, blue: b + d, alpha: a)
-    }
+    /// What's said to you: an untinted grey, a step up from the page.
+    static var incomingBubble: Color { .pair(dark: 0x272727, light: 0xF1F1F1, step: 0.08) }
 }

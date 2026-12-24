@@ -47,6 +47,8 @@ extension OttoStore {
         // Every connect and every return to the app reads the list again: unchanged, nothing redraws.
         func key(_ l: [Pin]) -> [String] { l.map { "\($0.id)|\($0.pinnedAt.timeIntervalSince1970)|\($0.message.text)" } }
         guard key(list) != key(pins) else { return }
+        // Emptied from the Mac may be show-off mode coming on: the brief under Otto's name is then asked for again too.
+        if list.isEmpty, !(backend is MockBackend) { Task { await refreshBrief() } }
         withAnimation(UIAccessibility.isReduceMotionEnabled ? .easeOut(duration: 0.2) : .snappy) { pins = list }
     }
 
@@ -108,13 +110,13 @@ struct PinMark: View {
             if let img = Pin.thumbnail(message) {
                 Image(uiImage: img).resizable().scaledToFill()
                     .frame(width: size, height: size)
-                    .clipShape(.rect(cornerRadius: size / 4, style: .continuous))
+                    .clipShape(.rect(cornerRadius: size * 0.3, style: .continuous))
             } else {
                 Image(systemName: Pin.symbol(message))
                     .font(.system(size: size * 0.43, weight: .semibold))
                     .foregroundStyle(.primary)
                     .frame(width: size, height: size)
-                    .background(Color(.tertiarySystemFill), in: .circle)
+                    .background(Color.raised, in: .rect(cornerRadius: size * 0.3, style: .continuous))
             }
         }
         .accessibilityHidden(true)
@@ -138,28 +140,24 @@ struct PinnedStrip: View {
         HStack(spacing: 0) {
             Button(action: open) {
                 HStack(spacing: 10) {
-                    PinMark(message: m, size: disc)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("Pinned").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                        Text(Pin.line(m)).font(.subheadline).lineLimit(1)
-                    }
+                    // What it holds, or the pin: the strip says what it is without a word for it.
+                    if Pin.thumbnail(m) != nil { PinMark(message: m, size: disc) }
+                    else { Image(systemName: "pin.fill").font(size: 13, relativeTo: .footnote).foregroundStyle(Color.quietInk).rotationEffect(.degrees(45)).accessibilityHidden(true) }
+                    Text(Pin.line(m)).font(.subheadline).lineLimit(1)
                     Spacer(minLength: 8)
                 }
-                .padding(.leading, 10.5).padding(.trailing, count > 1 ? 4 : 14).padding(.vertical, 8)   // 10.5: what the disc has above and below it
+                .padding(.leading, 16).padding(.trailing, count > 1 ? 4 : 16)
+                .frame(minHeight: 44)
                 .contentShape(.rect)
             }
             .accessibilityLabel("Pinned: \(Pin.line(m))")
             .accessibilityHint(local == nil ? "Opens it" : "Shows it in the conversation")
             if count > 1 {
-                Divider().frame(height: 20)
                 Button(action: list) {
-                    HStack(spacing: 4) {
-                        Image(systemName: "list.bullet")
-                        Text(count, format: .number).monospacedDigit()
-                    }
-                    .font(.subheadline).foregroundStyle(.secondary)
-                    .padding(.leading, 12).padding(.trailing, 16)
-                    .frame(minHeight: 44).contentShape(.rect)
+                    Text(count, format: .number).font(.subheadline.weight(.medium)).monospacedDigit()
+                        .padding(.horizontal, 9).frame(minWidth: 28, minHeight: 28).background(Color.raised, in: .capsule)
+                        .padding(.leading, 8).padding(.trailing, 8)
+                        .frame(minHeight: 44).contentShape(.rect)
                 }
                 .accessibilityLabel("All pinned messages")
                 .accessibilityValue("\(count)")
@@ -197,7 +195,7 @@ struct PinsPresenter: ViewModifier {
                 if let id = landing { landing = nil; jump(id) }
             }) { s in
                 PinsSheet(start: s, messages: messages) { id in landing = id; sheet = nil }
-                    .presentationDetents([.medium, .large])
+                    .readingSheet()
                     .presentationDragIndicator(.visible)
             }
             #if DEBUG
@@ -244,20 +242,21 @@ struct PinsSheet: View {
                             if let l = local(p.id) { jump(l.id) } else { path.append(p.id) }
                         } label: {
                             HStack(alignment: .top, spacing: 12) {
-                                PinMark(message: m, size: 36)
-                                VStack(alignment: .leading, spacing: 2) {
+                                PinMark(message: m, size: 40)
+                                VStack(alignment: .leading, spacing: 3) {
                                     Text(Pin.line(m)).lineLimit(3).foregroundStyle(.primary)
-                                    Text("\(m.from == .me ? String(localized: "You") : "Otto") · \(m.date.formatted(date: .abbreviated, time: .shortened))")
-                                        .font(.footnote).foregroundStyle(.secondary)
+                                    Text("\(m.from == .me ? String(localized: "You") : "Otto"), \(m.date.formatted(date: .abbreviated, time: .shortened))")
+                                        .font(.subheadline).foregroundStyle(Color.quietInk)
                                 }
                             }
                             .padding(.vertical, 2)
                         }
                         .accessibilityHint(local(p.id) == nil ? "Opens it" : "Shows it in the conversation")
                         .swipeActions(edge: .trailing) {
-                            Button("Unpin", systemImage: "pin.slash") { store.unpin(p.id) }.tint(.actionInk)
+                            Button("Unpin", systemImage: "pin.slash") { store.unpin(p.id) }.tint(.gray)
                         }
                         .contextMenu { Button("Unpin", systemImage: "pin.slash") { store.unpin(p.id) } }
+                        .listRowSeparator(.hidden).listRowBackground(Color.clear)
                         .accessibilityAction(named: "Unpin") { store.unpin(p.id) }
                     }
                     .listStyle(.plain)
@@ -295,9 +294,9 @@ struct MessagePage: View {
         }
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                Text(m.date.formatted(date: .abbreviated, time: .shortened)).font(.footnote).foregroundStyle(.secondary)
+                Text(m.date.formatted(date: .abbreviated, time: .shortened)).font(.subheadline).foregroundStyle(Color.quietInk)
                 if !m.text.isEmpty {
-                    Text(Pin.linked(m.text)).textSelection(.enabled).tint(.actionInk)
+                    Text(Pin.linked(m.text)).font(size: 18, relativeTo: .body).textSelection(.enabled).tint(.actionInk)
                 }
                 ForEach(m.files ?? [], id: \.id) { f in
                     // A photo or video here is to look at: the full-screen viewer only knows the thread's.
@@ -306,7 +305,7 @@ struct MessagePage: View {
                 if let card { CardView(card: card) { _ in } }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(16)
+            .padding(.horizontal, 20).padding(.vertical, 12)
         }
         .navigationTitle(m.from == .me ? String(localized: "You") : "Otto")
         .navigationBarTitleDisplayMode(.inline)

@@ -129,6 +129,8 @@ private struct MainRoot: View {
     /// screen's edge. Stopped at the safe area, the blurred bubbles were cut off there in a band.
     private var chat: some View {
         ChatScreen(store: store).ignoresSafeArea(.keyboard).ignoresSafeArea(.container, edges: .top)
+            // Under the home indicator too, where the screen itself stops and the window's black showed as a strip.
+            .background(Color.ground.ignoresSafeArea())
     }
 
     var body: some View {
@@ -201,10 +203,10 @@ private struct Connecting: View {
     var body: some View {
         VStack(spacing: 14) {
             MorphingOrb(state: .connecting, size: .px64, displaySize: 96)
-            Text("Connecting…").font(.footnote).foregroundStyle(.secondary)
+            Text("Connecting…").font(.subheadline).foregroundStyle(Color.quietInk)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(.systemBackground))
+        .background(Color.ground)
     }
 }
 
@@ -369,9 +371,10 @@ final class OttoStore {
     @ObservationIgnored private var behind: [Message] = []
     /// Another bubble of Otto's is on its way: the server's span is still open, or one already waits its turn.
     private var moreComing: Bool { serverComposing || behind.contains(where: takesDots) }
-    /// Whether a message waits for the dots: one of Otto's, with words, not here yet (history can bring it first).
+    /// Whether a message waits for the dots: one of Otto's, with words, not here yet (history can bring it first). What the
+    /// server writes by itself never does: nobody was typing it.
     private func takesDots(_ m: Message) -> Bool {
-        m.from == .otto && !m.text.isEmpty && !messages.contains { $0.wireID == m.wireID }
+        m.from == .otto && !m.text.isEmpty && m.component?.kind == nil && !messages.contains { $0.wireID == m.wireID }
     }
 
     /// A "typing off" waiting for a message to finish growing in (`doneComposing`).
@@ -547,9 +550,11 @@ final class OttoStore {
         disk.sync {
             guard gen > committed else { return true }
             // Photos go to their own files; the thread keeps a flag. One whose file can't be written stays inline.
+            // A login code goes nowhere: it's only ever in memory.
             let lean = snapshot.map { m -> Message in
-                guard let jpeg = m.image, ImageStore.save(jpeg, for: m.id) else { return m }
-                var c = m; c.image = nil; c.photo = true; return c
+                var c = m; c.otp = nil
+                guard let jpeg = m.image, ImageStore.save(jpeg, for: m.id) else { return c }
+                c.image = nil; c.photo = true; return c
             }
             guard let data = try? JSONEncoder().encode(lean), (try? data.write(to: file, options: .atomic)) != nil else { return false }
             committed = gen
@@ -752,6 +757,18 @@ final class OttoStore {
         if let i = ProcessInfo.processInfo.arguments.firstIndex(of: "-cardThread") {
             let args = ProcessInfo.processInfo.arguments
             messages = Card.demoThread(i + 1 < args.count && !args[i + 1].hasPrefix("-") ? args[i + 1] : nil)
+        }
+        // `-components <name>`: one of the components the server writes, normal or worst (ComponentSamples.swift). With
+        // `-serviceBack`, a service that's down comes back in its own row after three seconds.
+        if let name = UserDefaults.standard.string(forKey: "components") {
+            messages = Component.demoThread(name)
+            if ProcessInfo.processInfo.arguments.contains("-serviceBack") {
+                Task {
+                    try? await Task.sleep(for: .seconds(3))
+                    guard let i = messages.indices.last else { return }
+                    messages[i].rewrite(Rewrite(id: "", text: "Coding jobs are back.", component: Component.demoThread("service-back").last?.component))
+                }
+            }
         }
         // `-paymentDemo`: a payment confirmation up over the thread.
         if ProcessInfo.processInfo.arguments.contains("-paymentDemo") {
@@ -1091,11 +1108,11 @@ final class OttoStore {
         if let i = ProcessInfo.processInfo.arguments.firstIndex(of: "-browserTile") {
             let args = ProcessInfo.processInfo.arguments, kind = i + 1 < args.count ? args[i + 1] : ""
             let shot = kind == "private" ? nil : Self.fakePage()
-            let caption = kind == "private" ? "accounts.example.com · signing in"
-                : kind == "long" ? "shop.example-hardware.co.uk · compares the three boiler service plans and picks the cheapest annual"
-                : "boilercare.example.com · opens the service booking page"
+            let caption = kind == "private" ? "accounts.example.com, signing in"
+                : kind == "long" ? "shop.example-hardware.co.uk, comparing three boiler service plans to find the lowest yearly price"
+                : "boilercare.example.com, opening the booking page"
             // `-browserTile control`: a page the Mac will hand over; with `-browserHold`, already in your hands.
-            browser = LiveBrowser(tile: BrowserTile(image: shot?.jpegData(compressionQuality: 0.8), caption: kind == "control" ? "accounts.example.com · stuck at the sign-in check" : caption,
+            browser = LiveBrowser(tile: BrowserTile(image: shot?.jpegData(compressionQuality: 0.8), caption: kind == "control" ? "accounts.example.com, stuck at the sign-in check" : caption,
                                                     url: "https://example.com/", ts: 1, control: kind == "control",
                                                     held: kind == "control" && ProcessInfo.processInfo.arguments.contains("-browserHold")), shot: shot)
         }
@@ -1212,12 +1229,13 @@ final class OttoStore {
             }
         }
         Task {
-            for await (id, text) in backend.edits {
-                if heldBack?.wireID == id { heldBack?.text = text; heldBack?.otp = nil }
+            for await e in backend.edits {
+                let id = e.id
+                if heldBack?.wireID == id { heldBack?.rewrite(e) }
                 if let i = messages.firstIndex(where: { $0.wireID == id }) {
                     if let o = messages[i].otp { KeyboardCode.clear(o.code) }
-                    messages[i].text = text; messages[i].otp = nil
-                } else if let i = behind.firstIndex(where: { $0.wireID == id }) { behind[i].text = text; behind[i].otp = nil }
+                    messages[i].rewrite(e)
+                } else if let i = behind.firstIndex(where: { $0.wireID == id }) { behind[i].rewrite(e) }
                 if otpDrawer?.wireID == id { otpDrawer = nil }
             }
         }
@@ -1275,6 +1293,8 @@ final class OttoStore {
             if let i = messages.firstIndex(where: { $0.wireID == m.wireID }) {
                 // History already brought a code's masked line; the live copy carries the code.
                 if let otp = m.otp, messages[i].otp == nil { messages[i].otp = otp; otpDrawer = messages[i]; offerToKeyboard(otp, sent: m.date) }
+                // The same message again with a component that has moved on (a service that's back): the row changes where it is.
+                if let c = m.component, messages[i].component != c { messages[i].text = m.text; messages[i].component = c }
                 continue
             }
             add(m)
@@ -1471,7 +1491,7 @@ final class OttoStore {
     /// the fact that the server has it after all.
     /// Back in front: a socket iOS froze in the background looks alive but dropped what was sent into it
     /// (a tapback, an edit, a reply), and no reconnect means no catch-up. One history read fills it in.
-    func resync(probe: Bool = true) { Task { if probe { await backend.probe() }; await catchUp(notify: false) }; Task { await syncApprovals() }; Task { await syncArriving(); await syncSpending() }; Task { await rereadPins() } }
+    func resync(probe: Bool = true) { Task { if probe { await backend.probe() }; await catchUp(notify: false) }; Task { await syncApprovals() }; Task { await syncArriving(); await syncSpending() }; Task { await rereadPins() }; Task { await refreshBrief() } }
 
     /// Otto deleted these (a live "delete" frame, or history on reconnect): out of the thread and the
     /// saved copy, with what pointed at them. An id that isn't here changes nothing.
@@ -1515,7 +1535,7 @@ final class OttoStore {
             if let kind = h.patch {   // an edit or tapback for a message older than the page
                 guard let i = index[h.wireID] else { continue }
                 // Otto's tapback, only ever on yours: the one on Otto's is your own, and one you took off stays off.
-                if kind == "reaction" { if messages[i].from == .me { messages[i].reaction = h.reaction } } else if messages[i].text != h.text { if let o = messages[i].otp { KeyboardCode.clear(o.code) }; messages[i].text = h.text; messages[i].otp = nil }
+                if kind == "reaction" { if messages[i].from == .me { messages[i].reaction = h.reaction } } else if messages[i].text != h.text || messages[i].component != h.component { if let o = messages[i].otp { KeyboardCode.clear(o.code) }; messages[i].rewrite(Rewrite(id: h.wireID, text: h.text, component: h.component)) }
                 continue
             }
             guard let i = index[h.wireID] else {
@@ -1543,6 +1563,15 @@ final class OttoStore {
                 if messages[i].isVoice && messages[i].audio == nil && !h.isVoice { messages[i].isVoice = false }
                 // History is the latest text; only one cut at its 8000-character cap keeps the longer local copy.
                 if messages[i].text != h.text && !(h.text.count >= 8000 && messages[i].text.hasPrefix(h.text)) { messages[i].text = h.text }
+                // The component as history has it now: a code still good is in it, one that ran out isn't. One that changed
+                // while the phone was away brings the buttons it changed to.
+                if messages[i].component != h.component {
+                    if messages[i].component != nil { messages[i].buttons = h.buttons }
+                    // A code that ran out while the phone was away goes everywhere it was.
+                    if h.component == nil, let o = messages[i].otp { KeyboardCode.clear(o.code); messages[i].otp = nil }
+                    messages[i].component = h.component
+                }
+                for (row, label) in h.used ?? [:] { messages[i].spend(row, label) }
             }
         }
         drop(gone)
@@ -1834,6 +1863,17 @@ final class OttoStore {
         saveNow()
         ottoTyping = true
         Task { await deliver(m.id) }
+    }
+
+    /// An answer typed or picked in a component (chapters, what a charge was): it goes out as a reply to that message, in
+    /// words, and the component keeps it under `row`. A reply being written in the composer stays as it was.
+    func answer(_ text: String, on id: Message.ID, row: String) {
+        guard let i = messages.firstIndex(where: { $0.id == id }) else { return }
+        messages[i].used = (messages[i].used ?? [:]).merging([row: text]) { _, new in new }
+        let was = replyingTo
+        replyingTo = id
+        send(text)
+        replyingTo = was
     }
 
     /// A tapback, iMessage-style: the same emoji again takes it off.

@@ -17,7 +17,7 @@ backend = pathlib.Path('Otto/Backend.swift').read_text()
 live = pathlib.Path('Otto/LiveBackend.swift').read_text()
 recorded = pathlib.Path('Otto/Recorded.swift').read_text()
 parts = ['import Foundation', backend[backend.index('enum Sender:'):backend.index('struct CalEvent:')],
-         recorded[recorded.index('struct RecordedCard'):recorded.index('/// Sits inside')]]
+         recorded[recorded.index('struct RecordedCard'):recorded.index('/// Sits inside')], pathlib.Path('Otto/Components.swift').read_text().replace('import Foundation', '')]
 parts += ['''
 struct DashTrigger: Codable, Hashable {}
 struct OTPCode: Codable, Hashable { var code = "" }

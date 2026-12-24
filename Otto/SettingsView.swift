@@ -18,13 +18,15 @@ struct SettingsView: View {
 
     var body: some View {
         List {
-            if page == nil && !failed { ProgressView().frame(maxWidth: .infinity) }
+            if page == nil && !failed { ProgressView().frame(maxWidth: .infinity).listRowBackground(Color.clear) }
             // With switches on screen, a line over them; with nothing to show, the whole-page state below.
             if failed, page != nil {
                 Section {
-                    Text("Couldn’t reach your Mac. These are as they were when it last answered.")
-                        .foregroundStyle(.secondary)
-                    Button("Try again") { Task { await load() } }
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Couldn’t reach your Mac. These are as they were when it last answered.")
+                        Button("Try again") { Task { await load() } }.font(.subheadline.weight(.semibold)).quietButton()
+                    }
+                    .padding(.vertical, 8).panelRows()
                 }
             }
             ForEach(Self.sections, id: \.0) { key, title in
@@ -35,39 +37,39 @@ struct SettingsView: View {
                             let name = t.label.prefix(1).capitalized + t.label.dropFirst()
                             VStack(alignment: .leading, spacing: 4) {
                                 Toggle(name, isOn: Binding(get: { flipping?.id == t.id ? flipping!.on : t.on }, set: { _ in flip(t.id, to: !t.on) }))
-                                    .disabled(busy)
+                                    .tint(.green).disabled(busy)
                                 if unchanged == t.id {
-                                    Text("Didn’t change: your Mac didn’t answer. Try again.").font(.footnote).foregroundStyle(Color.redInk)
+                                    Text("Didn’t change: your Mac didn’t answer. Try again.").font(.subheadline).foregroundStyle(Color.redInk)
                                         .transition(.opacity)
                                 }
                             }
+                            .padding(.vertical, 6)
                             .animation(.spring(duration: 0.3, bounce: 0), value: unchanged)
+                            .panelRows()
                         }
-                    } header: { Text(title) } footer: {
-                        if key == "connectors" { Text("A change applies from the next session.") }
+                    } header: { PartTitle("\(title)").partHeader() } footer: {
+                        if key == "connectors" { Text("A change applies from the next session.").font(.subheadline).foregroundStyle(Color.quietInk).padding(.top, 6) }
                     }
                 }
             }
             if let note = page?.note, note.hasPrefix("couldn't") {
-                Section { Text(note).foregroundStyle(.secondary) }
+                Section { Text(note).foregroundStyle(Color.quietInk).panelRows() }
             }
         }
+        .pageList()
         // Nothing loaded: the state every other card page shows (Loaded), in the same words.
         .overlay {
             if page == nil && failed {
-                ContentUnavailableView {
-                    Label(store.noNetwork ? "You’re offline" : "Can’t reach your Mac", systemImage: "wifi.slash")
-                } description: {
-                    Text(store.noNetwork ? "Connect to Wi-Fi or mobile data."
-                         : store.backend is MockBackend ? "This page needs your Mac. You’re looking at sample data."
-                         : store.backend.isLive ? "Otto didn’t answer. Try again in a moment." : "Check it’s awake and on Tailscale.")
-                } actions: {
-                    if !(store.backend is MockBackend) { Button("Try again") { Task { await load() } } }
+                NothingHere(title: store.noNetwork ? "You’re offline" : "Can’t reach your Mac",
+                            line: store.noNetwork ? "Connect to Wi-Fi or mobile data."
+                                : store.backend is MockBackend ? "This page needs your Mac. You’re looking at sample data."
+                                : store.backend.isLive ? "Otto didn’t answer. Try again in a moment." : "Check it’s awake and on Tailscale.", asleep: true) {
+                    if !(store.backend is MockBackend) { Button("Try again") { Task { await load() } }.quietButton() }
                 }
-                .background(Color(.systemGroupedBackground))
+                .background(Color.ground)
             }
         }
-        .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)   // as every other card page: a large title sat on the first section's header
+        .pageTitle("Settings")
         .refreshable { await load() }
         .task { await load() }
         .sensoryFeedback(.warning, trigger: bounced)

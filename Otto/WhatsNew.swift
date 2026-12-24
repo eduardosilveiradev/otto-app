@@ -57,83 +57,83 @@ struct WhatsNewScreen: View {
             let shape = log.shape
             let newest = log.releases.first?.name
             let week = log.unreleased?.mine ?? []
-            List {
+            PageScroll(spacing: 40) {
                 if !week.isEmpty {
-                    Section {
-                        ForEach(Array(week.enumerated()), id: \.offset) { EntryRow(entry: $1) }
-                    } header: {
-                        // The reading grey for the whole header, not .secondary: inside a header that is the header's grey
-                        // dimmed again, and a part in it would be darker than the heading word beside it.
+                    VStack(alignment: .leading, spacing: 16) {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("This week \(Text("not released yet").font(.footnote.weight(.regular)))")
-                            Text("On your copy already. Everyone else gets it on Sunday.")
-                                .font(.footnote)
+                            Text("This week").font(size: 24, weight: .semibold, relativeTo: .title2).tracking(-0.3).accessibilityAddTraits(.isHeader)
+                            Text("You already have this week’s changes. Everyone else gets them on Sunday.").foregroundStyle(Color.quietInk)
                         }
-                        .foregroundStyle(Color.quietInk)
-                        .textCase(nil)
+                        Entries(entries: week)
                     }
+                    .panelBox(18)
                 }
                 ForEach(shape.full, id: \.self) { ReleaseSection(release: $0, dot: $0.name == newest && newest != seen) }
                 if !shape.folds.isEmpty {
-                    Section {
+                    Part("Earlier") {
                         ForEach(shape.folds, id: \.self) { fold in
                             NavigationLink {
-                                List { ForEach(fold.releases, id: \.self) { ReleaseSection(release: $0) } }
-                                    .navigationTitle(fold.title).navigationBarTitleDisplayMode(.inline)
+                                PageScroll(spacing: 40) { ForEach(fold.releases, id: \.self) { ReleaseSection(release: $0) } }
+                                    .pageTitle(fold.title)
                             } label: {
-                                LabeledContent(fold.title) { Text("^[\(fold.releases.count) release](inflect: true)") }
+                                HStack(spacing: 8) {
+                                    Text(fold.title).frame(maxWidth: .infinity, alignment: .leading)
+                                    Text("^[\(fold.releases.count) release](inflect: true)").foregroundStyle(Color.quietInk)
+                                    Image(systemName: "chevron.right").font(size: 13, weight: .semibold, relativeTo: .footnote).foregroundStyle(Color.faintInk).accessibilityHidden(true)
+                                }
+                                .foregroundStyle(.primary).panelBox()
                             }
+                            .buttonStyle(.press)
                         }
-                    } header: { Text("Earlier").foregroundStyle(Color.quietInk) }   // the releases' header grey
+                    }
                 }
             }
-            .emptyState(week.isEmpty && log.releases.isEmpty, "Nothing here yet", systemImage: "newspaper",
+            .emptyState(week.isEmpty && log.releases.isEmpty, "Nothing here yet",
                         "The first note lands after the next update.")
             .refreshable { await reload() }
             // Seen once you leave it, so the newest release keeps its dot while you read.
             .onDisappear { if let newest { seen = newest } }
         }
-        .navigationTitle("What’s new").navigationBarTitleDisplayMode(.inline)
+        .pageTitle("What’s new")
     }
 }
 
-/// One release: its name for a header (the date leads, the number after it is small), then its lines.
+/// One release: its day, large, then its lines.
 private struct ReleaseSection: View {
     let release: DashChangelog.Release
     var dot = false
 
     var body: some View {
         let mine = release.mine
-        Section {
-            if mine.isEmpty {
-                // The server sent nothing (a release that was only inside work), or only the Mac's lines.
-                Text(release.entries.isEmpty ? "Behind the scenes only" : "Changes to the Mac app only")
-                    .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                if dot { Circle().fill(Color.otto).frame(width: 9, height: 9) }
+                name
             }
-            ForEach(Array(mine.enumerated()), id: \.offset) { EntryRow(entry: $1) }
-        } header: {
-            // The dot inside the text, so it stays on the first line when the name wraps.
-            Text("\(dot ? Text("\(Image(systemName: "circle.fill"))\u{00A0}").font(.system(size: 7)).foregroundStyle(Color.otto).baselineOffset(2) : Text(verbatim: ""))\(name)")
-            .foregroundStyle(Color.quietInk)   // the reading grey: the system's header grey sat lighter than the small version beside it
-            .textCase(nil)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(spoken + (dot ? String(localized: ", new") : ""))
             .accessibilityAddTraits(.isHeader)
+            if mine.isEmpty {
+                // The server sent nothing (a release that was only inside work), or only the Mac's lines.
+                Text(release.entries.isEmpty ? "Behind the scenes only" : "Changes to the Mac app only").foregroundStyle(Color.quietInk)
+            } else { Entries(entries: mine) }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// The day as this phone writes dates ("6 Dec 2026"), the number after it small: "2026-12-06:0.17" read as one
-    /// identifier. The server's name as written when the date doesn't parse; then only the type changes after the last colon.
+    /// The day as this phone writes dates ("6 Dec 2026"), the version after it in grey: "2026-12-06:0.17" read as one
+    /// identifier. The server's name as written when the date doesn't parse; then only what's after the last colon is grey.
     private var name: Text {
-        // In the header's colour (the reading grey, set on the header); proportional figures, as in a sentence.
-        func small(_ s: String) -> Text { Text(verbatim: s).font(.footnote.weight(.regular)) }
+        // The system's own styles, not a size of ours: they stay a Text, which the two are joined into.
+        func big(_ s: String) -> Text { Text(verbatim: s).font(.title2.weight(.semibold)).tracking(-0.3) }
+        func small(_ s: String) -> Text { Text(verbatim: s).font(.body).foregroundStyle(Color.quietInk) }
         if let d = day {
-            let date = Text(verbatim: d.formatted(.dateTime.day().month(.abbreviated).year()))
-            return release.version.map { Text("\(date)\(small(" · " + $0))") } ?? date
+            let date = big(d.formatted(.dateTime.day().month(.abbreviated).year()))
+            return release.version.map { Text("\(date)\(small("  " + $0))") } ?? date
         }
         let n = release.name ?? release.date ?? ""
-        guard let i = n.lastIndex(of: ":") else { return Text(verbatim: n) }
-        return Text("\(Text(verbatim: String(n[..<i])))\(small(String(n[i...])))")
+        guard let i = n.lastIndex(of: ":") else { return big(n) }
+        return Text("\(big(String(n[..<i])))\(small("  " + String(n[n.index(after: i)...])))")
     }
 
     /// Read in this phone's zone, so it's the same day that's shown (UTC midnight is the day before, west of UTC).
@@ -147,23 +147,35 @@ private struct ReleaseSection: View {
     }
 }
 
-private struct EntryRow: View {
-    let entry: DashChangelog.Entry
+/// A release's lines, what's new before what's fixed, the word standing once in a column of its own.
+private struct Entries: View {
+    let entries: [DashChangelog.Entry]
+    @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(entry.text)
-            Text(entry.app.map { "\(kind) · \($0)" } ?? kind).font(.footnote).foregroundStyle(Color.quietInk)
+        let kinds = entries.reduce(into: [String]()) { if !$0.contains($1.kind) { $0.append($1.kind) } }
+        let line = type.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
+        VStack(alignment: .leading, spacing: 20) {
+            ForEach(kinds, id: \.self) { kind in
+                line {
+                    Text(word(kind)).font(size: 15, weight: .medium, relativeTo: .subheadline).foregroundStyle(kind == "new" ? Color.greenInk : .quietInk)
+                        .frame(width: type.isAccessibilitySize ? nil : 52, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 12) {
+                        ForEach(Array(entries.filter { $0.kind == kind }.enumerated()), id: \.offset) { _, e in
+                            Text(e.text).frame(maxWidth: .infinity, alignment: .leading)
+                                .accessibilityLabel("\(word(kind)): \(e.text)")
+                        }
+                    }
+                }
+            }
         }
-        .padding(.vertical, 2)
-        .accessibilityElement(children: .combine)
     }
 
-    private var kind: String {
-        switch entry.kind {
+    private func word(_ kind: String) -> String {
+        switch kind {
         case "new": String(localized: "New")
         case "fixed": String(localized: "Fixed")
-        default: entry.kind.prefix(1).uppercased() + entry.kind.dropFirst()
+        default: kind.capitalizedFirst
         }
     }
 }

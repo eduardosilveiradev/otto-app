@@ -13,6 +13,7 @@ L=Otto/LiveBackend.swift
   sed -n '/^struct RecordedCard/,/^}/p' Otto/Recorded.swift
   sed -n '/^enum Sender:/,/^struct CalEvent:/p' Otto/Backend.swift | sed '$d'
   sed -n '/^struct Card: Codable/,/MARK: - Views/p' Otto/Cards.swift
+  sed '/^import/d' Otto/Components.swift
   echo 'enum LiveBackend {'
   sed -n '/One \/app\/history row as a message/,/pins.compactMap/p' $L; echo '    }'
   sed -n '/private static func terminal(/,/^    }/p' $L

@@ -120,6 +120,13 @@ struct Message: Identifiable, Codable, Equatable {
     var recorded: [RecordedCard]? = nil
     /// Data Otto drew for this message (generative UI), shown under the bubble (Cards.swift).
     var card: Card? = nil
+    /// What the server wrote by itself, as data: drawn instead of the bubble and the card (Components.swift).
+    var component: Component? = nil
+    /// Kept back until you were free, and why: a small label over the message.
+    var held: Held? = nil
+    /// Rows of its component that are answered, by row: the button's label or your own words, empty when it was another
+    /// device's and history says only that it was.
+    var used: [String: String]? = nil
     /// Coding jobs this message started, by id: each draws as a card under the bubble (Jobs.swift).
     var jobs: [String]? = nil
     /// A call with Otto that ended here: this message is its line in the thread (CallView.swift).
@@ -156,10 +163,24 @@ extension Message {
     /// card's action only on its own (`card`), so the buttons and the other cards stay. A server from before cards
     /// had keys of their own names none: the card is then the one whose action it was.
     mutating func use(_ data: String, label: String, card id: String? = nil) {
+        // One row of a component (a rule, a pull request): the other rows keep their buttons.
+        if let row = id.map({ component?.row(named: $0) }) ?? component?.row(of: data) { return spend(row, label) }
         if let i = recorded?.firstIndex(where: { c in id.map { $0 == c.id } ?? (c.action?.data == data) }), recorded?[i].done == nil { recorded?[i].done = label }
         guard id == nil else { return }
+        if case .charges? = component?.kind, !label.isEmpty { spend("charges", label) }
         buttons = []
         card?.actions = []
+    }
+    /// The first answer stands; one this phone knows the words of is worth more than history's bare "it was".
+    mutating func spend(_ row: String, _ label: String) {
+        if used?[row]?.isEmpty ?? true { used = (used ?? [:]).merging([row: label]) { _, new in new } }
+    }
+
+    /// Otto rewrote it: its words, and the component and buttons that go with them. One without a component takes it off,
+    /// so a code that ran out, or a state that's only words now, never stays drawn as it was.
+    mutating func rewrite(_ e: Rewrite) {
+        text = e.text; component = e.component; otp = nil
+        if let b = e.buttons { buttons = b }
     }
 
     /// Takes over which cards history says were used. Never the other way: a tap still on its way isn't in history yet.
@@ -184,6 +205,9 @@ extension [Message] {
         return changed || count != before
     }
 }
+
+/// What an edit says a message is now. `buttons` is nil when the edit leaves them alone.
+struct Rewrite { let id: String; let text: String; var component: Component? = nil; var buttons: [ActionButton]? = nil }
 
 /// A message of Otto's thread kept at hand, the same on every device (otto-core's pins.ts). `id` is the
 /// message's wireID; `message` is the Mac's copy of it as it read when pinned, which outlives history.
@@ -295,8 +319,8 @@ protocol OttoBackend: AnyObject {
     var approvalUpdates: AsyncStream<ApprovalUpdate> { get }
     /// A reply's voice, landing after its text: (wireID, the clip, or nil when none is coming).
     var voices: AsyncStream<(String, RemoteFile?)> { get }
-    /// Otto rewriting a message it already sent: (wireID, new text).
-    var edits: AsyncStream<(String, String)> { get }
+    /// Otto rewriting a message it already sent.
+    var edits: AsyncStream<Rewrite> { get }
     /// Otto deleting a message it already sent, by wireID.
     var deletes: AsyncStream<String> { get }
     /// The one banner for what a focused desktop held, once it lets go: (newest held id, text). No bubble.
@@ -416,7 +440,7 @@ enum PinOutcome {
 extension OttoBackend {
     var desktopSync: DesktopSync? { nil }
     var voices: AsyncStream<(String, RemoteFile?)> { AsyncStream { _ in } }
-    var edits: AsyncStream<(String, String)> { AsyncStream { _ in } }
+    var edits: AsyncStream<Rewrite> { AsyncStream { _ in } }
     var deletes: AsyncStream<String> { AsyncStream { _ in } }
     var notifies: AsyncStream<(String, String)> { AsyncStream { _ in } }
     var openTodoLists: AsyncStream<[TodoItem]> { AsyncStream { _ in } }
@@ -486,9 +510,9 @@ final class MockBackend: OttoBackend {
     let reads = AsyncStream<[String]> { _ in }
     private let out: AsyncStream<Message>.Continuation
     #if DEBUG || SCROLLLAB
-    let edits: AsyncStream<(String, String)>
+    let edits: AsyncStream<Rewrite>
     let deletes: AsyncStream<String>
-    private let editOut: AsyncStream<(String, String)>.Continuation
+    private let editOut: AsyncStream<Rewrite>.Continuation
     private let deleteOut: AsyncStream<String>.Continuation
     #endif
 
@@ -533,7 +557,7 @@ final class MockBackend: OttoBackend {
     func labSay(_ texts: [String]) { labSay(texts.map { Message(from: .otto, text: $0) }) }
     func labSay(_ ms: [Message]) { for m in ms { out.yield(m) } }
     /// The server editing or deleting one of Otto's messages.
-    func labEdit(_ id: String, _ text: String) { editOut.yield((id, text)) }
+    func labEdit(_ id: String, _ text: String, _ component: Component? = nil) { editOut.yield(Rewrite(id: id, text: text, component: component)) }
     func labDelete(_ id: String) { deleteOut.yield(id) }
     #endif
 

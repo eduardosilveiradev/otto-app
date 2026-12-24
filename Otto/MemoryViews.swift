@@ -4,7 +4,7 @@ import SwiftUI
 struct MemoryScreen: View {
     var body: some View {
         Loaded(path: "memory") { (m: DashMemory, reload) in MemoryList(m: m, reload: reload) }
-            .navigationTitle("Memory").navigationBarTitleDisplayMode(.inline)
+            .pageTitle("Memory")
     }
 }
 
@@ -28,6 +28,7 @@ private struct MemoryList: View {
     /// The Mac's search is running, or didn't answer: said above the list, which shows text matches meanwhile.
     @State private var searching = false
     @State private var searchFailed = false
+    @Environment(\.dynamicTypeSize) private var type
 
     private var shown: [MemoryItem] {
         let q = typed
@@ -43,40 +44,50 @@ private struct MemoryList: View {
 
     var body: some View {
         let items = shown
-        List {
+        PageScroll(spacing: 24) {
+            if let cs = m.graph.clusters, cs.count > 1 { topics(cs) }
             // Not on an empty page: the summary would open on nothing.
             // After a forget the summary may still say what was forgotten, until the Mac rewrites it: not shown meanwhile.
             if query.isEmpty && cluster == nil && !needsLook && source == "all" && !m.items.isEmpty && !m.summary.text.isEmpty && !store.forgotten.isEmpty {
-                Section { Text("Otto is rewriting what it knows about you without what you just forgot. It’s back here when that’s done.").foregroundStyle(.secondary) }
+                Text("Otto is rewriting what it knows about you without what you just forgot. It’s back here when that’s done.").foregroundStyle(Color.quietInk).panelBox()
             } else if query.isEmpty && cluster == nil && !needsLook && source == "all" && !m.items.isEmpty && !m.summary.text.isEmpty {
-                Section {
-                    NavigationLink {
-                        ScrollView { MarkdownText(text: m.summary.text).padding() }
-                            .navigationTitle("Summary").navigationBarTitleDisplayMode(.inline)
-                    } label: {
-                        Label { Text("What Otto knows about you") } icon: { RowIcon(symbol: "text.alignleft") }
+                NavigationLink {
+                    PageScroll { MarkdownText(text: m.summary.text).font(size: 18, relativeTo: .body) }
+                        .navigationTitle("Summary").navigationBarTitleDisplayMode(.inline)
+                } label: {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("What Otto knows about you").font(size: 20, weight: .semibold, relativeTo: .title3)
+                        // Its opening lines, as plain words: the page has the headings and the lists.
+                        Text(Self.plain(m.summary.text)).font(size: 17, relativeTo: .body).lineLimit(4)
+                        Text(m.summary.note).font(.subheadline).foregroundStyle(Color.quietInk)
                     }
-                } footer: { Text(m.summary.note) }
+                    .multilineTextAlignment(.leading).foregroundStyle(.primary).panelBox(18)
+                }
+                .buttonStyle(.press)
             }
-            if let note { Section { Text(note).foregroundStyle(.secondary) } }
+            if let note { Text(note).foregroundStyle(Color.quietInk) }
             if searching {
-                Section { Label { Text("Searching on your Mac…") } icon: { ProgressView() }.foregroundStyle(.secondary) }
+                HStack(spacing: 10) { ProgressView(); Text("Searching on your Mac…") }.foregroundStyle(Color.quietInk)
             } else if searchFailed {
-                Section {
-                    Text("Couldn’t reach your Mac to search, so these only match the words.").foregroundStyle(.secondary)
-                    Button("Try again") { Task { await search() } }
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Couldn’t reach your Mac to search, so these only match the words.").foregroundStyle(Color.quietInk)
+                    Button("Try again") { Task { await search() } }.font(.subheadline.weight(.semibold)).quietButton()
                 }
             }
             if !items.isEmpty {
-                Section {
-                    ForEach(items) { it in
-                        NavigationLink { MemoryDetailScreen(item: it, direct: m.canForget == true) } label: { MemoryRow(item: it, asked: store.askedToForget.contains(it.id)) }
-                    }
-                } header: {
+                VStack(alignment: .leading, spacing: 14) {
                     let total = m.items.count { !store.forgotten.contains($0.id) }
-                    Text(ranked != nil ? "Best matches · \(items.count)" : items.count == total ? "Everything · \(items.count)" : "\(items.count) of \(total)")
-                } footer: {
-                    Text("Indexed \(ago(m.generatedAt))")
+                    if ranked != nil { PartTitle("Best matches", count: items.count) }
+                    else if items.count == total { PartTitle("Everything", count: items.count) }
+                    else { PartTitle("\(items.count) of \(total)") }
+                    // Two across, in the order they're listed: a memory is a line or two, and a full-width row was mostly air.
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .top), count: type.isAccessibilitySize ? 1 : 2), spacing: 10) {
+                        ForEach(items) { it in
+                            NavigationLink { MemoryDetailScreen(item: it, direct: m.canForget == true) } label: { MemoryTile(item: it, asked: store.askedToForget.contains(it.id)) }
+                                .buttonStyle(.press)
+                        }
+                    }
+                    Text("Indexed \(ago(m.generatedAt))").font(.subheadline).foregroundStyle(Color.quietInk)
                 }
             }
         }
@@ -98,7 +109,7 @@ private struct MemoryList: View {
                 if let cs = m.graph.clusters, !cs.isEmpty {
                     Picker("Topic", selection: $cluster) {
                         Text("All topics").tag(Int?.none)
-                        ForEach(cs.sorted { $0.size > $1.size }) { c in Text("\(c.label) · \(c.size)").tag(Int?.some(c.id)) }
+                        ForEach(cs.sorted { $0.size > $1.size }) { c in Text("\(c.label), \(c.size)").tag(Int?.some(c.id)) }
                     }
                     .pickerStyle(.menu)
                 }
@@ -106,27 +117,43 @@ private struct MemoryList: View {
                 Button("Rebuild the index", systemImage: "arrow.clockwise") { Task { await rebuild() } }
             } label: {
                 Image(systemName: "line.3.horizontal.decrease")
-                    .foregroundStyle(source != "all" || cluster != nil || needsLook ? Color.blue : Color.primary)
+                    .symbolVariant(source != "all" || cluster != nil || needsLook ? .circle.fill : .none)   // filled while something is left out
             }
         }
+    }
+
+    /// What it's about, as Otto sorts it: one at a time, and all of them until one is picked.
+    private func topics(_ cs: [DashMemory.Cluster]) -> some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                Chip(text: String(localized: "All topics"), on: cluster == nil) { withAnimation(.spring(duration: 0.35, bounce: 0)) { cluster = nil } }
+                ForEach(cs.sorted { $0.size > $1.size }) { c in Chip(text: c.label, on: cluster == c.id) { withAnimation(.spring(duration: 0.35, bounce: 0)) { cluster = cluster == c.id ? nil : c.id } } }
+            }
+            .padding(.horizontal, 16)
+        }
+        .scrollIndicators(.hidden)
+        .padding(.horizontal, -16)
+        .sensoryFeedback(.selection, trigger: cluster)
+    }
+
+    private static func plain(_ markdown: String) -> String {
+        markdown.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.hasPrefix("#") && $0 != "---" }
+            .map { String($0.drop { "-* ".contains($0) }).replacing("**", with: "") }.joined(separator: " ")
     }
 
     /// Why there's nothing to list: nothing kept yet, nothing matching the search, or filters that leave nothing.
     @ViewBuilder private var empty: some View {
         if m.items.isEmpty {
-            ContentUnavailableView("No memories yet", systemImage: "text.alignleft",
-                                   description: Text("Tell Otto something worth keeping and it shows up here."))
+            NothingHere(title: "No memories yet", line: "Tell Otto something worth keeping and it shows up here.") { EmptyView() }
         } else if m.items.allSatisfy({ store.forgotten.contains($0.id) }) {
             // The last ones were just forgotten: gone, though the Mac's list hasn't caught up. Not a filter's doing.
-            ContentUnavailableView("Nothing left", systemImage: "checkmark.circle",
-                                   description: Text("Otto has forgotten what was here. Its list catches up overnight."))
+            NothingHere(title: "Nothing left", line: "Otto has forgotten what was here. Its list catches up overnight.") { EmptyView() }
         } else if !typed.isEmpty {
             ContentUnavailableView.search(text: typed)
         } else {
-            ContentUnavailableView {
-                Label("Nothing matches these filters", systemImage: "line.3.horizontal.decrease")
-            } actions: {
-                Button("Show everything") { source = "all"; cluster = nil; needsLook = false }
+            NothingHere(title: "Nothing matches these filters") {
+                Button("Show everything") { source = "all"; cluster = nil; needsLook = false }.quietButton()
             }
         }
     }
@@ -159,22 +186,28 @@ private struct MemoryList: View {
     }
 }
 
-struct MemoryRow: View {
+/// A memory on a tile of its own: what it says, what kind of thing it is, and how old.
+struct MemoryTile: View {
     let item: MemoryItem
-    /// Sent Otto a "forget" for it from its page: said on its row while it's still listed (the index drops a
+    /// Sent Otto a "forget" for it from its page: said on its tile while it's still listed (the index drops a
     /// forgotten one when it's next rebuilt), and true either way: you did ask.
     var asked = false
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(item.description).lineLimit(2)
-                Spacer(minLength: 8)
-                if item.badge == "never" { Pill(text: "never recalled", tint: .orange) }
-                else if item.badge == "stale" { Pill(text: "stale", tint: .orange) }
+        VStack(alignment: .leading, spacing: 10) {
+            Text(item.description).font(size: 16, weight: .medium, relativeTo: .callout).lineLimit(5)
+            Spacer(minLength: 0)
+            VStack(alignment: .leading, spacing: 4) {
+                if item.badge == "never" { NeedsMark(text: String(localized: "Never recalled")) }
+                else if item.badge == "stale" { NeedsMark(text: String(localized: "May be outdated")) }
+                Text(asked ? "Asked Otto to forget" : [item.kind.prefix(1).uppercased() + item.kind.dropFirst(), item.status, item.due.map { "due \(day($0))" }, ago(item.updated)].compactMap { $0 }.joined(separator: ", "))
+                    .font(size: 14, relativeTo: .subheadline).foregroundStyle(Color.quietInk).lineLimit(2)
             }
-            Text(asked ? "Asked Otto to forget" : [item.kind, item.scope, item.status, item.due.map { "due \(day($0))" }, ago(item.updated)].compactMap { $0 }.joined(separator: " · "))
-                .font(.footnote).foregroundStyle(.secondary)
         }
+        .foregroundStyle(.primary).multilineTextAlignment(.leading)
+        .padding(14).frame(maxWidth: .infinity, minHeight: 124, maxHeight: .infinity, alignment: .topLeading)
+        .background(Color.panel, in: .rect(cornerRadius: 20, style: .continuous))
+        .contentShape(.rect(cornerRadius: 20, style: .continuous))
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -194,18 +227,19 @@ struct MemoryDetailScreen: View {
     @State private var failed = false
     var body: some View {
         Loaded(path: "memory/item", query: ["id": item.id]) { (d: MemoryDetail, _) in
-            List {
-                Section {
-                    LabeledContent("Kind", value: item.kind)
-                    LabeledContent("Scope", value: item.scope)
-                    LabeledContent("Updated", value: ago(item.updated))
-                    LabeledContent("Recalled", value: item.hits == 1 ? "once" : "\(item.hits) times")
-                    if let s = item.status { LabeledContent("Status", value: s) }
-                    if let due = item.due { LabeledContent("Due", value: day(due)) }
-                    if let r = item.closedReason { LabeledContent("Closed because", value: r) }
-                    if let tags = item.tags, !tags.isEmpty { LabeledContent("Tags", value: tags.joined(separator: ", ")) }
+            PageScroll {
+                MarkdownText(text: d.body).font(size: 20, relativeTo: .title3).textSelection(.enabled)
+                VStack(alignment: .leading, spacing: 12) {
+                    Fact("Kind", item.kind.prefix(1).uppercased() + item.kind.dropFirst())
+                    Fact("Scope", item.scope.prefix(1).uppercased() + item.scope.dropFirst())
+                    Fact("Updated", ago(item.updated))
+                    Fact("Recalled", item.hits == 0 ? "Never" : item.hits == 1 ? "Once" : "\(item.hits) times")
+                    if let s = item.status { Fact("Status", s) }
+                    if let due = item.due { Fact("Due", day(due)) }
+                    if let r = item.closedReason { Fact("Closed because", r) }
+                    if let tags = item.tags, !tags.isEmpty { Fact("Tags", tags.joined(separator: ", ")) }
                 }
-                Section { MarkdownText(text: d.body).textSelection(.enabled) }
+                .panelBox(18)
             }
         }
         .navigationTitle(item.kind.capitalized)
@@ -259,32 +293,49 @@ struct MemoryDetailScreen: View {
 
 struct PeopleScreen: View {
     @State private var query = ""
+    @Environment(\.dynamicTypeSize) private var type
     var body: some View {
         let q = query   // by value, or typing wouldn't redraw the list
         Loaded(path: "people") { (p: People, reload) in
             let cards = p.cards.filter { q.isEmpty || [$0.name, $0.relationship, $0.city, $0.org].compactMap { $0 }.joined(separator: " ").localizedCaseInsensitiveContains(q) }
-            List {
-                ForEach(cards) { c in
-                    NavigationLink { PersonScreen(card: c) } label: {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(c.name)
-                                let sub = [c.relationship, c.city].compactMap { $0 }.joined(separator: " · ")
-                                if !sub.isEmpty { Text(sub).font(.footnote).foregroundStyle(.secondary) }
-                            }
-                            Spacer()
-                            if let tz = c.timezone.flatMap(TimeZone.init(identifier:)), tz.secondsFromGMT() != TimeZone.current.secondsFromGMT() {
-                                Text(localTime(tz)).font(.footnote).foregroundStyle(.secondary)
-                            }
-                        }
+            PageScroll {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .top), count: type.isAccessibilitySize ? 1 : 2), spacing: 10) {
+                    ForEach(cards) { c in
+                        NavigationLink { PersonScreen(card: c) } label: { PersonTile(card: c) }.buttonStyle(.press)
                     }
                 }
             }
-            .emptyState(p.cards.isEmpty, "Nobody yet", systemImage: "person.2", "Tell Otto who someone is and they show up here.")
+            .emptyState(p.cards.isEmpty, "Nobody yet", "Tell Otto who someone is and they show up here.")
             .searchable(if: !p.cards.isEmpty, text: $query, prompt: "Search people")
             .refreshable { await reload() }
         }
-        .navigationTitle("People").navigationBarTitleDisplayMode(.inline)
+        .pageTitle("People")
+    }
+}
+
+/// Someone Otto knows: their picture (drawn from their name), who they are to you, and their time when it isn't yours.
+private struct PersonTile: View {
+    let card: PersonCard
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top) {
+                DitherAvatar(name: card.name, size: 52)
+                Spacer(minLength: 0)
+                if let tz = card.timezone.flatMap(TimeZone.init(identifier:)), tz.secondsFromGMT() != TimeZone.current.secondsFromGMT() {
+                    Text(localTime(tz)).font(size: 14, relativeTo: .subheadline).monospacedDigit().foregroundStyle(Color.quietInk)
+                }
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(card.name).font(size: 17, weight: .semibold, relativeTo: .headline).lineLimit(2)
+                let line = [card.relationship, card.city].compactMap { $0 }.joined(separator: ", ")
+                if !line.isEmpty { Text(line).font(size: 14, relativeTo: .subheadline).foregroundStyle(Color.quietInk).lineLimit(2) }
+            }
+        }
+        .foregroundStyle(.primary).multilineTextAlignment(.leading)
+        .padding(14).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(Color.panel, in: .rect(cornerRadius: 20, style: .continuous))
+        .contentShape(.rect(cornerRadius: 20, style: .continuous))
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -300,38 +351,50 @@ struct PersonScreen: View {
     @Environment(OttoStore.self) private var store
     @State private var mentions: [MemoryItem] = []
     @State private var canForget = false
+    @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
-        List {
-            Section {
-                if let r = card.relationship { LabeledContent("Relationship", value: r) }
-                if let city = card.city { LabeledContent("City", value: city) }
+        PageScroll {
+            VStack(alignment: .leading, spacing: 16) {
+                DitherAvatar(name: card.name, size: 96)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(card.name).font(size: 34, weight: .bold, relativeTo: .largeTitle).tracking(-0.8).accessibilityAddTraits(.isHeader)
+                    let who = [card.relationship, card.org].compactMap { $0 }.joined(separator: ", ")
+                    if !who.isEmpty { Text(who).font(size: 20, relativeTo: .title3).foregroundStyle(Color.quietInk) }
+                }
+            }
+            VStack(alignment: .leading, spacing: 12) {
+                if let city = card.city { Fact("City", city) }
                 if let tz = card.timezone.flatMap(TimeZone.init(identifier:)) {
                     TimelineView(.everyMinute) { tl in
-                        LabeledContent("Their time", value: "\(localTime(tz, tl.date)) · \(tz.identifier.split(separator: "/").last.map { $0.replacing("_", with: " ") } ?? "")")
+                        Fact("Their time", "\(localTime(tz, tl.date)), \(tz.identifier.split(separator: "/").last.map { $0.replacing("_", with: " ") } ?? "")")
                     }
                 }
-                if let org = card.org { LabeledContent("Works at", value: org) }
-                LabeledContent("Messages", value: "\(card.inbound) in · \(card.outbound) out")
-                if let last = card.lastContact { LabeledContent("Last contact", value: ago(last)) }
+                Fact("Messages", "\(card.inbound) from them, \(card.outbound) from you")
+                if let last = card.lastContact { Fact("Last contact", ago(last)) }
             }
+            .panelBox(18)
             if !card.notes.isEmpty {
-                Section("In your words") {
+                Part("In your words") {
                     ForEach(card.notes.reversed(), id: \.self) { n in
                         VStack(alignment: .leading, spacing: 3) {
                             Text(n.text)
-                            Text(day(n.at)).font(.caption).foregroundStyle(.secondary)
+                            Text(day(n.at)).font(.subheadline).foregroundStyle(Color.quietInk)
                         }
                     }
                 }
             }
             if !mentions.isEmpty {
-                Section("In memory") {
-                    ForEach(mentions) { it in NavigationLink { MemoryDetailScreen(item: it, direct: canForget) } label: { MemoryRow(item: it, asked: store.askedToForget.contains(it.id)) } }
+                Part("In memory") {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .top), count: type.isAccessibilitySize ? 1 : 2), spacing: 10) {
+                        ForEach(mentions) { it in
+                            NavigationLink { MemoryDetailScreen(item: it, direct: canForget) } label: { MemoryTile(item: it, asked: store.askedToForget.contains(it.id)) }.buttonStyle(.press)
+                        }
+                    }
                 }
             }
         }
-        .navigationTitle(card.name).navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("").navigationBarTitleDisplayMode(.inline)
         .task {
             guard !card.mentions.isEmpty, let m: DashMemory = await store.backend.dash("memory") else { return }
             // As the Memory page lists them: one that was forgotten stays off this list too, and Forget here works the same way.
@@ -347,15 +410,15 @@ struct PersonScreen: View {
 struct MarkdownText: View {
     let text: String
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             ForEach(Array(text.components(separatedBy: "\n").enumerated()), id: \.offset) { _, raw in
                 let line = raw.trimmingCharacters(in: .whitespaces)
                 if line.hasPrefix("#") {
                     inline(String(line.drop { $0 == "#" }).trimmingCharacters(in: .whitespaces))
                         .font(.headline).padding(.top, 6)
                 } else if line.hasPrefix("- ") || line.hasPrefix("* ") {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text("•").foregroundStyle(.secondary)
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text("•").foregroundStyle(Color.quietInk)
                         inline(String(line.dropFirst(2)))
                     }
                     .padding(.leading, raw.prefix { $0 == " " }.count >= 2 ? 16 : 0)

@@ -1,14 +1,14 @@
 import Charts
 import SwiftUI
 
-/// What the watch sent, laid out like the Insights tab of Apple's Health app (iOS 27.3): a strip of chips that stays
-/// at the top, and under it the summary or one page: a big dial, a headline, the numbers, two weeks of them.
-/// What the words say is HealthWords.swift's.
+/// What the watch sent: the pages by name in a strip that stays at the top, and under it the summary (a sentence, a tile a
+/// page, the night, the day's heart) or one page (its number and its dial, the words, the numbers, two weeks of them). The
+/// colours are Apple's Health app's, this screen's own. What the words say is HealthWords.swift's.
 struct HealthScreen: View {
     @State var page: HealthPage = .summary
     var body: some View {
         Loaded(path: "health") { (h: DashHealth, reload) in HealthPages(h: h, page: $page, reload: reload) }
-            .navigationTitle("Health").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle("Health").navigationBarTitleDisplayMode(.inline)   // large, it left the strip nowhere to stand
     }
 }
 
@@ -20,7 +20,7 @@ private struct HealthPages: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 32) {
-                if h.stale { SyncedLine(h: h).padding(.horizontal, 16) }
+                if h.stale { SyncedLine(h: h) }
                 switch page {
                 case .summary: SummaryPage(h: h, page: $page)
                 case .sleep: SleepPage(h: h)
@@ -28,9 +28,9 @@ private struct HealthPages: View {
                 case .steps: StepsPage(h: h)
                 case .heart: HeartPage(h: h)
                 }
-                if !h.stale { SyncedLine(h: h).padding(.horizontal, 16) }
+                if !h.stale { SyncedLine(h: h) }
             }
-            .padding(.horizontal, 16).padding(.top, 20).padding(.bottom, 24)
+            .padding(.horizontal, 16).padding(.top, 20).padding(.bottom, 32)
             .frame(maxWidth: 640).frame(maxWidth: .infinity)
         }
         .scrollEdgeEffectStyle(.soft, for: .top)   // the page fades out under the chips, with no line across it
@@ -40,169 +40,130 @@ private struct HealthPages: View {
         .animation(.easeOut(duration: 0.15), value: page)
         .safeAreaBar(edge: .top, spacing: 0) {
             // The soft edge alone leaves words readable behind the title: the page's own colour covers them up to the
-            // chips' middle and thins out below.
-            Chips(h: h, page: $page).background {
-                let ground = Color(.systemGroupedBackground)
+            // strip's middle and thins out below.
+            Pages(page: $page).background {
+                let ground = Color.ground
                 LinearGradient(stops: [.init(color: ground.opacity(0.94), location: 0.6), .init(color: ground.opacity(0), location: 1)], startPoint: .top, endPoint: .bottom)
                     .ignoresSafeArea(edges: .top).allowsHitTesting(false)
             }
         }
-        .background(Color(.systemGroupedBackground))
+        .background(Color.ground)
     }
 }
 
-// MARK: - Chips
+// MARK: - The strip
 
-/// The summary, then a chip a page: its dial in small and where it stands. The page you're on is the solid one.
-private struct Chips: View {
-    let h: DashHealth
+/// The pages by name. The one you're on is the solid one.
+private struct Pages: View {
     @Binding var page: HealthPage
     @Environment(\.accessibilityReduceMotion) private var still
-    @Environment(\.accessibilityDifferentiateWithoutColor) private var outlined
 
     var body: some View {
         ScrollViewReader { strip in
             ScrollView(.horizontal) {
-                HStack(spacing: 6) { ForEach(HealthPage.allCases) { chip($0) } }
-                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 8) { ForEach(HealthPage.allCases) { chip($0) } }
                     .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 8)
             }
             .scrollIndicators(.hidden)
             .onAppear { strip.scrollTo(page, anchor: .center) }
             .onChange(of: page) { _, p in withAnimation(still ? nil : .spring(duration: 0.35, bounce: 0)) { strip.scrollTo(p, anchor: .center) } }
         }
-        .dynamicTypeSize(...DynamicTypeSize.accessibility2)   // two lines tall, and it never leaves the screen
+        .dynamicTypeSize(...DynamicTypeSize.accessibility2)   // it never leaves the screen
         .sensoryFeedback(.selection, trigger: page)
     }
 
     private func chip(_ p: HealthPage) -> some View {
-        let on = p == page, shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        let on = p == page
         return Button { page = p } label: {
-            HStack(spacing: 10) {
-                icon(p)
-                if p != .summary {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(p.rawValue).foregroundStyle(Color.quietInk)
-                        Text(value(p)).fontWeight(.semibold).foregroundStyle(.primary)
-                    }
-                    .font(size: 15, relativeTo: .subheadline).lineLimit(1)
-                }
-            }
-            .padding(.horizontal, 14).padding(.vertical, 8).frame(minWidth: 60, minHeight: 56, maxHeight: .infinity)
-            .background { if on { shape.fill(Color.healthChip) } }
-            .overlay { if on && outlined { shape.strokeBorder(.primary, lineWidth: 1.5) } }
-            .contentShape(shape)
+            Text(p.rawValue).font(size: 16, weight: .medium, relativeTo: .callout).lineLimit(1)
+                .foregroundStyle(on ? Color.onMain : .primary)
+                .padding(.horizontal, 16).frame(minHeight: 40)
+                .background { if on { Capsule().fill(Color.main) } }
+                .padding(.vertical, 2).contentShape(.rect).padding(.vertical, -2)
         }
         .buttonStyle(.press)
-        .glassEffect(on ? .identity : .regular.interactive(), in: shape)
-        .accessibilityLabel(p == .summary ? p.rawValue : "\(p.rawValue), \(value(p))")
+        .glassEffect(on ? .identity : .regular.interactive(), in: .capsule)
         .accessibilityAddTraits(on ? .isSelected : [])
         .id(p)
-    }
-
-    @ViewBuilder private func icon(_ p: HealthPage) -> some View {
-        let t = h.today
-        switch p {
-        case .summary:
-            VStack(spacing: 4) {
-                Image(systemName: "heart.fill").font(.system(size: 17)).foregroundStyle(Color.healthHeartShape)
-                Capsule().fill(.primary.opacity(0.3)).frame(width: 20, height: 2.5)
-                Capsule().fill(.primary.opacity(0.3)).frame(width: 12, height: 2.5).frame(width: 20, alignment: .leading)
-            }
-        case .sleep: Ring(value: Double(t.sleep?.score ?? 0) / 100, color: .healthSleep, width: 5, label: t.sleep?.score.map { "\($0)" }, size: 13).frame(width: 36, height: 36)
-        case .battery: ArcDial(battery: t.bodyBattery, width: 6, number: 13).frame(width: 42).offset(y: -2)
-        case .steps: Ring(value: h.stepShare, color: .healthStepsRing, width: 5).frame(width: 36, height: 36)
-        case .heart: Image(systemName: "heart.fill").font(.system(size: 26)).foregroundStyle(Color.healthHeartShape.opacity(t.restingHr == nil ? 0.25 : 1))
-        }
-    }
-
-    private func value(_ p: HealthPage) -> String {
-        let t = h.today
-        return switch p {
-        case .summary: ""
-        case .sleep: t.sleep.map { s in h.sleepWord?.capitalized ?? hm(s.minutes) } ?? "No data"
-        case .battery: h.batteryWord ?? "No data"
-        case .steps: t.steps?.formatted() ?? "No data"
-        case .heart: t.restingHr.map { "\($0) bpm" } ?? "No data"
-        }
     }
 }
 
 // MARK: - Summary
 
-/// The headline of whatever is most timely, then a card a page.
+/// Whatever is most timely as a sentence, a tile a page, what the others have to say, the night and the day's heart.
 private struct SummaryPage: View {
     let h: DashHealth
     @Binding var page: HealthPage
+    @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
         let order = h.order(hour: dashDate(h.syncedAt).map { Calendar.current.component(.hour, from: $0) })
-        VStack(alignment: .leading, spacing: 20) {
-            Note(note: h.note(order[0])).padding(.horizontal, 16)
-            VStack(spacing: 12) {
-                // The first one's words are the headline above it.
-                ForEach(order) { p in card(p, words: p != order[0]) }
+        Note(note: h.note(order[0]))
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: type.isAccessibilitySize ? 1 : 2), spacing: 10) {
+            ForEach(order) { tile($0) }
+        }
+        Rows {
+            // The first one's words are the headline.
+            ForEach(order.dropFirst()) { p in
+                let note = h.note(p)
+                Button { page = p } label: {
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(note.title).font(size: 17, weight: .semibold, relativeTo: .headline).foregroundStyle(.primary)
+                            Text(note.text).font(.subheadline).foregroundStyle(Color.quietInk)
+                        }
+                        .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+                        Image(systemName: "chevron.right").font(size: 13, weight: .semibold, relativeTo: .footnote).foregroundStyle(Color.faintInk).accessibilityHidden(true)
+                    }
+                    .padding(.vertical, 14)
+                }
+                .buttonStyle(.press)
+                .accessibilityHint("Opens \(p.rawValue)")
             }
+        }
+        if let s = h.today.sleep { Part("Last night") { NightBar(stages: s.stages).panelBox(18) } }
+        let beats = h.beats
+        if let low = beats.map(\.low).min(), let high = beats.map(\.high).max() {
+            Part(h.stale ? "Heart rate, \(day(h.day))" : "Heart rate today") { BeatChart(beats: beats, low: low, high: high).panelBox(18) }
         }
     }
 
-    private func card(_ p: HealthPage, words: Bool) -> some View {
+    private func tile(_ p: HealthPage) -> some View {
         let t = h.today
+        let (value, line, color): (String, String, Color) = switch p {
+        case .sleep: (t.sleep.map { hm($0.minutes) } ?? "None", t.sleep == nil ? "No sleep recorded" : h.sleepWord.map { "\($0.capitalized) night" } ?? "Last night", .healthSleep)
+        case .battery: (t.bodyBattery.map { "\($0.now)" } ?? "None", h.batteryWord ?? "No reading", .healthBattery)
+        case .steps: (t.steps?.formatted() ?? "None", t.stepGoal > 0 ? "of \(t.stepGoal.formatted())" : "steps", .healthSteps)
+        default: (t.restingHr.map { "\($0) bpm" } ?? "None", "Resting", .healthHeart)
+        }
         return Button { page = p } label: {
-            VStack(alignment: .leading, spacing: 14) {
-                switch p {
-                case .sleep:
-                    top("Sleep", t.sleep == nil ? "No sleep recorded" : h.sleepWord.map { "\($0.capitalized) night" } ?? "Last night",
-                        t.sleep.map { ("Duration", hm($0.minutes)) }) {
-                        if let score = t.sleep?.score { Ring(value: Double(score) / 100, color: .healthSleep, width: 15, label: "\(score)") }
-                    }
-                    if let s = t.sleep { Divider(); StageRows(stages: s.stages) }
-                case .battery:
-                    top("Body battery", h.batteryWord ?? "No reading", nil) {
-                        if let b = t.bodyBattery { ArcDial(battery: b, width: 13, number: 27) }
-                    }
-                case .steps:
-                    top("Steps", t.steps?.formatted() ?? "No count", t.stepGoal > 0 ? ("Goal", t.stepGoal.formatted()) : nil) {
-                        if t.stepGoal > 0, t.steps != nil {
-                            Ring(value: h.stepShare, color: .healthStepsRing, width: 15, label: h.stepShare.formatted(.percent.precision(.fractionLength(0))), size: 19)
-                        }
-                    }
-                default:
-                    top("Resting heart rate", t.restingHr.map { "\($0) bpm" } ?? "No reading", nil) {
-                        Image(systemName: "heart.fill").font(.system(size: 44)).foregroundStyle(Color.healthHeartShape.opacity(t.restingHr == nil ? 0.25 : 1))
-                    }
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .top) {
+                    Text(p.rawValue).font(size: 15, weight: .semibold, relativeTo: .subheadline).foregroundStyle(color).lineLimit(1).minimumScaleFactor(0.8)
+                    Spacer(minLength: 4)
+                    dial(p).frame(width: 48, height: 48, alignment: .topTrailing)
                 }
-                if words {
-                    Divider()
-                    Text(h.note(p).text).font(.subheadline).fixedSize(horizontal: false, vertical: true)
-                }
+                Spacer(minLength: 10)
+                Text(value).font(size: 28, weight: .semibold, relativeTo: .title).tracking(-0.6).lineLimit(1).minimumScaleFactor(0.6)
+                Text(line).font(.subheadline).foregroundStyle(Color.quietInk).lineLimit(1).minimumScaleFactor(0.8)
             }
-            .multilineTextAlignment(.leading)
-            .padding(16).frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: 26, style: .continuous))
+            .foregroundStyle(.primary)
+            .padding(16).frame(maxWidth: .infinity, minHeight: 142, alignment: .leading)
+            .background(Color.panel, in: .rect(cornerRadius: 24, style: .continuous))
+            .contentShape(.rect(cornerRadius: 24, style: .continuous))
         }
         .buttonStyle(.press)
         .accessibilityElement(children: .combine)
         .accessibilityHint("Opens \(p.rawValue)")
     }
 
-    /// What it is and where it stands, a second number under them, the dial in the corner.
-    private func top(_ kind: String, _ value: String, _ more: (String, String)?, @ViewBuilder dial: () -> some View) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            VStack(alignment: .leading, spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(kind).font(.subheadline.weight(.medium)).foregroundStyle(Color.quietInk)
-                    Text(value).font(.title3.weight(.semibold))
-                }
-                if let more {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(more.0).font(.subheadline.weight(.medium)).foregroundStyle(Color.quietInk)
-                        Text(more.1).font(.subheadline.weight(.semibold))
-                    }
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            dial().frame(width: 96)
+    @ViewBuilder private func dial(_ p: HealthPage) -> some View {
+        let t = h.today
+        switch p {
+        case .sleep: Ring(value: Double(t.sleep?.score ?? 0) / 100, color: .healthSleep, width: 7, label: t.sleep?.score.map { "\($0)" }, size: 15)
+        case .battery: ArcDial(battery: t.bodyBattery, width: 8, number: nil)
+        case .steps: Ring(value: h.stepShare, color: .healthStepsRing, width: 7)
+        default: Image(systemName: "heart.fill").font(.system(size: 34)).foregroundStyle(Color.healthHeartShape.opacity(t.restingHr == nil ? 0.25 : 1))
         }
     }
 }
@@ -213,24 +174,19 @@ private struct SleepPage: View {
     let h: DashHealth
     var body: some View {
         let s = h.today.sleep
-        Hero(note: h.sleepNote) {
-            Ring(value: Double(s?.score ?? 0) / 100, color: .healthSleep, width: 28) {
-                if let score = s?.score {
-                    BigNumber(text: "\(score)", unit: "score")
-                } else {
-                    Image(systemName: "bed.double.fill").font(.system(size: 52)).foregroundStyle(.tertiary)
-                }
+        Hero(note: h.sleepNote, number: s?.score.map { "\($0)" }, unit: "sleep score", color: .healthSleep) {
+            Ring(value: Double(s?.score ?? 0) / 100, color: .healthSleep, width: 20) {
+                Image(systemName: "bed.double.fill").font(.system(size: 34)).foregroundStyle(s?.score == nil ? Color.faintInk : .healthSleep)
             }
-            .frame(width: 256, height: 256)
         }
         if let s {
+            Part("Stages") { NightBar(stages: s.stages).panelBox(18) }
             Stats(color: .healthSleep, stats: [
                 Stat("Duration", hm(s.minutes), s.from.flatMap { f in s.to.map { "\(f) to \($0)" } }, spoken: hmSpoken(s.minutes)),
                 s.awakeCount.map { Stat("Woke up", $0 == 0 ? "Not once" : $0 == 1 ? "Once" : $0 == 2 ? "Twice" : "\($0) times") },
                 s.respiration.map { Stat("Breathing", "\(Int($0.rounded()))", "breaths a minute") },
                 s.spo2.map { Stat("Blood oxygen", "\(Int($0.rounded()))%", "average") },
             ])
-            Part("Stages") { StageRows(stages: s.stages) }
         }
         DayBars(title: "Last 14 nights", color: .healthSleep, days: h.days, value: { $0.sleepHours.map { 0...$0 } }, rule: 8, ruleLabel: "8h",
                 resting: h.nightAverage.map { ("Average", hm($0)) },
@@ -242,7 +198,7 @@ private struct BatteryPage: View {
     let h: DashHealth
     var body: some View {
         let b = h.today.bodyBattery
-        Hero(note: h.batteryNote) { ArcDial(battery: b, width: 43, number: 78).frame(maxWidth: 336) }
+        Hero(note: h.batteryNote, number: b.map { "\($0.now)" }, unit: "out of 100", color: .healthBattery) { ArcDial(battery: b, width: 24, number: nil).frame(width: 150) }
         if let b, b.high != nil || b.low != nil {
             Stats(color: .healthBattery, stats: [
                 b.high.map { Stat("Highest", "\(Int($0.rounded()))", b.highAt.map { "at \($0)" }) },
@@ -262,11 +218,12 @@ private struct StepsPage: View {
     var body: some View {
         let t = h.today
         let best = h.days.filter { $0.steps ?? 0 > 0 }.max { $0.steps ?? 0 < $1.steps ?? 0 }
-        Hero(note: h.stepsNote) {
-            Ring(value: h.stepShare, color: .healthStepsRing, width: 28) {
-                BigNumber(text: t.steps?.formatted() ?? "—", unit: t.stepGoal > 0 ? "of \(t.stepGoal.formatted())" : "steps", size: 46)
+        Hero(note: h.stepsNote, number: t.steps?.formatted(), unit: t.stepGoal > 0 ? "of \(t.stepGoal.formatted()) steps" : "steps", color: .healthSteps) {
+            Ring(value: h.stepShare, color: .healthStepsRing, width: 20) {
+                if t.stepGoal > 0, t.steps != nil {
+                    Text(h.stepShare, format: .percent.precision(.fractionLength(0))).font(.system(size: 26, weight: .semibold)).minimumScaleFactor(0.5).lineLimit(1).padding(.horizontal, 24)
+                } else { Image(systemName: "shoeprints.fill").font(.system(size: 30)).foregroundStyle(Color.healthSteps) }
             }
-            .frame(width: 256, height: 256)
         }
         Stats(color: .healthSteps, stats: [
             t.stepGoal > 0 ? Stat("Goal reached", h.goalDays == 1 ? "1 day" : "\(h.goalDays) days", "in the last two weeks") : nil,
@@ -276,27 +233,24 @@ private struct StepsPage: View {
                 rule: t.stepGoal > 0 ? Double(t.stepGoal) : nil, ruleLabel: "goal",
                 resting: h.usualSteps.map { ("Average", $0.formatted()) },
                 format: { Int($0.upperBound).formatted() }, tick: { $0 >= 1000 ? "\(($0 / 1000).formatted())k" : Int($0).formatted() })
-        if !h.activity.isEmpty { Part("Activity") { activity } }
+        if !h.activity.isEmpty { Part("Activity") { Rows { activity } } }
     }
 
     private var activity: some View {
-        VStack(spacing: 0) {
-            ForEach(Array(h.activity.enumerated()), id: \.offset) { i, a in
-                if i > 0 { Divider() }
-                // The distance goes under the rest at the largest text sizes, where beside it the name broke mid-word.
-                let row = type.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
-                row {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(a.label)
-                        Text("\(a.date == Date.now.formatted(.iso8601.year().month().day()) ? "Today" : day(a.date)), \(hm(a.minutes))")
-                            .font(.footnote).foregroundStyle(Color.quietInk)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    Text("\(a.km.formatted(.number.precision(.fractionLength(1)))) km").fontWeight(.semibold).monospacedDigit().fixedSize()
+        ForEach(Array(h.activity.enumerated()), id: \.offset) { _, a in
+            // The distance goes under the rest at the largest text sizes, where beside it the name broke mid-word.
+            let row = type.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
+            row {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(a.label).font(size: 17, weight: .medium, relativeTo: .body)
+                    Text("\(a.date == Date.now.formatted(.iso8601.year().month().day()) ? "Today" : day(a.date)), \(hm(a.minutes))")
+                        .font(.subheadline).foregroundStyle(Color.quietInk)
                 }
-                .padding(.vertical, 11)
-                .accessibilityElement(children: .combine)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Text("\(a.km.formatted(.number.precision(.fractionLength(1)))) km").font(size: 20, weight: .semibold, relativeTo: .title3).monospacedDigit().fixedSize()
             }
+            .padding(.vertical, 12)
+            .accessibilityElement(children: .combine)
         }
     }
 }
@@ -305,14 +259,10 @@ private struct HeartPage: View {
     let h: DashHealth
     var body: some View {
         let t = h.today
-        Hero(note: h.heartNote) {
+        Hero(note: h.heartNote, number: t.restingHr.map { "\($0)" }, unit: "bpm at rest", color: .healthHeart) {
             ZStack {
-                Image(systemName: "heart.fill").resizable().scaledToFit().frame(width: 286).foregroundStyle(Color.healthHeartShape.opacity(0.14))
-                Image(systemName: "heart.fill").resizable().scaledToFit().frame(width: 222).foregroundStyle(Color.healthHeartShape.opacity(t.restingHr == nil ? 0.25 : 1))
-                if let r = t.restingHr {
-                    // Black on the red in both appearances, as Apple's: white on it is 3.5:1.
-                    BigNumber(text: "\(r)", unit: "bpm").foregroundStyle(.black).environment(\.colorScheme, .light).offset(y: -10)
-                }
+                Image(systemName: "heart.fill").resizable().scaledToFit().foregroundStyle(Color.healthHeartShape.opacity(0.14))
+                Image(systemName: "heart.fill").resizable().scaledToFit().padding(18).foregroundStyle(Color.healthHeartShape.opacity(t.restingHr == nil ? 0.25 : 1))
             }
         }
         let beats = h.beats
@@ -321,21 +271,36 @@ private struct HeartPage: View {
                 Stat("Range", "\(low)–\(high) bpm", spoken: "\(low) to \(high) bpm"),
                 h.latestBeat.map { Stat("Latest", "\($0.bpm) bpm", "at \($0.at)") },
             ])
-            Part(h.stale ? day(h.day) : "Today") { BeatChart(beats: beats, low: low, high: high) }
+            Part(h.stale ? "\(day(h.day))" : "Today") { BeatChart(beats: beats, low: low, high: high).panelBox(18) }
         }
     }
 }
 
 // MARK: - Pieces
 
-/// The dial, centred, then the headline under it.
+/// The page's number, as large as it goes, and its dial beside it; then the headline under both.
 private struct Hero<Dial: View>: View {
     let note: HealthNote
+    /// Nil when there's none: the dial stands alone, empty.
+    let number: String?
+    let unit: String
+    let color: Color
     @ViewBuilder let dial: Dial
     var body: some View {
-        VStack(alignment: .leading, spacing: 28) {
-            dial.frame(maxWidth: .infinity).accessibilityHidden(true)   // the words under it say the number
-            Note(note: note).padding(.horizontal, 16)
+        VStack(alignment: .leading, spacing: 24) {
+            // It holds its size: the dial does too, and the words under it grow instead.
+            HStack(spacing: 16) {
+                if let number {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(number).font(.system(size: 84, weight: .semibold)).tracking(-3).minimumScaleFactor(0.4).lineLimit(1)
+                        Text(unit).font(.system(size: 17, weight: .medium)).foregroundStyle(color)
+                    }
+                }
+                Spacer(minLength: 0)
+                dial.frame(maxWidth: 150, maxHeight: 150)
+            }
+            .accessibilityHidden(true)   // the words under it say the number
+            Note(note: note)
         }
     }
 }
@@ -343,38 +308,11 @@ private struct Hero<Dial: View>: View {
 private struct Note: View {
     let note: HealthNote
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(note.title).font(size: 30, weight: .semibold, relativeTo: .title).tracking(-0.4).accessibilityAddTraits(.isHeader)
+        VStack(alignment: .leading, spacing: 6) {
+            Text(note.title).font(size: 28, weight: .semibold, relativeTo: .title).tracking(-0.5).accessibilityAddTraits(.isHeader)
             Text(note.text).font(size: 20, relativeTo: .title3).foregroundStyle(Color.quietInk)
         }
         .fixedSize(horizontal: false, vertical: true)
-    }
-}
-
-private struct Part<Content: View>: View {
-    let title: String
-    @ViewBuilder let content: Content
-    init(_ title: String, @ViewBuilder content: () -> Content) { self.title = title; self.content = content() }
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(title).font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
-            content
-        }
-        .padding(.horizontal, 16)
-    }
-}
-
-/// The number in the middle of a dial. It holds its size: the dial does too, and the words under it grow instead.
-private struct BigNumber: View {
-    let text: String
-    var unit: String? = nil
-    var size: CGFloat = 72
-    var body: some View {
-        VStack(spacing: 0) {
-            Text(text).font(.system(size: size, weight: .semibold, design: .rounded)).minimumScaleFactor(0.5).lineLimit(1)
-            if let unit { Text(unit).font(.system(size: 15, weight: .medium)).opacity(0.7) }
-        }
-        .frame(maxWidth: 170)
     }
 }
 
@@ -406,7 +344,7 @@ private struct Ring<Middle: View>: View {
 extension Ring where Middle == Text? {
     init(value: Double, color: Color, width: CGFloat, label: String? = nil, size: CGFloat = 28) {
         self.init(value: value, color: color, width: width) {
-            label.map { Text($0).font(.system(size: size, weight: .semibold, design: .rounded)) }
+            label.map { Text($0).font(.system(size: size, weight: .semibold)) }
         }
     }
 }
@@ -415,8 +353,8 @@ extension Ring where Middle == Text? {
 private struct ArcDial: View {
     let battery: DashHealth.Battery?
     let width: CGFloat
-    /// The number's size.
-    let number: CGFloat
+    /// The number's size, where the dial says it itself.
+    let number: CGFloat?
 
     var body: some View {
         ZStack {
@@ -429,8 +367,8 @@ private struct ArcDial: View {
         }
         .aspectRatio(1 / Arc.height, contentMode: .fit)
         .overlay(alignment: .bottom) {
-            if let b = battery {
-                Text("\(b.now)").font(.system(size: number, weight: .semibold, design: .rounded)).foregroundStyle(Color.healthBattery).offset(y: number * 0.15)
+            if let b = battery, let number {
+                Text("\(b.now)").font(.system(size: number, weight: .semibold)).foregroundStyle(Color.healthBattery).offset(y: number * 0.15)
             }
         }
         .accessibilityHidden(true)
@@ -456,7 +394,7 @@ private struct Stat: Identifiable {
     init(_ name: String, _ value: String, _ note: String? = nil, spoken: String? = nil) { self.name = name; self.value = value; self.note = note; self.spoken = spoken }
 }
 
-/// Numbers two to a row, the name in the page's colour. One to a row at the largest text sizes.
+/// Numbers two to a row, a tile each, the name in the page's colour. One to a row at the largest text sizes.
 private struct Stats: View {
     let color: Color
     let stats: [Stat?]
@@ -465,49 +403,58 @@ private struct Stats: View {
     var body: some View {
         let shown = stats.compactMap { $0 }
         if !shown.isEmpty {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 16, alignment: .topLeading), count: type.isAccessibilitySize ? 1 : 2), alignment: .leading, spacing: 20) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .topLeading), count: type.isAccessibilitySize ? 1 : 2), alignment: .leading, spacing: 10) {
                 ForEach(shown) { s in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(s.name).font(.subheadline.weight(.semibold)).foregroundStyle(color)
-                        Text(s.value).font(.title3.weight(.semibold))
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(s.name).font(size: 15, weight: .semibold, relativeTo: .subheadline).foregroundStyle(color)
+                        Text(s.value).font(size: 22, weight: .semibold, relativeTo: .title2).tracking(-0.3)
                         if let note = s.note { Text(note).font(.subheadline).foregroundStyle(Color.quietInk) }
                     }
+                    .padding(16).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .background(Color.panel, in: .rect(cornerRadius: 20, style: .continuous))
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(s.name).accessibilityValue([s.spoken ?? s.value, s.note].compactMap { $0 }.joined(separator: ", "))
                 }
             }
-            .padding(.horizontal, 16)
         }
     }
 }
 
-/// The night's four stages, a row each: its length, and a bar of it against the longest. The watch sends how long
-/// each took, not when, so there's no timeline to draw.
-private struct StageRows: View {
+/// The night as one bar, cut into its four stages by how long each took, deepest first. The watch sends how long, not when,
+/// so there's no timeline to draw.
+private struct NightBar: View {
     let stages: DashHealth.Stages
     @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
         let rows: [(name: String, minutes: Int, color: Color)] = [
-            ("Awake", stages.awake, .sleepAwake), ("REM", stages.rem, .sleepREM), ("Light", stages.light, .sleepLight), ("Deep", stages.deep, .sleepDeep)]
-        let longest = CGFloat(max(rows.map(\.minutes).max() ?? 0, 1))
-        Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
-            ForEach(rows, id: \.name) { r in
-                GridRow {
-                    Text(r.name).foregroundStyle(r.color)
-                    Text(hm(r.minutes)).monospacedDigit().gridColumnAlignment(.trailing)
-                    if !type.isAccessibilitySize {
-                        GeometryReader { g in
-                            RoundedRectangle(cornerRadius: 4, style: .continuous).fill(r.color)
-                                .frame(width: r.minutes > 0 ? max(4, g.size.width * CGFloat(r.minutes) / longest) : 0)
-                        }
-                        .frame(height: 14)
+            ("Deep", stages.deep, .sleepDeep), ("Light", stages.light, .sleepLight), ("REM", stages.rem, .sleepREM), ("Awake", stages.awake, .sleepAwake)]
+        let shown = rows.filter { $0.minutes > 0 }
+        let total = CGFloat(max(shown.reduce(0) { $0 + $1.minutes }, 1))
+        VStack(alignment: .leading, spacing: 16) {
+            GeometryReader { g in
+                let room = g.size.width - CGFloat(max(shown.count - 1, 0)) * 3
+                HStack(spacing: 3) {
+                    ForEach(shown, id: \.name) { r in
+                        UnevenRoundedRectangle(topLeadingRadius: r.name == shown.first?.name ? 10 : 3, bottomLeadingRadius: r.name == shown.first?.name ? 10 : 3,
+                                               bottomTrailingRadius: r.name == shown.last?.name ? 10 : 3, topTrailingRadius: r.name == shown.last?.name ? 10 : 3, style: .continuous)
+                            .fill(r.color).frame(width: max(4, room * CGFloat(r.minutes) / total))
                     }
                 }
             }
+            .frame(height: 36).clipped()
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 16, alignment: .leading), count: type.isAccessibilitySize ? 1 : 2), alignment: .leading, spacing: 10) {
+                ForEach(rows, id: \.name) { r in
+                    HStack(spacing: 8) {
+                        Circle().fill(r.color).frame(width: 9, height: 9)
+                        Text(r.name).foregroundStyle(Color.quietInk)
+                        Spacer(minLength: 4)
+                        Text(hm(r.minutes)).fontWeight(.semibold).monospacedDigit()
+                    }
+                    .font(.subheadline)
+                }
+            }
         }
-        .font(.subheadline.weight(.semibold))
-        .lineLimit(1)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Sleep stages")
         .accessibilityValue(rows.map { "\($0.name) \(hmSpoken($0.minutes))" }.joined(separator: ", "))
@@ -534,18 +481,19 @@ private struct DayBars: View {
 
     var body: some View {
         if days.contains(where: { value($0) != nil }) {
-            Part(title) {
-                VStack(alignment: .leading, spacing: 12) {
+            Part("\(title)") {
+                VStack(alignment: .leading, spacing: 14) {
                     let picked = days.first { $0.date == touched }
                     if let line = picked.map({ (day($0.date), value($0).map(format) ?? "No reading") }) ?? resting {
                         VStack(alignment: .leading, spacing: 1) {
-                            Text(line.0).font(.subheadline.weight(.semibold)).foregroundStyle(color)
-                            Text(line.1).font(.headline).monospacedDigit()
+                            Text(line.0).font(size: 15, weight: .semibold, relativeTo: .subheadline).foregroundStyle(color)
+                            Text(line.1).font(size: 22, weight: .semibold, relativeTo: .title2).tracking(-0.3).monospacedDigit()
                         }
                         .accessibilityHidden(true)
                     }
                     chart
                 }
+                .panelBox(18)
             }
         }
     }
@@ -555,16 +503,16 @@ private struct DayBars: View {
         return Chart {
             ForEach(days, id: \.date) { d in
                 if let v = value(d) {
-                    BarMark(x: .value("Day", d.date), yStart: .value("From", v.lowerBound), yEnd: .value("To", v.upperBound), width: .ratio(0.5))
+                    BarMark(x: .value("Day", d.date), yStart: .value("From", v.lowerBound), yEnd: .value("To", v.upperBound), width: .ratio(0.62))
                         .foregroundStyle(color.opacity(d.date == lit ? 1 : 0.4))
-                        .cornerRadius(4)
+                        .cornerRadius(5)
                 }
             }
             if let rule {
                 RuleMark(y: .value(ruleLabel, rule))
                     .foregroundStyle(Color.primary.opacity(0.5))
                     .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                    .annotation(position: .top, alignment: .leading, spacing: 2) { Text(ruleLabel).font(.caption2).foregroundStyle(.secondary) }
+                    .annotation(position: .top, alignment: .leading, spacing: 2) { Text(ruleLabel).font(.caption).foregroundStyle(Color.quietInk) }
             }
         }
         .chartXScale(domain: days.map(\.date))   // every day keeps its slot, read or not
@@ -632,14 +580,15 @@ private struct SyncedLine: View {
                 HStack(spacing: 6) {
                     Circle().fill(Color.otto).frame(width: 7, height: 7)
                     Text(at.map { "Not synced since \(clock($0, weekday: true))" } ?? "Not synced yet")
-                        .font(.footnote.weight(.semibold)).foregroundStyle(Color.ottoInk)
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(Color.ottoInk)
                 }
                 Text("These numbers are from \(day(h.day)). Open Garmin Connect on your phone and the watch catches up.")
-                    .font(.footnote).foregroundStyle(Color.quietInk)
+                    .font(.subheadline).foregroundStyle(Color.quietInk)
             }
             .accessibilityElement(children: .combine)
+            .panelBox()
         } else {
-            Text(at.map { "Watch synced \(clock($0))" } ?? "Not synced yet").font(.footnote).monospacedDigit().foregroundStyle(Color.quietInk)
+            Text(at.map { "Watch synced \(clock($0))" } ?? "Not synced yet").font(.subheadline).monospacedDigit().foregroundStyle(Color.quietInk)
         }
     }
 

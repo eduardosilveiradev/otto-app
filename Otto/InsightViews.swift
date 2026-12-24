@@ -1,4 +1,3 @@
-import Charts
 import SwiftUI
 
 // MARK: - Loops
@@ -7,7 +6,7 @@ import SwiftUI
 struct LoopsScreen: View {
     var body: some View {
         Loaded(path: "loops") { (l: DashLoops, reload) in LoopsList(l: l, reload: reload) }
-            .navigationTitle("Loops").navigationBarTitleDisplayMode(.inline)
+            .pageTitle("Loops")
     }
 }
 
@@ -23,64 +22,75 @@ private struct LoopsList: View {
         List {
             if !l.open.isEmpty {
                 Section {
-                    ForEach(l.open) { row($0, closed: flipped.contains($0.id)) }
-                } header: { Text("Open · \(l.open.count)") }
+                    Lead(summary).openRows(0)
+                }
+                Section {
+                    ForEach(l.open) { row($0, closed: flipped.contains($0.id)) }.openRows(6)
+                }
             }
 
             let p = l.plan
             if !p.close.isEmpty || !p.propose.isEmpty || !p.avoidance.isEmpty {
                 Section {
-                    ForEach(p.close, id: \.id) { c in
-                        plan("checkmark.circle", text[c.id] ?? c.id, "Will close it · \(c.reason)")
+                    ForEach(p.close, id: \.id) { c in plan("checkmark", text[c.id] ?? c.id, "Will close it: \(c.reason)") }.panelRows()
+                    ForEach(p.propose, id: \.id) { c in plan("questionmark", c.text, "Will ask you: \(c.reason)") }.panelRows()
+                    ForEach(p.avoidance, id: \.id) { c in plan("arrow.uturn.right", c.text, c.deferrals == 1 ? "Pushed back once" : "Pushed back \(c.deferrals) times") }.panelRows()
+                } header: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        PartTitle("Overnight tidy-up")
+                        Text("Runs at \(Self.fiveAM). Closes what’s clearly done, asks you about the rest.")
+                            .font(.subheadline).foregroundStyle(Color.quietInk).textCase(nil)
                     }
-                    ForEach(p.propose, id: \.id) { c in plan("questionmark.circle", c.text, "Will ask you · \(c.reason)") }
-                    ForEach(p.avoidance, id: \.id) { c in plan("arrow.uturn.right.circle", c.text, "pushed back \(c.deferrals)×") }
-                } header: { Text("Overnight tidy-up") } footer: {
-                    Text("Runs at \(Self.fiveAM). Closes what’s clearly done, asks you about the rest.")
+                    .partHeader()
                 }
             }
 
             if !l.recent.isEmpty {
-                Section("Closed lately") {
-                    ForEach(l.recent) { row($0, closed: !flipped.contains($0.id)) }
-                }
+                Section {
+                    ForEach(l.recent) { row($0, closed: !flipped.contains($0.id)) }.openRows(6)
+                } header: { PartTitle("Closed lately").partHeader() }
             }
         }
+        .pageList()
         .emptyState(l.open.isEmpty && l.recent.isEmpty && l.plan.close.isEmpty && l.plan.propose.isEmpty && l.plan.avoidance.isEmpty,
-                    "Nothing open", systemImage: "checklist", "Things you said you’d do show up here.")
+                    "Nothing open", "Things you said you’d do show up here.")
         .refreshable { await reload() }
     }
 
+    /// "Four open, one overdue."
+    private var summary: String {
+        let open = l.open.filter { !flipped.contains($0.id) }, past = open.count { late($0) }
+        return "\(open.count) open" + (past > 0 ? ", \(past) overdue." : ".")
+    }
+
     private func row(_ r: LoopRow, closed: Bool) -> some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 6) {
             // Its own button beside the link, as in Reminders: the circle closes the loop, the words open it.
             Button { flip(r.id, done: !closed) } label: {
-                Image(systemName: closed ? "checkmark.circle.fill" : "circle")   // Reminders' mark, bare
-                    .font(.title3.weight(.light)).foregroundStyle(.secondary)
-                    .frame(minWidth: 44, minHeight: 44).contentShape(.rect)
+                LoopMark(closed: closed).frame(minWidth: 44, minHeight: 44).contentShape(.rect)
             }
             .buttonStyle(.press)
-            .padding(.leading, -9).padding(.vertical, -8)   // the mark stays on the list's edge, the target goes round it
+            .padding(.leading, -11).padding(.vertical, -6)   // the mark stays on the page's edge, the target goes round it
             .accessibilityLabel(closed ? "Reopen" : "Done")
             .accessibilityValue(r.text)
             NavigationLink { LoopPage(text: r.text, meta: meta(r), closed: closed) { await set(r.id, done: $0) } } label: {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(r.text).lineLimit(3).strikethrough(closed).foregroundStyle(closed ? .secondary : .primary)
+                    Text(r.text).lineLimit(3).strikethrough(closed).foregroundStyle(closed ? Color.quietInk : .primary)
                     let m = meta(r)
                     // Only the date goes red when it's passed, as in Reminders; the rest stays secondary.
-                    let due = late(r) ? r.due.map { "was due \(day($0))" } : nil
+                    let due = late(r) ? r.due.map { "Was due \(day($0))" } : nil
                     if let due, m.hasPrefix(due) {
-                        Text("\(Text(due).foregroundStyle(Color.redInk))\(Text(String(m.dropFirst(due.count))).foregroundStyle(.secondary))")
-                            .font(.footnote).lineLimit(2)
+                        Text("\(Text(due).foregroundStyle(Color.redInk))\(Text(String(m.dropFirst(due.count))).foregroundStyle(Color.quietInk))")
+                            .font(.subheadline).lineLimit(2)
                     } else if !m.isEmpty {
-                        Text(m).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                        Text(m).font(.subheadline).foregroundStyle(Color.quietInk).lineLimit(2)
                     }
                     if store.loopMissed == r.id { Text(OttoStore.loopMissedLine).font(.footnote).foregroundStyle(Color.redInk) }
                 }
             }
         }
         .swipeActions {
-            Button(closed ? "Reopen" : "Done") { flip(r.id, done: !closed) }.tint(closed ? .gray : .blue)
+            Button(closed ? "Reopen" : "Done") { flip(r.id, done: !closed) }.tint(closed ? .gray : .green)
         }
     }
 
@@ -98,18 +108,20 @@ private struct LoopsList: View {
     private func meta(_ r: LoopRow) -> String {
         var bits: [String] = []
         if let due = r.due { bits.append("\(late(r) ? "was due" : "due") \(day(due))") }
-        if let n = r.deferrals?.count, n > 0 { bits.append("pushed back \(n)×") }
+        if let n = r.deferrals?.count, n > 0 { bits.append("pushed back \(n == 1 ? "once" : "\(n) times")") }
         if let why = r.closedReason { bits.append(why) } else if let at = r.closedAt { bits.append("closed \(ago(at))") }
-        if r.status == nil || r.status == "open" { bits.append("opened \(ago(r.createdAt))") }
-        return bits.joined(separator: " · ")
+        // One thing about it is enough on a row: when it was opened, only where there's nothing else to say.
+        if bits.isEmpty, r.status == nil || r.status == "open" { bits.append("opened \(ago(r.createdAt))") }
+        let line = bits.joined(separator: ", ")
+        return line.prefix(1).uppercased() + line.dropFirst()
     }
 
     private func plan(_ symbol: String, _ title: String, _ sub: String) -> some View {
         HStack(spacing: 12) {
-            RowIcon(symbol: symbol)
+            GlyphTile(symbol: symbol)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).lineLimit(2)
-                Text(sub).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                Text(sub).font(.subheadline).foregroundStyle(Color.quietInk).lineLimit(3)
             }
         }
     }
@@ -139,22 +151,23 @@ private struct LoopPage: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                Text(text).textSelection(.enabled)
-                Text(meta).font(.footnote).foregroundStyle(.secondary)
-                if missed { Text(OttoStore.loopMissedLine).font(.footnote).foregroundStyle(Color.redInk) }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading).padding()
+        PageScroll(spacing: 14) {
+            LoopMark(closed: closed).padding(.top, 8)
+            Text(text).font(size: 26, weight: .semibold, relativeTo: .title).tracking(-0.4).textSelection(.enabled)
+            if !meta.isEmpty { Text(meta).font(size: 17, relativeTo: .body).foregroundStyle(Color.quietInk) }
+            if missed { Text(OttoStore.loopMissedLine).font(.subheadline).foregroundStyle(Color.redInk) }
         }
         .navigationTitle(closed ? "Closed loop" : "Open loop").navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            Button(closed ? "Reopen" : "Done") {
+        .safeAreaBar(edge: .bottom) {
+            let flip = Button {
                 let to = !closed
                 closed = to
                 missed = false
                 Task { if !(await set(to)) { closed = !to; missed = true } }
-            }
+            } label: { Text(closed ? "Reopen" : "Done").font(.headline).frame(maxWidth: .infinity) }
+                .controlSize(.large)
+            Group { if closed { flip.quietButton() } else { flip.mainButton() } }
+                .padding(.horizontal, 16).padding(.vertical, 10)
         }
     }
 }
@@ -181,7 +194,7 @@ struct MoneyScreen: View {
         Loaded(path: "money", query: query) { (m: DashMoney, reload) in
             MoneyList(m: m, reload: reload, month: $month, currency: $currency, category: $category)
         }
-        .navigationTitle("Money").navigationBarTitleDisplayMode(.inline)
+        .pageTitle("Money")
     }
 }
 
@@ -197,95 +210,51 @@ private struct MoneyList: View {
     var body: some View {
         // byCategory is in the requested currency, else the most used one.
         let cur = currency ?? m.byCurrency.first?.currency ?? "EUR"
-        let top = m.byCategory.map(\.total).max() ?? 0
-        List {
-            Section {
+        PageScroll {
+            VStack(alignment: .leading, spacing: 18) {
+                HStack(spacing: 8) {
+                    Menu {
+                        Button("All months") { month = nil }
+                        ForEach(m.byMonth.map(\.month).sorted(by: >), id: \.self) { mo in Button(monthName(mo)) { month = mo } }
+                    } label: { MenuCapsule(text: month.map(monthName) ?? String(localized: "All months")) }
+                    Menu {
+                        ForEach(m.byCurrency, id: \.self) { c in Button("\(c.currency), \(c.count) charges") { currency = c.currency } }
+                    } label: { MenuCapsule(text: cur) }
+                    if let category { Chip(text: Self.cased(category), on: true) { self.category = nil }.accessibilityHint("Shows every category") }
+                }
                 VStack(alignment: .leading, spacing: 4) {
                     Text(money(m.byCurrency.first { $0.currency == cur }?.total ?? 0, cur))
-                        .font(size: 40, weight: .semibold, relativeTo: .largeTitle)   // proportional: a tabular 1 leaves a gap at this size
+                        .font(size: 56, weight: .semibold, relativeTo: .largeTitle).tracking(-1.8)   // proportional: a tabular 1 leaves a gap at this size
                         .lineLimit(1).minimumScaleFactor(0.5).allowsTightening(true)
-                    Text("\(month.map(monthName) ?? "All time")\(category.map { " · \($0)" } ?? "")")
-                        .font(.subheadline).foregroundStyle(Color.quietInk)
                     let others = m.byCurrency.filter { $0.currency != cur }
                     if !others.isEmpty {
-                        Text("plus " + others.map { money($0.total, $0.currency) }.joined(separator: ", "))
-                            .font(.footnote).foregroundStyle(Color.quietInk)
+                        Text("Plus " + others.map { money($0.total, $0.currency) }.joined(separator: ", "))
+                            .font(size: 17, relativeTo: .body).foregroundStyle(Color.quietInk)
                     }
                     if let r = rates, m.byCurrency.count > 1, m.byCurrency.first?.currency == r.base,
                        let all = ECB.combined(m.byCurrency, in: r) {
                         let on = dashDate(r.date)?.formatted(.dateTime.day().month(.abbreviated)) ?? r.date
-                        Text("≈ \(money(all, r.base)) total · ECB \(on)")
-                            .font(.footnote).foregroundStyle(Color.quietInk)
+                        Text("About \(money(all, r.base)) total, using ECB rates from \(on)")
+                            .font(.subheadline).foregroundStyle(Color.quietInk)
                             .accessibilityLabel("About \(money(all, r.base)) in all, at European Central Bank rates of \(on)")
                     }
                 }
-                .padding(.vertical, 4)
-                HStack {
-                    // A word and the up-down chevron, as the approval sheet draws its menu.
-                    Menu {
-                        Button("All months") { month = nil }
-                        ForEach(m.byMonth.map(\.month).sorted(by: >), id: \.self) { mo in Button(monthName(mo)) { month = mo } }
-                    } label: { menuLabel(month.map(monthName) ?? String(localized: "All months")) }
-                    Spacer()
-                    Menu {
-                        ForEach(m.byCurrency, id: \.self) { c in Button("\(c.currency) · \(c.count)") { currency = c.currency } }
-                    } label: { menuLabel(cur) }
-                }
-                .tint(Color.actionInk)
-            }
-
-            let series = m.byMonth.compactMap { mo in mo.totals.first { $0.currency == cur }.map { (mo.month, $0.total) } }
-                .sorted { $0.0 < $1.0 }.suffix(12)
-            if series.count > 1 {
-                Section("By month · \(cur)") {
-                    Chart(Array(series), id: \.0) { mo, total in
-                        BarMark(x: .value("Month", String(monthName(mo).prefix(3))), y: .value("Spent", total), width: .fixed(min(28, 135 / CGFloat(series.count))))
-                            .foregroundStyle(month == nil || mo == month ? Color.primary : Color.primary.opacity(0.3))
-                            .cornerRadius(5)
-                    }
-                    .chartXAxis { AxisMarks { AxisValueLabel().font(.caption).foregroundStyle(Color.quietInk) } }   // month names, no vertical rules
-                    .chartYAxis { AxisMarks { AxisGridLine(); AxisValueLabel().font(.caption).foregroundStyle(Color.quietInk) } }
-                    .frame(height: 160)
-                    .padding(.vertical, 6)
-                }
+                let series = m.byMonth.compactMap { mo in mo.totals.first { $0.currency == cur }.map { (month: mo.month, total: $0.total) } }
+                    .sorted { $0.month < $1.month }.suffix(12)
+                if series.count > 1 { months(Array(series), cur) }
             }
 
             if !m.byCategory.isEmpty {
-                Section {
-                    ForEach(m.byCategory, id: \.self) { c in
-                        Button { category = category == c.category ? nil : c.category } label: {
-                            VStack(alignment: .leading, spacing: 8) {
-                                HStack {
-                                    Text(c.category.prefix(1).uppercased() + c.category.dropFirst())   // sentence case, "Eating out"
-                                    if category == c.category { Image(systemName: "checkmark").font(.footnote.weight(.semibold)).foregroundStyle(.primary) }
-                                    Spacer()
-                                    Text(money(c.total, cur)).monospacedDigit().foregroundStyle(Color.quietInk).lineLimit(1).layoutPriority(1)
-                                }
-                                GeometryReader { g in
-                                    Capsule().fill(Color.primary.opacity(category == nil || category == c.category ? 1 : 0.25))
-                                        .frame(width: top > 0 ? max(4, g.size.width * c.total / top) : 4)
-                                }
-                                .background(Color.primary.opacity(0.1), in: .capsule)   // a track: without it the fullest bar reads as a divider
-                                .frame(height: 4)
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .listRowSeparator(.hidden)   // the bars divide the rows: a hairline under each was a second rule
-                    }
-                } header: { Text("By category · \(cur)") } footer: { Text("Tap one to see only its charges.") }
+                Part("Where it went") { categories(cur) }
             }
 
-            Section("Charges · \(m.records.count)") {
-                if m.records.isEmpty { Text("None.").foregroundStyle(.secondary) }
-                ForEach(m.records) { r in
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(r.merchant)
-                            Text([day(r.date), r.category, r.method].compactMap { $0 }.joined(separator: " · "))
-                                .font(.footnote).foregroundStyle(Color.quietInk)
+            if m.records.isEmpty { Text("No charges.").foregroundStyle(Color.quietInk) } else {
+                Part("Charges", count: m.records.count, spacing: 20) {
+                    ForEach(byDay, id: \.day) { group in
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text(group.day).font(.subheadline).foregroundStyle(Color.quietInk)
+                            ForEach(group.rows) { charge($0) }
                         }
-                        Spacer(minLength: 8)
-                        Text(money(r.amount, r.currency)).monospacedDigit().lineLimit(1).layoutPriority(1)
                     }
                 }
             }
@@ -303,11 +272,100 @@ private struct MoneyList: View {
         dashDate(ym + "-01")?.formatted(.dateTime.month(.wide).year()) ?? ym
     }
 
-    private func menuLabel(_ text: String) -> some View {
-        HStack(spacing: 4) {
-            Text(text)
-            Image(systemName: "chevron.up.chevron.down").imageScale(.small).accessibilityHidden(true)
+    private static func cased(_ s: String) -> String { s.prefix(1).uppercased() + s.dropFirst() }   // sentence case, "Eating out"
+
+    /// A bar a month, and the way to pick one: the month you're on wears the ink, and a second tap goes back to all of them.
+    private func months(_ series: [(month: String, total: Double)], _ cur: String) -> some View {
+        let top = series.map(\.total).max() ?? 0
+        return HStack(alignment: .bottom, spacing: 8) {
+            ForEach(series, id: \.month) { s in
+                let on = month == nil || s.month == month
+                Button { month = month == s.month ? nil : s.month } label: {
+                    VStack(spacing: 8) {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous).fill(on ? Color.primary : Color.raised)
+                            .frame(maxWidth: 48)
+                            .frame(height: max(6, top > 0 ? 120 * s.total / top : 6))
+                        Text(monthName(s.month).prefix(3)).font(size: 13, relativeTo: .footnote).foregroundStyle(on ? .primary : Color.quietInk)
+                            .lineLimit(1).minimumScaleFactor(0.7)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 148, alignment: .bottom).contentShape(.rect)
+                }
+                .buttonStyle(.press)
+                .accessibilityLabel(monthName(s.month)).accessibilityValue(money(s.total, cur))
+                .accessibilityAddTraits(month == s.month ? .isSelected : [])
+            }
         }
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)   // twelve months share the width
+        .panelBox()
+        .sensoryFeedback(.selection, trigger: month)
+    }
+
+    /// One bar of the whole, a piece a category, and under it each by name. Greys, largest darkest, in the same order as the
+    /// names, so a piece is found by where it is as well as by its tone.
+    private func categories(_ cur: String) -> some View {
+        let all = m.byCategory.map(\.total).reduce(0, +)
+        func ink(_ i: Int) -> Color { Color.primary.opacity(max(0.14, 0.92 * pow(0.62, Double(i)))) }
+        return VStack(alignment: .leading, spacing: 6) {
+            GeometryReader { g in
+                HStack(spacing: 3) {
+                    ForEach(Array(m.byCategory.enumerated()), id: \.element) { i, c in
+                        RoundedRectangle(cornerRadius: 5, style: .continuous).fill(ink(i))
+                            .frame(width: max(5, (g.size.width - 3 * CGFloat(m.byCategory.count - 1)) * (all > 0 ? c.total / all : 0)))
+                    }
+                }
+                .frame(width: g.size.width, alignment: .leading)
+            }
+            .frame(height: 36).clipShape(.rect(cornerRadius: 12, style: .continuous)).padding(.bottom, 8)
+            .accessibilityHidden(true)
+            ForEach(Array(m.byCategory.enumerated()), id: \.element) { i, c in
+                Button { category = category == c.category ? nil : c.category } label: {
+                    HStack(spacing: 12) {
+                        RoundedRectangle(cornerRadius: 4, style: .continuous).fill(ink(i)).frame(width: 14, height: 14)
+                        Text(Self.cased(c.category))
+                        if category == c.category { Image(systemName: "checkmark").font(.footnote.weight(.semibold)) }
+                        Spacer(minLength: 8)
+                        Text(money(c.total, cur)).monospacedDigit().lineLimit(1).layoutPriority(1)
+                    }
+                    .foregroundStyle(category == nil || category == c.category ? .primary : Color.quietInk)
+                    .frame(minHeight: 44).contentShape(.rect)
+                }
+                .buttonStyle(.press)
+                .accessibilityHint("Shows only its charges")
+                .accessibilityAddTraits(category == c.category ? .isSelected : [])
+            }
+        }
+    }
+
+    private var byDay: [(day: String, rows: [DashMoney.Row])] {
+        var out: [(day: String, rows: [DashMoney.Row])] = []
+        for r in m.records {
+            let d = day(r.date)
+            if out.last?.day == d { out[out.count - 1].rows.append(r) } else { out.append((d, [r])) }
+        }
+        return out
+    }
+
+    private func charge(_ r: DashMoney.Row) -> some View {
+        HStack(spacing: 12) {
+            GlyphTile(symbol: Self.symbol(r.category), size: 40)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(r.merchant)
+                let line = [r.category.map(Self.cased), r.method].compactMap { $0 }.joined(separator: ", ")
+                if !line.isEmpty { Text(line).font(.subheadline).foregroundStyle(Color.quietInk) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Text(money(r.amount, r.currency)).fontWeight(.medium).monospacedDigit().lineLimit(1).layoutPriority(1)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    /// A glyph for what kind of spending it was, by the word in it: the Mac names categories itself, in the owner's words.
+    private static func symbol(_ category: String?) -> String {
+        let c = category?.lowercased() ?? ""
+        let known = [("grocer", "basket"), ("eat", "fork.knife"), ("food", "fork.knife"), ("restaurant", "fork.knife"), ("bill", "bolt"), ("utilit", "bolt"),
+                     ("travel", "airplane"), ("transport", "tram"), ("fuel", "fuelpump"), ("car", "car"), ("home", "house"), ("rent", "house"), ("health", "cross.case"),
+                     ("cloth", "tshirt"), ("shop", "bag"), ("subscription", "arrow.triangle.2.circlepath"), ("entertain", "ticket"), ("school", "book"), ("educat", "book"), ("gift", "gift")]
+        return known.first { c.contains($0.0) }?.1 ?? "creditcard"
     }
 }
 
@@ -320,53 +378,103 @@ struct TripsScreen: View {
             let today = Date.now.formatted(.iso8601.year().month().day())
             let upcoming = t.trips.filter { $0.end >= today }.sorted { $0.start < $1.start }
             let past = t.trips.filter { $0.end < today }.sorted { $0.start > $1.start }
-            List {
-                if upcoming.isEmpty && !past.isEmpty { Section("Coming up") { Text("No trips planned.").foregroundStyle(.secondary) } }
+            PageScroll {
+                if upcoming.isEmpty && !past.isEmpty { Lead("No trips planned.") }
                 ForEach(upcoming) { trip($0, t) }
                 if !past.isEmpty {
-                    Section {
-                        NavigationLink("Past trips · \(past.count)") {
-                            List { ForEach(past) { trip($0, t) } }.navigationTitle("Past trips").navigationBarTitleDisplayMode(.inline)
-                        }
-                    }
+                    NavigationLink {
+                        PageScroll { ForEach(past) { trip($0, t) } }.navigationTitle("Past trips").navigationBarTitleDisplayMode(.inline)
+                    } label: { MoreRow(text: "Past trips", count: past.count) }
+                    .buttonStyle(.press)
                 }
             }
-            .emptyState(t.trips.isEmpty, "No trips", systemImage: "airplane", "Forward a booking confirmation to Otto.")
+            .emptyState(t.trips.isEmpty, "No trips", "Forward a booking confirmation to Otto.")
             .refreshable { await reload() }
         }
-        .navigationTitle("Trips").navigationBarTitleDisplayMode(.inline)
+        .pageTitle("Trips")
     }
 
     private func trip(_ trip: DashTrips.Trip, _ t: DashTrips) -> some View {
-        Section {
-            ForEach(Array(trip.segments.enumerated()), id: \.offset) { _, s in
-                if s.kind == "flight" {
-                    HStack(spacing: 12) {
-                        RowIcon(symbol: "airplane")
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text([s.flight, [s.from, s.to].compactMap { $0 }.joined(separator: " → ")].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
-                            if let d = s.depart { Text("departs \(wallClock(d.local))").font(.footnote).foregroundStyle(.secondary) }
-                            if let a = s.arrive { Text("arrives \(wallClock(a.local))").font(.footnote).foregroundStyle(.secondary) }
-                        }
-                    }
-                } else {
-                    HStack(spacing: 12) {
-                        RowIcon(symbol: "bed.double")
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text([s.name, s.city].compactMap { $0 }.joined(separator: " · "))
-                            if let i = s.checkIn, let o = s.checkOut { Text("\(day(i)) → \(day(o))").font(.footnote).foregroundStyle(.secondary) }
-                        }
-                    }
-                }
-            }
-        } header: {
-            HStack {
-                Text(trip.start == trip.end ? day(trip.start) : "\(day(trip.start)) – \(day(trip.end))")
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Text(trip.start == trip.end ? day(trip.start) : "\(day(trip.start)) to \(day(trip.end))")
+                    .font(size: 20, weight: .semibold, relativeTo: .title3).accessibilityAddTraits(.isHeader)
                 if t.current?.id == trip.id { Pill(text: t.current?.mode == "current" ? "Now" : "Next") }
             }
-        } footer: {
-            if let ps = t.problems[trip.id], !ps.isEmpty { Text(ps.joined(separator: "\n")).foregroundStyle(Color.ottoInk) }
+            .padding(.bottom, 2)
+            ForEach(Array(trip.segments.enumerated()), id: \.offset) { _, s in
+                if s.kind == "flight" { flight(s) } else { stay(s) }
+            }
+            if let ps = t.problems[trip.id], !ps.isEmpty {
+                ForEach(ps, id: \.self) { Text($0).font(.subheadline).foregroundStyle(Color.ottoInk) }
+            }
         }
+    }
+
+    /// A flight as its ticket has it: where from and where to in the airports' own letters, the times under each.
+    private func flight(_ s: DashTrips.Segment) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(alignment: .center, spacing: 14) {
+                Text(s.from ?? "—").font(size: 34, weight: .semibold, relativeTo: .largeTitle).tracking(-0.6)
+                HStack(spacing: 6) {
+                    Capsule().fill(Color.hairline).frame(height: 2)
+                    Image(systemName: "airplane").font(size: 16, weight: .medium, relativeTo: .callout).foregroundStyle(Color.quietInk)
+                    Capsule().fill(Color.hairline).frame(height: 2)
+                }
+                .accessibilityHidden(true)
+                Text(s.to ?? "—").font(size: 34, weight: .semibold, relativeTo: .largeTitle).tracking(-0.6)
+            }
+            .lineLimit(1).minimumScaleFactor(0.6)
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .top) { ends(s) }
+                VStack(alignment: .leading, spacing: 10) { ends(s) }
+            }
+            let name = [s.carrier, s.flight].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
+            if !name.isEmpty { Text(name).font(.subheadline).foregroundStyle(Color.quietInk) }
+        }
+        .panelBox(18)
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder private func ends(_ s: DashTrips.Segment) -> some View {
+        if let d = s.depart { moment("Departs", d.local) }
+        Spacer(minLength: 16)
+        if let a = s.arrive { moment("Arrives", a.local) }
+    }
+
+    private func moment(_ word: LocalizedStringKey, _ local: String) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(word).font(.subheadline).foregroundStyle(Color.quietInk)
+            Text(wallClock(local)).fontWeight(.medium).monospacedDigit()
+        }
+        .fixedSize()
+    }
+
+    private func stay(_ s: DashTrips.Segment) -> some View {
+        HStack(spacing: 14) {
+            GlyphTile(symbol: "bed.double", size: 44)
+            VStack(alignment: .leading, spacing: 2) {
+                Text([s.name, s.city].compactMap { $0 }.joined(separator: ", ")).fontWeight(.medium)
+                if let i = s.checkIn, let o = s.checkOut { Text("\(day(i)) to \(day(o))").font(.subheadline).foregroundStyle(Color.quietInk) }
+            }
+        }
+        .panelBox(14)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// The way to the rest of something: past trips, what's done or paused.
+struct MoreRow: View {
+    let text: LocalizedStringKey
+    let count: Int
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(text)
+            Text(count, format: .number).foregroundStyle(Color.quietInk)
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.right").font(size: 13, weight: .semibold, relativeTo: .footnote).foregroundStyle(Color.faintInk).accessibilityHidden(true)
+        }
+        .foregroundStyle(.primary).panelBox()
     }
 }
 
@@ -376,7 +484,7 @@ struct TripsScreen: View {
 struct PackagesScreen: View {
     var body: some View {
         Loaded(path: "packages") { (p: DashPackages, reload) in PackagesList(p: p, reload: reload) }
-            .navigationTitle("Packages").navigationBarTitleDisplayMode(.inline)
+            .pageTitle("Packages")
     }
 }
 
@@ -393,42 +501,31 @@ struct PackagesList: View {
     var body: some View {
         let active = p.packages.filter { $0.status != "delivered" }
         let delivered = p.packages.filter { $0.status == "delivered" }
-        List {
-            ForEach(active) { pkg in
-                package(pkg, header: pkg.id == active.first?.id ? "On the way · \(active.count)" : nil)
+        PageScroll {
+            if !active.isEmpty {
+                VStack(spacing: 12) { ForEach(active) { package($0) } }
             }
-            ForEach(delivered) { pkg in
-                package(pkg, header: pkg.id == delivered.first?.id ? "Delivered" : nil)
+            if !delivered.isEmpty {
+                Part("Delivered") { ForEach(delivered) { package($0) } }
             }
         }
-        .emptyState(p.packages.isEmpty, "No packages", systemImage: "shippingbox", "Packages show up here as shipping emails arrive.")
+        .emptyState(p.packages.isEmpty, "No packages", "Packages show up here as shipping emails arrive.")
         .refreshable { await reload() }
     }
 
-    private func package(_ pkg: DashPackages.Package, header: String?) -> some View {
-        Section {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(pkg.item ?? pkg.merchant ?? pkg.carrierName).font(.headline).lineLimit(2)
-                if pkg.item != nil, let m = pkg.merchant { Text(m).font(.subheadline).foregroundStyle(.secondary) }
-                StageBar(status: pkg.status, events: pkg.events)
-                HStack {
-                    Text(arrival(pkg)).font(.subheadline.weight(.medium))
-                        .foregroundStyle(pkg.status == "exception" ? Color.redInk : .primary)
-                    Spacer()
-                    Text("Updated \(ago(pkg.updatedAt))").font(.footnote).foregroundStyle(.secondary)
-                }
+    private func package(_ pkg: DashPackages.Package) -> some View {
+        VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(arrival(pkg)).font(size: 24, weight: .semibold, relativeTo: .title2).tracking(-0.4)
+                    .foregroundStyle(pkg.status == "exception" ? Color.redInk : .primary)
+                Text([pkg.item, pkg.merchant].compactMap { $0 }.isEmpty ? pkg.carrierName : [pkg.item, pkg.merchant].compactMap { $0 }.joined(separator: ", "))
+                    .foregroundStyle(Color.quietInk).lineLimit(2)
             }
-            .padding(.vertical, 4)
-            .swipeActions {
-                if canWrite && pkg.status != "delivered" {
-                    Button("Mark delivered") { Task { await markDelivered(pkg.id) } }.tint(.green)
-                }
-            }
-
+            StageBar(status: pkg.status, events: pkg.events)
+            // Only a row with somewhere to go is a button.
             Group {
-                // Only a row with somewhere to go is a button.
                 if let u = pkg.trackingUrl.flatMap(URL.init(string:)) {
-                    Button { openURL(u) } label: { carrierRow(pkg, link: true) }.buttonStyle(.plain)
+                    Button { openURL(u) } label: { carrierRow(pkg, link: true) }.buttonStyle(.press)
                 } else {
                     carrierRow(pkg, link: false)
                 }
@@ -438,35 +535,45 @@ struct PackagesList: View {
                     Button("Copy Tracking Number", systemImage: "doc.on.doc") { UIPasteboard.general.string = t }
                 }
             }
-
             if !pkg.events.isEmpty {
-                DisclosureGroup("Updates · \(pkg.events.count)") {
-                    ForEach(pkg.events.sorted { (dashDate($0.at) ?? .distantPast) > (dashDate($1.at) ?? .distantPast) }, id: \.self) { e in
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(e.text).foregroundStyle(e.status == "exception" ? Color.redInk : .primary)
-                            Text(dashDate(e.at)?.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).hour().minute()) ?? e.at)
-                                .font(.footnote).foregroundStyle(.secondary)
+                DisclosureGroup {
+                    VStack(alignment: .leading, spacing: 12) {
+                        ForEach(pkg.events.sorted { (dashDate($0.at) ?? .distantPast) > (dashDate($1.at) ?? .distantPast) }, id: \.self) { e in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(e.text).foregroundStyle(e.status == "exception" ? Color.redInk : .primary)
+                                Text(dashDate(e.at)?.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).hour().minute()) ?? e.at)
+                                    .font(.subheadline).foregroundStyle(Color.quietInk)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
-                }
+                    .padding(.top, 12)
+                } label: { Text(pkg.events.count == 1 ? "1 update" : "\(pkg.events.count) updates").foregroundStyle(.primary) }
+                .tint(Color.faintInk)
             }
-        } header: { if let header { Text(header) } }
+            if canWrite && pkg.status != "delivered" {
+                Button { Task { await markDelivered(pkg.id) } } label: { Text("Mark delivered").font(.headline).frame(maxWidth: .infinity) }
+                    .quietButton().controlSize(.large)
+            }
+        }
+        .panelBox(18)
+    }
+
+    private func carrierRow(_ pkg: DashPackages.Package, link: Bool) -> some View {
+        HStack(spacing: 12) {
+            GlyphTile(symbol: "shippingbox", size: 40)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(pkg.carrierName).foregroundStyle(.primary)
+                Text(pkg.tracking ?? "Updated \(ago(pkg.updatedAt))").font(.subheadline).foregroundStyle(Color.quietInk).lineLimit(1).truncationMode(.middle)
+            }
+            Spacer(minLength: 8)
+            if link { Image(systemName: "arrow.up.right").font(.footnote.weight(.semibold)).foregroundStyle(Color.faintInk).accessibilityHidden(true) }
+        }
+        .contentShape(.rect)
+        .accessibilityElement(children: .combine)
     }
 
     /// "Arrives Tue 20 Oct", "Arrives 16–20 Oct", "Delivered Mon 19 Oct".
-    private func carrierRow(_ pkg: DashPackages.Package, link: Bool) -> some View {
-        HStack(spacing: 12) {
-            RowIcon(symbol: "shippingbox")
-            VStack(alignment: .leading, spacing: 2) {
-                Text(pkg.carrierName).foregroundStyle(.primary)
-                if let t = pkg.tracking { Text(t).font(.footnote.monospaced()).foregroundStyle(.secondary) }
-            }
-            Spacer()
-            if link { Image(systemName: "arrow.up.right").font(.footnote).foregroundStyle(.tertiary) }
-        }
-        .contentShape(.rect)
-    }
-
     private func arrival(_ pkg: DashPackages.Package) -> String {
         if pkg.status == "delivered" {
             let d = dashDate(pkg.deliveredAt) ?? dashDate(pkg.updatedAt)
@@ -501,11 +608,10 @@ private struct StageBar: View {
         let reached = stages.firstIndex(of: status)
             ?? events.sorted { $0.at > $1.at }.lazy.compactMap { stages.firstIndex(of: $0.status) }.first
             ?? 2
-        // On its way is the text colour: blue is for actions, and this bar is not one.
-        let tint: Color = status == "exception" ? .red : status == "delivered" ? .green : .primary
-        HStack(spacing: 4) {
+        let tint: Color = status == "exception" ? .redInk : status == "delivered" ? .greenInk : .primary
+        HStack(spacing: 5) {
             ForEach(stages.indices, id: \.self) { i in
-                Capsule().fill(i <= reached ? AnyShapeStyle(tint) : AnyShapeStyle(Color(.tertiarySystemFill))).frame(height: 4)
+                Capsule().fill(i <= reached ? tint : Color.raised).frame(height: 8)
             }
         }
         .accessibilityElement()
@@ -513,7 +619,7 @@ private struct StageBar: View {
     }
 }
 
-#Preview("Packages · sample data") {
+#Preview("Packages, sample data") {
     // Sample data for the canvas only.
     let json = """
     {"packages":[

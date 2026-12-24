@@ -108,14 +108,14 @@ extension CodeJob {
         }
     }
 
-    /// When it started or ended, and its pull request: "Started 14 minutes ago · PR #214".
+    /// When it started or ended, and its pull request: "Started 14 minutes ago, PR #214".
     func meta(now date: Date = .now) -> String {
         var parts: [String] = []
         if let end = LiveBackend.date(endedAt), !working, !needsYou { parts.append(messageWhen(end)) }
         else if let start = LiveBackend.date(startedAt) { parts.append(String(localized: "Started \(start.formatted(.relative(presentation: .named)))")) }
         else if state == "queued" { parts.append(String(localized: "Waiting to start")) }
         if let pr { parts.append("PR #\(pr.n)") }
-        return parts.joined(separator: " · ")
+        return parts.joined(separator: ", ")
     }
 }
 
@@ -133,10 +133,18 @@ final class JobStore {
 
 // MARK: - The card under a message
 
-/// Where a job stands, at the right of its card's top line.
+/// Where a job stands, under its title: the state's word, in the colour that says how it's going.
 struct JobStateMark: View {
     let job: CodeJob
     @Environment(\.accessibilityReduceMotion) private var still
+    private var ink: Color {
+        switch job.state {
+        case "failed": .redInk
+        case "review", "done", "merged": .greenInk
+        case "running": .blueInk
+        default: .quietInk
+        }
+    }
     var body: some View {
         Group {
             if job.needsYou { NeedsMark().transition(.opacity) } else {
@@ -147,10 +155,10 @@ struct JobStateMark: View {
                         Image(systemName: "checkmark").font(size: 11, weight: .semibold, relativeTo: .caption)
                             .transition(still ? AnyTransition.opacity : AnyTransition(.symbolEffect(.drawOn)))
                     }
-                    Text(job.stateLabel).font(size: 13, relativeTo: .footnote)
+                    Text(job.stateLabel).font(size: 14, weight: .medium, relativeTo: .subheadline)
                         .contentTransition(.interpolate)
                 }
-                .foregroundStyle(job.state == "failed" ? Color.redInk : Color.secondary)
+                .foregroundStyle(ink)
                 .accessibilityElement(children: .combine)
             }
         }
@@ -173,55 +181,56 @@ struct JobCard: View {
     @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 14) {
             Button { open = true } label: {
-                VStack(alignment: .leading, spacing: 0) {
-                    CardHead(symbol: "apple.terminal", kind: String(localized: "Job")) { JobStateMark(job: job) }
-                    Text(job.title.isEmpty ? String(localized: "Coding job") : job.title)
-                        .font(size: 16, weight: .semibold, relativeTo: .callout).foregroundStyle(.primary)
-                        .multilineTextAlignment(.leading).lineLimit(type.isAccessibilitySize ? nil : 3).padding(.top, 6)
-                    if job.needsYou, let q = job.question?.text, !q.isEmpty {
-                        Text(q).font(size: 15, relativeTo: .subheadline).foregroundStyle(.primary)
-                            .multilineTextAlignment(.leading).lineLimit(type.isAccessibilitySize ? nil : 4).padding(.top, 4)
-                    }
-                    // Its age moves with the clock, like the desktop's.
-                    // A job with no dates and no pull request has no line to show.
-                    if !job.meta().isEmpty {
-                        TimelineView(.periodic(from: .now, by: 30)) { tl in
-                            Text(job.meta(now: tl.date)).font(size: 13, relativeTo: .footnote).foregroundStyle(Color.quietInk)
-                                .lineLimit(2).multilineTextAlignment(.leading)
+                VStack(alignment: .leading, spacing: 10) {
+                    CardHead(symbol: "apple.terminal", title: job.title.isEmpty ? String(localized: "Coding job") : job.title) {
+                        // Where it stands, then its age, which moves with the clock, like the desktop's.
+                        // A job with no dates and no pull request has no line to show.
+                        VStack(alignment: .leading, spacing: 2) {
+                            JobStateMark(job: job)
+                            if !job.meta().isEmpty {
+                                TimelineView(.periodic(from: .now, by: 30)) { tl in
+                                    Text(job.meta(now: tl.date)).font(size: 14, relativeTo: .subheadline).foregroundStyle(Color.quietInk)
+                                        .lineLimit(2).multilineTextAlignment(.leading)
+                                }
+                            }
                         }
-                        // Off the question when there is one, so it doesn't read as the question's last line.
-                        .padding(.top, job.needsYou && !(job.question?.text ?? "").isEmpty ? 6 : 2)
+                        .padding(.top, 2)
+                    }
+                    if job.needsYou, let q = job.question?.text, !q.isEmpty {
+                        Text(q).font(size: 16, relativeTo: .callout).foregroundStyle(.primary)
+                            .multilineTextAlignment(.leading).lineLimit(type.isAccessibilitySize ? nil : 5)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding([.horizontal, .top], 14)
                 .contentShape(.rect)
             }
             .buttonStyle(.press)
             .accessibilityHint("Opens the job")
 
             if job.needsYou, let answers = job.question?.answers, !answers.isEmpty {
-                // The answers it offered, one tap each; anything else is typed in the sheet.
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) { answerButtons(answers) }
-                    VStack(alignment: .leading, spacing: 8) { answerButtons(answers) }
+                // The answers it offered, a row each and one tap; anything else is typed in the sheet.
+                VStack(spacing: 6) {
+                    ForEach(Array(answers.prefix(3).enumerated()), id: \.offset) { _, a in
+                        AnswerRow(text: a) {
+                            answering = true
+                            Task { _ = await store.jobAction(.answer, id: job.id, text: a); answering = false }
+                        }
+                    }
+                    // The card shows three at most; the rest are in the sheet, and the way in says so.
+                    if answers.count > 3 {
+                        Button { open = true } label: {
+                            Text("^[\(answers.count - 3) more answer](inflect: true)").font(size: 15, weight: .medium, relativeTo: .subheadline).foregroundStyle(Color.quietInk)
+                                .frame(maxWidth: .infinity, minHeight: 40)
+                        }
+                        .buttonStyle(.press)
+                    }
                 }
                 .disabled(answering)
-                .padding(.horizontal, 14).padding(.top, 12)
             }
-
-            Divider().padding(.top, 12)
-            Button { open = true } label: {
-                // The card shows three answers at most; the rest are in the sheet, and the way in says so.
-                let more = job.needsYou ? max(0, (job.question?.answers.count ?? 0) - 3) : 0
-                Text(more > 0 ? "Open job · ^[\(more) more answer](inflect: true)" : "Open job").font(size: 15, relativeTo: .subheadline).foregroundStyle(Color.actionInk)
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)
-            }
-            .buttonStyle(.press)
-            .padding(.horizontal, 14)
         }
+        .padding(14)
         .ottoCard()
         .matchedTransitionSource(id: job.id, in: zoom)
         .sheet(isPresented: $open) { JobSheet(id: job.id).environment(store).navigationTransition(.zoom(sourceID: job.id, in: zoom)) }
@@ -229,20 +238,6 @@ struct JobCard: View {
         // `-jobOpen <id>` opens that job's sheet, for screenshots.
         .onAppear { if UserDefaults.standard.string(forKey: "jobOpen") == job.id { open = true } }
         #endif
-    }
-
-    @ViewBuilder private func answerButtons(_ answers: [String]) -> some View {
-        ForEach(Array(answers.prefix(3).enumerated()), id: \.offset) { i, a in
-            let button = Button(a) {
-                answering = true
-                Task { _ = await store.jobAction(.answer, id: job.id, text: a); answering = false }
-            }
-            .font(size: 15, weight: .semibold, relativeTo: .subheadline)
-            // A pill on one line, a rounded box when a long answer wraps.
-            .buttonBorderShape(.roundedRectangle(radius: 18))
-            // The first is what it suggested, so it gets the blue; the others stay beside it.
-            if i == 0 { button.buttonStyle(.borderedProminent) } else { button.quietButton() }
-        }
     }
 }
 
@@ -278,7 +273,7 @@ struct JobSheet: View {
                 ToolbarItem(placement: .topBarTrailing) { Button("Close", systemImage: "xmark") { dismiss() } }
             }
         }
-        .presentationDetents([.medium, .large])
+        .readingSheet()
         .presentationDragIndicator(.visible)
         .sensoryFeedback(.impact(weight: .light), trigger: answered)
         .sensoryFeedback(.error, trigger: refused)
@@ -287,40 +282,37 @@ struct JobSheet: View {
 
     private func content(_ job: CodeJob) -> some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 24) {
+                VStack(alignment: .leading, spacing: 10) {
                     Text(job.title.isEmpty ? String(localized: "Coding job") : job.title)
-                        .font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {   // the pill starts the line when the text beside it wraps
-                        if job.needsYou { NeedsMark().transition(.opacity) } else { Pill(text: job.stateLabel, tint: job.state == "failed" ? .red : .secondary).transition(.opacity) }
-                        TimelineView(.periodic(from: .now, by: 30)) { tl in
-                            Text([job.project, job.meta(now: tl.date)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
-                                .font(.footnote).foregroundStyle(Color.quietInk)
-                        }
+                        .font(size: 26, weight: .semibold, relativeTo: .title).tracking(-0.4).accessibilityAddTraits(.isHeader)
+                        .fixedSize(horizontal: false, vertical: true)
+                    // It moves on while the sheet is open: the mark cross-fades to where it stands now.
+                    JobStateMark(job: job)
+                    TimelineView(.periodic(from: .now, by: 30)) { tl in
+                        let where_ = [job.project, job.meta(now: tl.date)].compactMap { $0 }.filter { !$0.isEmpty }
+                        if !where_.isEmpty { Text(where_.joined(separator: ", ")).font(.subheadline).foregroundStyle(Color.quietInk) }
                     }
-                    // It moves on while the sheet is open: the pill cross-fades to where it stands now.
-                    .animation(.spring(duration: 0.35, bounce: 0), value: job.state)
                 }
 
                 if job.needsYou, let q = job.question { question(job, q) }
 
                 if let now = job.now, !now.isEmpty, job.question?.text != now {
-                    Divider()
                     MarkdownText(text: now).textSelection(.enabled)
                 }
 
                 if let pr = job.pr { pullRequest(job, pr) }
 
-                if !job.steps.isEmpty { steps(job.steps) }
-
-                if let cost = job.cost, !cost.isEmpty { Text(cost).font(.footnote).foregroundStyle(.secondary) }
-
                 if job.working { steer(job) }
 
-                if let failed { Text(failed).font(.footnote).foregroundStyle(Color.redInk).transition(.opacity) }
+                if let failed { Text(failed).font(.subheadline).foregroundStyle(Color.redInk).transition(.opacity) }
+
+                if !job.steps.isEmpty { steps(job.steps) }
+
+                if let cost = job.cost, !cost.isEmpty { Text(cost).font(.footnote).foregroundStyle(Color.quietInk) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 24)
+            .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 24)
         }
         .confirmationDialog(confirming == .merge ? "Merge PR #\(String(job.pr?.n ?? 0))?" : "Stop this job?", isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }), titleVisibility: .visible) {
             if confirming == .merge { Button("Merge pull request") { Task { await act(.merge) } } }
@@ -333,69 +325,66 @@ struct JobSheet: View {
 
     /// What it asked, the answers it offered, and room for your own.
     private func question(_ job: CodeJob, _ q: CodeJob.Question) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(q.text).textSelection(.enabled)
+        VStack(alignment: .leading, spacing: 14) {
+            Text(q.text).font(size: 17, relativeTo: .body).textSelection(.enabled)
             if !q.answers.isEmpty {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) { answers(q.answers) }
-                    VStack(alignment: .leading, spacing: 8) { answers(q.answers) }
+                VStack(spacing: 6) {
+                    ForEach(Array(q.answers.enumerated()), id: \.offset) { _, a in AnswerRow(text: a) { Task { await act(.answer, text: a) } } }
                 }
             }
             field("Your answer", verb: .answer)
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(.tertiarySystemFill), in: .rect(cornerRadius: 16, style: .continuous))
+        .panelBox()
         .disabled(busy != nil)
     }
 
-    @ViewBuilder private func answers(_ answers: [String]) -> some View {
-        ForEach(Array(answers.enumerated()), id: \.offset) { i, a in
-            let button = Button(a) { Task { await act(.answer, text: a) } }.font(.subheadline.weight(.semibold)).buttonBorderShape(.roundedRectangle(radius: 18))
-            if i == 0 { button.buttonStyle(.borderedProminent) } else { button.quietButton() }
+    private func pullRequest(_ job: CodeJob, _ pr: CodeJob.PR) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(verbatim: pr.title ?? "Pull request \(pr.n)").font(size: 17, weight: .semibold, relativeTo: .headline)
+                // The size of it in the colours a diff has, each number with its sign, so neither rests on colour alone.
+                HStack(spacing: 10) {
+                    if pr.title != nil { Text(verbatim: "#\(pr.n)").foregroundStyle(Color.quietInk) }
+                    if let add = pr.add { Text(verbatim: "+\(add.formatted())").foregroundStyle(Color.greenInk).accessibilityLabel("\(add) added") }
+                    if let del = pr.del { Text(verbatim: "\u{2212}\(del.formatted())").foregroundStyle(Color.redInk).accessibilityLabel("\(del) removed") }
+                    if let n = pr.files { Text(n == 1 ? "1 file" : "\(n.formatted()) files").foregroundStyle(Color.quietInk) }
+                }
+                .font(.subheadline).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
+                if let c = pr.checks, !c.isEmpty { Text("Checks \(c)").font(.subheadline).foregroundStyle(Color.quietInk) }
+                if job.conflicts { Text("It has conflicts with \(pr.base ?? "its base branch").").font(.subheadline).foregroundStyle(Color.ottoInk) }
+            }
+            let url = pr.url.flatMap(URL.init(string:))
+            if job.canMerge || job.conflicts || url != nil {
+                ButtonRow { actions(job, url) }.controlSize(.large).disabled(busy != nil)
+            }
         }
+        .panelBox()
     }
 
-    private func pullRequest(_ job: CodeJob, _ pr: CodeJob.PR) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: pr.title.map { "PR #\(pr.n) · \($0)" } ?? "PR #\(pr.n)").font(.subheadline.weight(.semibold))
-                let facts = [pr.add.map { "\($0.formatted()) added" }, pr.del.map { "\($0.formatted()) removed" }, pr.files.map { $0 == 1 ? "1 file" : "\($0.formatted()) files" }, pr.checks.flatMap { $0.isEmpty ? nil : "checks \($0)" }].compactMap { $0 }
-                if !facts.isEmpty { Text(facts.joined(separator: " · ")).font(.footnote).foregroundStyle(Color.quietInk) }
-                if job.conflicts { Text("It has conflicts with \(pr.base ?? "its base branch").").font(.footnote).foregroundStyle(Color.ottoInk) }
-            }
-            HStack(spacing: 8) {
-                if job.canMerge {
-                    Button { confirming = .merge } label: { label("Merge", .merge) }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
-                } else if job.conflicts {
-                    Button { Task { await act(.resolve) } } label: { label("Resolve conflicts", .resolve) }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
-                }
-                if let url = pr.url.flatMap(URL.init(string:)) {
-                    Link(destination: url) { Text("Open on GitHub").font(.subheadline.weight(.semibold)) }.quietButton()
-                }
-            }
-            .disabled(busy != nil)
+    @ViewBuilder private func actions(_ job: CodeJob, _ url: URL?) -> some View {
+        if job.canMerge {
+            Button { confirming = .merge } label: { label("Merge", .merge) }.mainButton()
+        } else if job.conflicts {
+            Button { Task { await act(.resolve) } } label: { label("Resolve conflicts", .resolve) }.mainButton()
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(.tertiarySystemFill), in: .rect(cornerRadius: 16, style: .continuous))
+        if let url { Link(destination: url) { Text("Open").font(.headline).frame(maxWidth: .infinity) }.quietButton().accessibilityLabel("Open on GitHub") }
     }
 
     private func steps(_ steps: [CodeJob.Step]) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("What it did").font(.headline)
+        VStack(alignment: .leading, spacing: 14) {
+            PartTitle("What it did")
             // Newest first, the last twelve: the whole transcript lives on the Mac.
             ForEach(Array(steps.suffix(12).reversed().enumerated()), id: \.offset) { _, s in
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                HStack(alignment: .firstTextBaseline, spacing: 14) {
                     // One column whatever the hour, so "1:43 PM" and "12:25 AM" start their steps at the same place.
                     ZStack(alignment: .leading) {
                         Text(Self.widest, format: .dateTime.hour().minute()).hidden()
                         Text(LiveBackend.date(s.ts).map { $0.formatted(date: .omitted, time: .shortened) } ?? "")
                     }
-                    .font(.caption).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).fixedSize()
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(s.text).font(.subheadline)
-                        if let n = s.note, !n.isEmpty { Text(n).font(.footnote).foregroundStyle(.secondary) }
+                    .font(.subheadline).monospacedDigit().foregroundStyle(Color.quietInk).lineLimit(1).fixedSize()
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(s.text).font(.body)
+                        if let n = s.note, !n.isEmpty { Text(n).font(.subheadline).foregroundStyle(Color.quietInk) }
                     }
                 }
                 .accessibilityElement(children: .combine)
@@ -405,27 +394,28 @@ struct JobSheet: View {
 
     /// While it works: a word for the agent, and the way to stop it.
     private func steer(_ job: CodeJob) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             field("Tell it something", verb: .steer)
             Button(role: .destructive) { confirming = .stop } label: { label("Stop job", .stop) }
-                .quietButton(ink: .redInk)
+                .quietButton(ink: .redInk).controlSize(.large)
         }
         .disabled(busy != nil)
     }
 
     /// One line of text and its send button, for an answer or a steer.
     private func field(_ prompt: LocalizedStringKey, verb: JobVerb) -> some View {
-        HStack(spacing: 8) {
+        // The thread's own bar in small: Send comes in at its end once there's something to send.
+        let empty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return HStack(alignment: .bottom, spacing: 0) {
             TextField(prompt, text: $text, axis: .vertical).lineLimit(1...4)
-                .padding(.horizontal, 14).padding(.vertical, 9)
-                .background(Color(.systemBackground).opacity(0.6), in: .rect(cornerRadius: 20, style: .continuous))
-            Button { Task { await act(verb, text: text) } } label: {
-                Image(systemName: "arrow.up").font(.system(size: 15, weight: .bold)).frame(width: 34, height: 34)
-            }
-            .buttonStyle(.borderedProminent).buttonBorderShape(.circle)
-            .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            .accessibilityLabel(verb == .answer ? "Send answer" : "Send")
+                .padding(.horizontal, 16).padding(.vertical, 13)
+            Button { Task { await act(verb, text: text) } } label: { SendArrow() }
+                .buttonStyle(.press).padding(6)
+                .disabled(empty).opacity(empty ? 0 : 1)
+                .accessibilityLabel(verb == .answer ? "Send answer" : "Send")
         }
+        .background(Color.raised, in: .rect(cornerRadius: 24, style: .continuous))
+        .animation(.easeOut(duration: 0.15), value: empty)
     }
 
     private func label(_ title: LocalizedStringKey, _ verb: JobVerb) -> some View {
@@ -433,7 +423,8 @@ struct JobSheet: View {
             Text(title).opacity(busy == verb ? 0 : 1)
             if busy == verb { ProgressView().controlSize(.small) }
         }
-        .font(.subheadline.weight(.semibold))
+        .font(.headline)
+        .frame(maxWidth: .infinity)
     }
 
     private func act(_ verb: JobVerb, text sent: String? = nil) async {

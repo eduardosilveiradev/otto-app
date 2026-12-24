@@ -77,26 +77,18 @@ struct StudyBubble: View {
             // Re-read: the same set sent twice is two bubbles, and the other one may have moved on.
             if let set { progress = set.progress(); open = true } else { tries += 1 }
         } label: {
-            VStack(alignment: .leading, spacing: 0) {
-                VStack(alignment: .leading, spacing: 0) {
-                    CardHead(symbol: "book", kind: String(localized: "Study set")) {
-                        if let set { Text(hint(set)).font(size: 13, relativeTo: .footnote).lineLimit(1) }
-                    }
-                    Text(set?.title ?? (missing ? "No longer available" : "Study set"))
-                        .font(size: 16, weight: .semibold, relativeTo: .callout).lineLimit(2).multilineTextAlignment(.leading).padding(.top, 6)
-                    if let source = set?.source {
-                        Text(source).font(size: 13, relativeTo: .footnote).foregroundStyle(.secondary).lineLimit(1).padding(.top, 2)
-                    }
+            VStack(alignment: .leading, spacing: 14) {
+                CardHead(symbol: "book", title: set?.title ?? (missing ? String(localized: "No longer available") : String(localized: "Study set")), line: set?.source) {
+                    if let set { Text(hint(set)).font(size: 14, relativeTo: .subheadline).foregroundStyle(Color.quietInk).lineLimit(1) }
                 }
-                .padding([.horizontal, .top], 14)
-                Divider().padding(.top, 12)
                 Group {
                     if failed { Text.couldntLoad }
-                    else { Text("Study").foregroundStyle(set == nil ? AnyShapeStyle(.tertiary) : AnyShapeStyle(Color.actionInk)) }
+                    else { Text("Study").foregroundStyle(set == nil ? Color.faintInk : .primary) }
                 }
-                .font(size: 15, relativeTo: .subheadline)
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).padding(.horizontal, 14)
+                .font(size: 16, weight: .semibold, relativeTo: .callout)
+                .frame(maxWidth: .infinity, minHeight: 44).background(Color.raised, in: .rect(cornerRadius: 14, style: .continuous))
             }
+            .padding(14)
             .ottoCard()
             .contentShape(.rect)
         }
@@ -148,11 +140,12 @@ struct StudyView: View {
             VStack(spacing: 0) {
                 if !set.cards.isEmpty && !set.quiz.isEmpty {
                     Picker("", selection: $progress.mode) { Text("Cards").tag(0); Text("Quiz").tag(1) }
-                        .pickerStyle(.segmented).padding(.horizontal).padding(.bottom, 8)
+                        .pickerStyle(.segmented).controlSize(.large).padding(.horizontal, 16).padding(.bottom, 18)
                 }
                 if progress.mode == 0 && !set.cards.isEmpty { CardsPane(cards: set.cards, run: $progress.cards) }
                 else { QuizPane(quiz: set.quiz, run: $progress.quiz) }
             }
+            .background(Color.ground)
             .navigationTitle(set.title).navigationBarTitleDisplayMode(.inline)
             #if DEBUG
             .onAppear {
@@ -180,6 +173,7 @@ struct StudyView: View {
                 }
             }
         }
+        .tint(.primary)
         // Saved on every change, so a swipe down or the app being killed loses nothing.
         .onChange(of: progress) { set.save(progress) }
     }
@@ -231,15 +225,19 @@ private struct CardsPane: View {
     var body: some View {
         let queue = run.queue ?? Array(cards.indices)
         VStack(spacing: 20) {
-            Text("\(run.known.count) of \(cards.count) known").font(.footnote).foregroundStyle(.secondary).monospacedDigit()
-                .contentTransition(still ? .opacity : .numericText(value: Double(run.known.count)))
+            VStack(alignment: .leading, spacing: 10) {
+                Segments(on: run.known.count, of: cards.count)
+                Text("\(run.known.count) of \(cards.count) known").font(.subheadline).foregroundStyle(Color.quietInk).monospacedDigit()
+                    .contentTransition(still ? .opacity : .numericText(value: Double(run.known.count)))
+            }
+            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16)
             if let i = queue.first {
                 let c = cards[i]
                 Text(run.flipped ? c.back : c.front)
-                    .font(size: run.flipped ? 20 : 26, weight: run.flipped ? .regular : .semibold, relativeTo: .title2)
-                    .multilineTextAlignment(.center).padding(24)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: 24, style: .continuous))
+                    .font(size: run.flipped ? 24 : 32, weight: run.flipped ? .regular : .semibold, relativeTo: .title).tracking(-0.4)
+                    .minimumScaleFactor(0.6).multilineTextAlignment(.leading).padding(28)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                    .background(Color.card, in: .rect(cornerRadius: 32, style: .continuous))
                     .rotation3DEffect(.degrees(run.flipped && !still ? 180 : 0), axis: (0, 1, 0)).scaleEffect(x: run.flipped && !still ? -1 : 1)
                     .contentShape(.rect)
                     .onTapGesture { withAnimation(still ? .easeInOut(duration: 0.2) : .snappy) { run.flipped.toggle() } }
@@ -249,7 +247,16 @@ private struct CardsPane: View {
                     .accessibilityAddTraits(.isButton)
                     .accessibilityHint(run.flipped ? "Shows the question" : "Shows the answer")
                     .accessibilityAction { run.flipped.toggle() }
-                    .padding(.horizontal)
+                    // What's left of the pile, under it: two at most.
+                    .background(alignment: .bottom) {
+                        ZStack {
+                            ForEach(1..<max(1, min(queue.count, 3)), id: \.self) { k in
+                                RoundedRectangle(cornerRadius: 32, style: .continuous).fill(Color.card.opacity(1 - Double(k) * 0.35))
+                                    .padding(.horizontal, CGFloat(k) * 14).offset(y: CGFloat(k) * 10)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 16).padding(.bottom, 24)
                     // The next card comes in from the right and the one done with goes left, like a pile being
                     // worked through; under Reduce Motion they cross-fade.
                     .id(queue.count * 1000 + i)
@@ -259,11 +266,11 @@ private struct CardsPane: View {
                     HStack(spacing: 12) {
                         Button { next(queue, knew: false) } label: { Text("Again").frame(maxWidth: .infinity) }.quietButton()
                         Button { next(queue, knew: true) } label: { Text("Knew it").frame(maxWidth: .infinity) }
-                            .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+                            .mainButton()
                     }
-                    .font(.headline).controlSize(.large).padding(.horizontal)
+                    .font(.headline).controlSize(.large).padding(.horizontal, 16)
                 } else {
-                    Text("Tap to flip").font(.subheadline).foregroundStyle(.secondary).frame(height: 50)
+                    Text("Tap to flip").foregroundStyle(Color.quietInk).frame(height: 50)
                 }
             } else {
                 // The check bounces once as the pile runs out.
@@ -271,7 +278,7 @@ private struct CardsPane: View {
                     Label("All known", systemImage: "checkmark.circle").symbolEffect(.bounce, value: finished)
                 } description: { Text(run.missed.isEmpty ? "First try." : "\(run.missed.count) took more than one go.") }
                 .onAppear { finished += 1 }
-                Button("Start over") { run = CardsRun() }
+                Button("Start over") { run = CardsRun() }.font(.headline).quietButton().controlSize(.large)
             }
         }
         .padding(.bottom)
@@ -317,7 +324,7 @@ private struct QuizPane: View {
                 .transition(still ? .opacity : .asymmetric(insertion: .offset(x: 40).combined(with: .opacity),
                                                           removal: .offset(x: -40).combined(with: .opacity)))
             }
-            .padding()
+            .padding(.horizontal, 16).padding(.vertical, 8)
         }
         .symbolEffectsRemoved(still)
         // On the pane, which is there before any answer: on the Next button, which comes with the answer, it never fired.
@@ -329,13 +336,19 @@ private struct QuizPane: View {
 
     private func question(_ at: Int) -> some View {
         let q = quiz[at], picked = run.answered[at]
-        return VStack(alignment: .leading, spacing: 14) {
-            Text("\(at + 1) of \(quiz.count)").font(.footnote).foregroundStyle(.secondary).monospacedDigit()
-            Text(q.q).font(size: 22, weight: .semibold, relativeTo: .title2)
+        return VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 10) {
+                Segments(on: at + (picked == nil ? 0 : 1), of: quiz.count)
+                Text("\(at + 1) of \(quiz.count)").font(.subheadline).foregroundStyle(Color.quietInk).monospacedDigit()
+            }
+            Text(q.q).font(size: 28, weight: .semibold, relativeTo: .title).tracking(-0.4).padding(.top, 14).padding(.bottom, 14)
             ForEach(q.options.indices, id: \.self) { o in
                 Button { if picked == nil { withAnimation(.snappy) { run.answered[at] = o } } } label: {
-                    HStack {
-                        Text(q.options[o])
+                    HStack(spacing: 14) {
+                        // Its letter, so an answer can be said as well as tapped.
+                        Text(String(UnicodeScalar(UInt8(65 + o % 26)))).font(size: 15, weight: .semibold, relativeTo: .subheadline)
+                            .frame(width: 32, height: 32).background(Color.raised, in: .rect(cornerRadius: 10, style: .continuous)).accessibilityHidden(true)
+                        Text(q.options[o]).font(size: 17, weight: .medium, relativeTo: .body).multilineTextAlignment(.leading)
                         Spacer(minLength: 8)
                         // The right one's check draws itself in; the wrong pick gets a cross (and a shake, below).
                         if picked != nil, o == q.answer {
@@ -346,8 +359,9 @@ private struct QuizPane: View {
                                 .transition(still ? AnyTransition.opacity : AnyTransition(.symbolEffect(.drawOn)))
                         }
                     }
-                    .padding(.horizontal, 16).padding(.vertical, 13)
-                    .background(fill(o, q, picked), in: .rect(cornerRadius: 16, style: .continuous))
+                    .foregroundStyle(.primary)
+                    .padding(.leading, 12).padding(.trailing, 16).frame(minHeight: 60)
+                    .background(fill(o, q, picked), in: .rect(cornerRadius: 20, style: .continuous))
                     .contentShape(.rect)
                 }
                 .buttonStyle(.press)
@@ -367,12 +381,12 @@ private struct QuizPane: View {
                 .rise(o)
             }
             if let picked {
-                if let why = q.why { Text(why).font(.callout).foregroundStyle(.secondary).rise(0) }
+                if let why = q.why { Text(why).foregroundStyle(Color.quietInk).padding(.top, 6).rise(0) }
                 Button { withAnimation(.snappy) { run.at += 1 } } label: {
                     Text(at + 1 < quiz.count ? "Next" : "See score").font(.headline).frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).controlSize(.large)
-                .padding(.top, 6)
+                .mainButton().controlSize(.large)
+                .padding(.top, 10)
                 .rise(1)
             }
         }
@@ -388,13 +402,28 @@ private struct QuizPane: View {
                     .symbolEffect(.bounce, value: finished)
             } description: { Text("Done sends the result to Otto.") }
             .onAppear { finished += 1 }
-            Button("Try again") { withAnimation(.snappy) { run = QuizRun() } }.frame(maxWidth: .infinity)
+            Button("Try again") { withAnimation(.snappy) { run = QuizRun() } }.font(.headline).quietButton().controlSize(.large).frame(maxWidth: .infinity)
         }
     }
 
     private func fill(_ o: Int, _ q: StudySet.Question, _ picked: Int?) -> Color {
-        guard let picked else { return Color(.secondarySystemBackground) }
+        guard let picked else { return Color.panel }
         if o == q.answer { return .greenTint }
-        return o == picked ? .redTint : Color(.secondarySystemBackground)
+        return o == picked ? .redTint : Color.panel
+    }
+}
+
+/// How far along: a segment for each, the ones behind you filled, each taking its colour a beat after the one before it.
+struct Segments: View {
+    let on: Int, of: Int
+    @Environment(\.accessibilityReduceMotion) private var still
+    var body: some View {
+        HStack(spacing: of > 24 ? 2 : 4) {
+            ForEach(0..<max(of, 1), id: \.self) { i in
+                Capsule().fill(i < on ? Color.primary : .raised).frame(height: 6)
+                    .animation(still ? nil : .spring(duration: 0.3, bounce: 0).delay(Double(max(0, i - on + 1)) * 0.04), value: on)
+            }
+        }
+        .accessibilityHidden(true)
     }
 }

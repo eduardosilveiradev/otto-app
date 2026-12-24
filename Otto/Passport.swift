@@ -41,14 +41,18 @@ struct PassportScreen: View {
     var body: some View {
         ScrollView {
             if let stamps {
-                VStack(alignment: .leading, spacing: 18) {
-                    Text(summary(stamps))
-                        .font(.footnote.weight(.medium)).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 24) {
                     if stamps.isEmpty {
-                        Text("No stamps yet. Forward Otto a booking, or tell it about a place you’ve been, and the first one lands here.")
-                            .foregroundStyle(.secondary)
+                        Lead("No stamps yet. Forward Otto a booking, or tell it about a place you’ve been, and the first one lands here.")
+                    } else {
+                        // What the book adds up to, as large as a stamp.
+                        HStack(alignment: .top, spacing: 32) {
+                            total(stamps.count, stamps.count == 1 ? "city" : "cities")
+                            let countries = Set(stamps.compactMap(\.country)).count
+                            total(countries, countries == 1 ? "country" : "countries")
+                        }
                     }
-                    LazyVGrid(columns: columns, spacing: 8) {
+                    LazyVGrid(columns: columns, spacing: 16) {
                         ForEach(Array(stamps.enumerated()), id: \.element.id) { i, s in
                             Button { open = s } label: { InkStamp(stamp: s, index: i) }
                                 .buttonStyle(.press)
@@ -56,22 +60,25 @@ struct PassportScreen: View {
                         }
                     }
                 }
-                .padding(16)
+                .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 32)
             } else {
                 ProgressView().padding(.top, 80)
             }
         }
         .background(PaperBackground())
-        .navigationTitle("Passport")
-        .navigationBarTitleDisplayMode(.inline)
+        .scrollEdgeEffectStyle(.soft, for: .top)
+        .pageTitle("Passport")
         .task { stamps = await store.backend.stamps()?.stamps ?? stamps ?? [] }
         .refreshable { if let s = await store.backend.stamps()?.stamps { stamps = s } }
         .sheet(item: $open) { StampDetail(stamp: $0) }
     }
 
-    private func summary(_ s: [TravelStamp]) -> String {
-        let countries = Set(s.compactMap(\.country)).count
-        return "\(s.count) \(s.count == 1 ? "city" : "cities") · \(countries) \(countries == 1 ? "country" : "countries")"
+    private func total(_ n: Int, _ what: String) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(n, format: .number).font(size: 48, weight: .semibold, relativeTo: .largeTitle).tracking(-1.4)
+            Text(what).font(size: 17, relativeTo: .body).foregroundStyle(Color.quietInk)
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -92,7 +99,7 @@ private struct PaperBackground: View {
                 y += 14
             }
         }
-        .background(Color(.systemGroupedBackground))
+        .background(Color.ground)
         .ignoresSafeArea()
     }
 }
@@ -199,33 +206,31 @@ private struct StampDetail: View {
 
     var body: some View {
         NavigationStack {
-            List {
-                Section {
-                    InkStamp(stamp: stamp, index: 0)
-                        .frame(maxWidth: 200)
-                        .frame(maxWidth: .infinity)
-                        .listRowBackground(Color.clear)
-                    LabeledContent("First visit", value: InkStamp.date(stamp.first).capitalized)
-                    if stamp.visits > 1 { LabeledContent("Latest", value: InkStamp.date(stamp.last).capitalized) }
-                    LabeledContent("Visits", value: "\(stamp.visits)")
+            PageScroll(spacing: 28) {
+                InkStamp(stamp: stamp, index: 0).frame(maxWidth: 200).frame(maxWidth: .infinity)
+                VStack(alignment: .leading, spacing: 12) {
+                    Fact("First visit", InkStamp.date(stamp.first).capitalized)
+                    if stamp.visits > 1 { Fact("Latest", InkStamp.date(stamp.last).capitalized) }
+                    Fact("Visits", "\(stamp.visits)")
                 }
-                Section("Saved here") {
+                .panelBox(18)
+                Part("Saved here") {
                     if stamp.places.isEmpty {
-                        Text("Nothing saved here yet. Tell Otto about a place and it shows up on this stamp.")
-                            .foregroundStyle(.secondary)
+                        Text("Nothing saved here yet. Tell Otto about a place and it shows up on this stamp.").foregroundStyle(Color.quietInk)
                     }
                     ForEach(stamp.places, id: \.self) { p in
-                        VStack(alignment: .leading, spacing: 3) {
-                            HStack(spacing: 6) {
-                                Text(p.name).font(.body.weight(.semibold))
-                                if p.status == "loved" { Image(systemName: "heart.fill").font(.caption).foregroundStyle(.pink) }
-                                if p.status == "avoid" { Image(systemName: "hand.thumbsdown.fill").font(.caption).foregroundStyle(.secondary) }
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                Text(p.name).font(size: 17, weight: .semibold, relativeTo: .headline).frame(maxWidth: .infinity, alignment: .leading)
+                                if p.status == "loved" { Image(systemName: "heart.fill").foregroundStyle(Color.redInk).accessibilityLabel("Loved") }
+                                if p.status == "avoid" { Image(systemName: "hand.thumbsdown.fill").foregroundStyle(Color.quietInk).accessibilityLabel("Avoid") }
                             }
-                            if let n = p.note { Text(n).font(.subheadline) }
-                            Text([p.kind, p.status == "want" ? "want to go" : nil, p.recommendedBy.map { "from \($0)" }].compactMap { $0 }.joined(separator: " · "))
-                                .font(.caption).foregroundStyle(.secondary)
+                            if let n = p.note { Text(n) }
+                            Text([p.kind, p.status == "want" ? "want to go" : nil, p.recommendedBy.map { "from \($0)" }].compactMap { $0 }.joined(separator: ", ").capitalizedFirst)
+                                .font(.subheadline).foregroundStyle(Color.quietInk)
                         }
-                        .padding(.vertical, 2)
+                        .accessibilityElement(children: .combine)
+                        .panelBox()
                     }
                 }
             }
@@ -233,6 +238,6 @@ private struct StampDetail: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
-        .presentationDetents([.medium, .large])
+        .readingSheet()
     }
 }

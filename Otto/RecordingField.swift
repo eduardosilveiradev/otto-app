@@ -1,7 +1,6 @@
 import SwiftUI
-import ThinkingOrbsKit
 
-/// The message field while a voice note records: the orb, the time and Send, on one row, and above it what's being said,
+/// The message field while a voice note records: the time, the sound of it and Send, on one row, and above it what's being said,
 /// from the first word on. The row is faint for the moment the microphone takes to open, and solid once it hears.
 struct RecordingField: View {
     let recorder: VoiceRecorder
@@ -11,60 +10,93 @@ struct RecordingField: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let words = recorder.words { SpokenWordsView(words: words, resized: resized) }
-            HStack(spacing: 8) {
+            HStack(spacing: 12) {
                 Group {
-                    ThinkingOrb(state: .listening, size: .px20)
                     clock
+                    wave
                 }
                 .accessibilityHidden(!recorder.open)
                 Spacer(minLength: 0)
                 Button(action: send) { SendArrow() }
                     .buttonStyle(.press)
-                    .padding(4)
+                    .padding(SendArrow.margin)
                     .accessibilityLabel("Send voice message")
             }
-            .padding(.leading, 14)
-            .frame(minHeight: 40)
+            .padding(.leading, 4)
+            .frame(minHeight: ComposerUI.bar)
             .opacity(recorder.open ? 1 : 0.4)
             .animation(.easeOut(duration: 0.15), value: recorder.open)
         }
-        .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
-        // Grey words over the glow at its brightest were under 3:1: behind them the field is nearly plain.
-        .background { Color(.secondarySystemBackground).opacity(recorder.words?.begun == true ? 0.75 : 0) }
+        .frame(maxWidth: .infinity, minHeight: ComposerUI.bar, alignment: .leading)
+    }
+
+    /// What the microphone hears, newest at the right, in the dots the note is drawn in once it's sent. Reduce Motion: it
+    /// holds still, and the clock alone says it's recording.
+    private var wave: some View {
+        ViewThatFits(in: .horizontal) {
+            ForEach([34, 26, 18, 10], id: \.self) { n in LiveWave(columns: n, level: { recorder.level() }) }
+        }
+        .frame(height: 21)
     }
 
     /// What's recorded, not the time since the tap: it stands still while a phone call has the microphone.
     private var clock: some View {
         TimelineView(.periodic(from: .now, by: 0.2)) { _ in
             let s = Int(recorder.seconds)
-            Text(String(format: "%d:%02d", s / 60, s % 60)).monospacedDigit()
+            Text(String(format: "%d:%02d", s / 60, s % 60)).font(.body.weight(.medium)).monospacedDigit()
                 .dynamicTypeSize(...DynamicTypeSize.accessibility1)   // its row is Send's height
         }
     }
 }
 
-/// Send's face, for words and for a voice note: a 32pt circle 4pt in from the field's right and bottom edges, so
-/// concentric with its 20pt corner (16 + 4), centred on one line and pinned to the bottom as the field grows.
-struct SendArrow: View {
+/// The last few seconds of the microphone's level, a column every 90 ms.
+private struct LiveWave: View {
+    let columns: Int
+    let level: () -> Double
+    @Environment(\.accessibilityReduceMotion) private var still
+    @State private var heard = Heard()
+    /// Boxed: a new level is drawn by the timeline's own tick, never by a state change.
+    final class Heard { var levels: [CGFloat] = []; var at = Date.distantPast }
+
     var body: some View {
-        Image(systemName: "arrow.up")
-            .font(.system(size: 16, weight: .bold))
-            .foregroundStyle(.white)
-            .frame(width: 32, height: 32)
-            .background(Color.blue, in: .circle)   // it commits, so it's blue: a grey arrow read as one that can't send
-            .padding(6).contentShape(.rect).padding(-6)   // 44pt to tap, laid out at 32
+        TimelineView(.periodic(from: .now, by: 0.09)) { tl in
+            DotWave(levels: next(tl.date), columns: columns, ink: .primary) { 0.35 + 0.65 * Double($0 + 1) / Double(columns) }
+        }
+    }
+
+    private func next(_ now: Date) -> [CGFloat] {
+        guard !still else { return Array(repeating: 0.3, count: columns) }
+        if now.timeIntervalSince(heard.at) > 0.05 {
+            heard.at = now
+            heard.levels = Array((heard.levels + [CGFloat(min(1, level() * 6))]).suffix(columns))
+        }
+        return Array(repeating: 0, count: columns - heard.levels.count) + heard.levels
     }
 }
 
-/// The composer's round button: a plus that turns into the ✕ that drops a recording, and back.
+/// Send's face, for words and for a voice note: a 36pt circle 8pt in from the bar's right and bottom edges, so concentric
+/// with its corner (18 + 8), centred on one line and pinned to the bottom as the field grows. Orange, as what you send is.
+struct SendArrow: View {
+    static let margin: CGFloat = 8
+    var body: some View {
+        Image(systemName: "arrow.up")
+            .font(.system(size: 17, weight: .bold))
+            .foregroundStyle(Color.onSend)
+            .frame(width: 36, height: 36)
+            .background(Color.send, in: .circle)
+            .overlay { Circle().strokeBorder(LinearGradient(colors: [.white.opacity(0.35), .clear], startPoint: .top, endPoint: .center), lineWidth: 1) }
+            .padding(6).contentShape(.rect).padding(-6)   // 48pt to tap, laid out at 36
+    }
+}
+
+/// The composer's first button: a plus that turns into the ✕ that drops a recording, and back.
 struct PlusGlyph: View {
+    static let width: CGFloat = 48
     var turned = false
     var body: some View {
-        Image(systemName: "plus").font(.system(size: 19, weight: .medium))
+        Image(systemName: "plus").font(.system(size: 20, weight: .medium)).foregroundStyle(.primary)
             .rotationEffect(.degrees(turned ? 45 : 0))
-            .frame(width: 40, height: 40)
-            // 44pt to tap; the circle stays Messages' 40.
-            .padding(2).contentShape(.rect).padding(-2)
+            .frame(width: Self.width, height: ComposerUI.bar).contentShape(.rect)
     }
 
     /// Both buttons turn together as one takes the other's place, so it reads as one glyph turning.

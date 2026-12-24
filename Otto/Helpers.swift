@@ -56,11 +56,11 @@ struct Helper: Identifiable, Hashable {
     /// What's still listed at `now`: a done one goes once its 6 s are up.
     static func shown(_ list: [Helper], at now: Date) -> [Helper] { list.filter { $0.leavesAt.map { $0 > now } ?? true } }
 
-    /// The capsule's words: "3 working", "1 working · 1 stopped". Nil when only done ones are left.
+    /// The capsule's words: "3 working", "1 working, 1 stopped". Nil when only done ones are left.
     static func summary(_ list: [Helper]) -> String? {
         let working = list.count { $0.state == .working }, failed = list.count { $0.state == .failed }
         let parts = [working > 0 ? String(localized: "\(working) working") : nil, failed > 0 ? String(localized: "\(failed) stopped") : nil].compactMap { $0 }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+        return parts.isEmpty ? nil : parts.joined(separator: ", ")
     }
 
     /// m:ss, or h:mm:ss from an hour.
@@ -132,9 +132,7 @@ struct StatusMark: View {
     @ScaledMetric(relativeTo: .subheadline) private var size: CGFloat = 14
     @Environment(\.accessibilityReduceMotion) private var still
 
-    static let working = Color(red: 0x0E / 255, green: 0xA5 / 255, blue: 0xE9 / 255)
-    static let done = Color(red: 0x10 / 255, green: 0xB9 / 255, blue: 0x81 / 255)
-    static let failed = Color(red: 0xEF / 255, green: 0x44 / 255, blue: 0x44 / 255)
+    static let working = Color.blueInk, done = Color.greenInk, failed = Color.redInk
     /// Each dot's head start into its 2.4 s cycle (the Mac's negative animation-delays), row by row.
     static let offsets: [Double] = [0, 1.6, 0.8, 2.0, 0.4, 1.2, 2.2, 0.6, 1.4]
     /// Full for the first half of its cycle, 30% for the second, stepping rather than fading.
@@ -206,21 +204,21 @@ struct HelperRow: View {
                 // The time stays on the name's first line; a long name wraps to two before it's cut.
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(helper.label)
-                        .font(size: 15, weight: .medium, relativeTo: .subheadline)
+                        .font(size: 16, weight: .medium, relativeTo: .callout)
                         .foregroundStyle(.primary)
                         .lineLimit(2)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     if let elapsed {
                         Text(Helper.clock(elapsed))
-                            .font(size: 13, relativeTo: .footnote).monospacedDigit()
-                            .foregroundStyle(.secondary)
+                            .font(size: 14, relativeTo: .subheadline).monospacedDigit()
+                            .foregroundStyle(Color.quietInk)
                             .fixedSize()
                     }
                 }
                 if let line = helper.line {
                     Text(line)
-                        .font(size: 13, relativeTo: .footnote)
-                        .foregroundStyle(helper.state == .failed ? AnyShapeStyle(Color.redInk) : AnyShapeStyle(.secondary))
+                        .font(size: 14, relativeTo: .subheadline)
+                        .foregroundStyle(helper.state == .failed ? Color.redInk : Color.quietInk)
                         .lineLimit(2)
                         // A new step cross-fades in over the last.
                         .contentTransition(.opacity)
@@ -275,12 +273,12 @@ struct HelperCapsule: View {
                     Text(text).monospacedDigit()
                         .contentTransition(still ? .opacity : .numericText())
                 }
-                .font(size: 14, weight: .medium, relativeTo: .footnote)
+                .font(size: 15, weight: .medium, relativeTo: .subheadline)
                 .foregroundStyle(.primary)
-                .padding(.horizontal, 12)
-                .frame(minHeight: 34)
+                .padding(.horizontal, 16)
+                .frame(minHeight: 40)
                 // 44pt to tap, reaching into the gap above the box rather than up into the thread.
-                .padding(.bottom, 10).contentShape(.rect).padding(.bottom, -10)
+                .padding(.bottom, 4).contentShape(.rect).padding(.bottom, -4)
             }
             .buttonStyle(.plain)
             .glassEffect(.regular.interactive(), in: .capsule)
@@ -319,20 +317,19 @@ struct HelperSheet: View {
                             .contentShape(.rect)
                         }
                         .buttonStyle(.plain)
+                        .openRows(12)
                         .accessibilityHint(open.contains(h.id) ? "Hides its steps" : "Shows its steps so far")
                     }
-                } footer: {
-                    Text("Tap one to see its steps so far.")
                 }
             }
-            .listStyle(.insetGrouped)
+            .listStyle(.insetGrouped).scrollContentBackground(.hidden)
             .animation(.snappy(duration: 0.22), value: rows.map(\.id))
             .navigationTitle("In the background").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) { Button("Close", systemImage: "xmark") { dismiss() } }
             }
         }
-        .presentationDetents([.medium, .large])
+        .readingSheet()
         .presentationDragIndicator(.visible)
         .onChange(of: failed.map(\.id), initial: true) {
             kept += failed.filter { f in !kept.contains { $0.id == f.id } }
@@ -346,14 +343,14 @@ struct HelperSheet: View {
     private func steps(_ h: Helper) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             if h.steps.isEmpty {
-                Text("No steps yet.").font(size: 13, relativeTo: .footnote).foregroundStyle(.secondary)
+                Text("No steps yet.").font(size: 14, relativeTo: .subheadline).foregroundStyle(Color.quietInk)
             }
             ForEach(Array(h.steps.enumerated()), id: \.offset) { _, s in
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     Text(s.at.flatMap { at in h.startedAt.map { Helper.clock(max(0, at.timeIntervalSince($0))) } } ?? "")
-                        .font(size: 13, relativeTo: .footnote).monospacedDigit().foregroundStyle(.secondary)
+                        .font(size: 14, relativeTo: .subheadline).monospacedDigit().foregroundStyle(Color.quietInk)
                         .frame(minWidth: 38, alignment: .leading)
-                    Text(s.label).font(size: 13, relativeTo: .footnote).foregroundStyle(.primary)
+                    Text(s.label).font(size: 14, relativeTo: .subheadline).foregroundStyle(.primary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -438,7 +435,7 @@ enum HelpersCheck {
             Helper(id: id, label: id, state: s, startedAt: t - 134, endedAt: ended.map { t + $0 }, error: error)
         }
         assert(Helper.summary([h("a", .working), h("b", .working), h("c", .working)]) == "3 working", "three at work")
-        assert(Helper.summary([h("a", .working), h("b", .done, ended: 0), h("c", .failed)]) == "1 working · 1 stopped", "mixed")
+        assert(Helper.summary([h("a", .working), h("b", .done, ended: 0), h("c", .failed)]) == "1 working, 1 stopped", "mixed")
         assert(Helper.summary([h("c", .failed)]) == "1 stopped" && Helper.summary([h("b", .done, ended: 0)]) == nil && Helper.summary([]) == nil, "nothing to show")
 
         let done = h("b", .done, ended: 0)

@@ -30,7 +30,6 @@ struct DashCall: Decodable, Identifiable, Equatable {
         default: "Dialing"
         }
     }
-    var statusTint: Color { status == "in-progress" ? .green : .secondary }
 }
 
 struct DashCalls: Decodable { let calls: [DashCall] }
@@ -71,25 +70,34 @@ struct CallBanner: View {
 
     var body: some View {
         Button(action: open) {
-            HStack(spacing: 10) {
-                Image(systemName: "phone.fill")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .frame(width: 28, height: 28)
-                    .background(Color(.tertiarySystemFill), in: .circle)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Calling \(call.to)").font(.subheadline.weight(.semibold)).monospacedDigit()
-                    Text(call.task).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                }
-                Spacer(minLength: 8)
-                CallClock(call: call).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
-            }
-            .padding(.leading, 8).padding(.trailing, 14).padding(.vertical, 8)
-            .glassEffect(.regular.interactive(), in: .capsule)
+            BannerRow(symbol: "phone.fill", tint: .greenInk, title: "Calling \(call.to)", line: call.task) { CallClock(call: call) }
         }
         .tint(.primary)
         .padding(.horizontal, 16)
         .accessibilityLabel("Otto is on a call to \(call.to). Open it.")
+    }
+}
+
+/// Something live under the header: what it is, a line about it, and the clock that matters, large at the end.
+struct BannerRow<Clock: View>: View {
+    let symbol: String
+    var tint: Color = .primary
+    let title: String
+    let line: String
+    @ViewBuilder let clock: Clock
+    var body: some View {
+        HStack(spacing: 12) {
+            GlyphTile(symbol: symbol, tint: tint, size: 40)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(size: 16, weight: .semibold, relativeTo: .callout).monospacedDigit()
+                Text(line).font(size: 14, relativeTo: .subheadline).foregroundStyle(Color.quietInk)
+            }
+            .lineLimit(1)
+            Spacer(minLength: 8)
+            clock.font(size: 17, weight: .semibold, relativeTo: .headline).monospacedDigit().lineLimit(1).fixedSize()
+        }
+        .padding(.leading, 10).padding(.trailing, 18).padding(.vertical, 10)
+        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 22, style: .continuous))
     }
 }
 
@@ -105,6 +113,61 @@ struct CallClock: View {
         } else {
             Text(call.statusLabel)
         }
+    }
+}
+
+// MARK: - What a talk, a call and a call Otto places share
+
+/// The controls on one bar, each its glyph over its name, ending in the red one.
+struct CallBar<Content: View>: View {
+    @ViewBuilder let content: Content
+    var body: some View {
+        HStack(spacing: 4) { content }
+            .padding(6)
+            .glassEffect(.regular, in: .rect(cornerRadius: 30, style: .continuous))
+            .frame(maxWidth: 460)
+            .dynamicTypeSize(...DynamicTypeSize.accessibility1)   // three names share the width of a phone
+    }
+}
+
+struct CallBarButton: View {
+    let symbol: String
+    let label: String
+    /// A switch that's on now: the solid one.
+    var on = false
+    var end = false
+    let action: () -> Void
+    @Environment(\.isEnabled) private var enabled
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                Image(systemName: symbol).font(.system(size: 21, weight: .medium)).frame(height: 25)
+                Text(label).font(size: 13, weight: .medium, relativeTo: .footnote).lineLimit(1).minimumScaleFactor(0.7)
+            }
+            .foregroundStyle(end ? Color.white : on ? .onMain : .primary)
+            .padding(.horizontal, 4).frame(maxWidth: .infinity, minHeight: 68)
+            .background(end ? Color.hangUp : on ? .main : .clear, in: .rect(cornerRadius: 24, style: .continuous))
+        }
+        .buttonStyle(.press)
+        .accessibilityLabel(label)   // what it says, not the symbol's name
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+/// Something said out loud, in the thread's own bubble: yours on the trailing side.
+struct SpokenBubble<Content: View>: View {
+    let mine: Bool
+    /// Otto's side, where the page's own grey isn't what's behind it (on a panel).
+    var other: Color = .incomingBubble
+    @ViewBuilder let content: Content
+    var body: some View {
+        content
+            .foregroundStyle(mine ? Color.onMine : .primary)
+            .multilineTextAlignment(.leading)
+            .padding(.horizontal, Bubble.h).padding(.vertical, Bubble.v)
+            .background(BubbleShape(mine: mine, tail: true).fill(mine ? Color.mine : other))
+            .padding(mine ? .leading : .trailing, 40)
+            .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
     }
 }
 
@@ -135,26 +198,17 @@ struct CallSheet: View {
                 ToolbarItem(placement: .principal) {
                     VStack(spacing: 0) {
                         Text(call.to).font(.headline).monospacedDigit()
-                        HStack(spacing: 4) {
-                            Circle().fill(call.statusTint).frame(width: 6, height: 6)
-                            Text(call.statusLabel)
-                            if call.started != nil { Text("·"); CallClock(call: call) }
+                        HStack(spacing: 5) {
+                            Text(call.statusLabel).fontWeight(.medium).foregroundStyle(call.live ? Color.greenInk : .quietInk)
+                            if call.started != nil { CallClock(call: call).foregroundStyle(Color.quietInk) }
                         }
-                        .font(.caption).foregroundStyle(.secondary).monospacedDigit()
-                    }
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    if call.live {
-                        Button { Task { await listener.toggle(call: call.id, backend: store.backend) } } label: {
-                            Image(systemName: listener.playing ? "speaker.wave.2.fill" : "headphones")
-                        }
-                        .accessibilityLabel(listener.playing ? "Stop listening" : "Listen")
-                        .tint(listener.playing ? .accentColor : .primary)
+                        .font(.footnote).monospacedDigit()
                     }
                 }
                 ToolbarItem(placement: .topBarLeading) { Button("Done") { dismiss() } }
             }
         }
+        .tint(.primary)
         .task(id: call.live) { await follow() }
         .onChange(of: call.live) { if !call.live { listener.stop() } }
         .onDisappear { listener.stop() }
@@ -169,13 +223,13 @@ struct CallSheet: View {
     private var transcript: some View {
         ScrollView {
             LazyVStack(spacing: 2) {
-                Text(call.task)
-                    .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                    .padding(.horizontal, 24).padding(.vertical, 12)
+                // What Otto was asked to get done, before what was said to get there.
+                Text(call.task).font(size: 24, weight: .semibold, relativeTo: .title2).tracking(-0.3)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4).padding(.top, 8).padding(.bottom, 16)
                 let partial = ["user", "assistant"].compactMap { r in call.partial[r].map { DashCall.Line(role: r, text: $0) } }
                 if call.lines.isEmpty && partial.isEmpty {
                     Text(call.live ? "Nobody has spoken yet." : "Nothing was said on this call.")
-                        .font(.subheadline).foregroundStyle(.secondary).padding(.top, 40)
+                        .foregroundStyle(Color.quietInk).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
                 }
                 ForEach(Array(call.lines.enumerated()), id: \.offset) { i, l in
                     CallBubble(line: l, first: i == 0 || call.lines[i - 1].role != l.role)
@@ -183,50 +237,43 @@ struct CallSheet: View {
                 ForEach(partial, id: \.role) { l in
                     CallBubble(line: l, first: call.lines.last?.role != l.role, partial: true)
                 }
-                if let note { Text(note).font(.caption).foregroundStyle(.secondary).padding(.top, 8) }
+                if let note { Text(note).font(.subheadline).foregroundStyle(Color.quietInk).padding(.top, 12) }
                 Color.clear.frame(height: 1).id("end")
             }
-            .padding(.horizontal, 12).padding(.bottom, 8)
+            .padding(.horizontal, 16).padding(.bottom, 8)
         }
-        .defaultScrollAnchor(.bottom)
+        .background(Color.ground)
+        .defaultScrollAnchor(.bottom, for: .initialOffset).defaultScrollAnchor(.bottom, for: .sizeChanges)
     }
 
     private var controls: some View {
         VStack(spacing: 10) {
             // The thread composer's shape: the send pill inside the field, there once there's something to send.
             TextField("Something to say on the call", text: $draft, axis: .vertical)
-                .lineLimit(1...4)
-                .padding(.leading, 14).padding(.trailing, 48).padding(.vertical, 9)
+                .lineLimit(1...4).tint(.otto)
+                .padding(.leading, 20).padding(.trailing, 52).padding(.vertical, 14)
                 .overlay(alignment: .bottomTrailing) {
                     if !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         Menu {
                             Button { Task { await say("say") } } label: { Label("Say it word for word", systemImage: "speaker.wave.2") }
                             Button { Task { await say("tell") } } label: { Label("Tell the bot", systemImage: "text.bubble") }
-                        } label: {
-                            Image(systemName: "arrow.up").font(.system(size: 16, weight: .bold)).foregroundStyle(.white)
-                                .frame(width: 37, height: 27).background(.outgoingBubble, in: .capsule)
-                        } primaryAction: { Task { await say("say") } }
-                        .padding(.trailing, 6.5).padding(.bottom, 5.5)
+                        } label: { SendArrow() } primaryAction: { Task { await say("say") } }
+                        .padding(8)
                         .accessibilityLabel("Say it. Hold for more.")
                     }
                 }
-                .glassEffect(.regular, in: .rect(cornerRadius: 20))
-            HStack(spacing: 10) {
+                .glassEffect(.regular, in: .rect(cornerRadius: 26, style: .continuous))
+            CallBar {
+                CallBarButton(symbol: listener.playing ? "speaker.wave.2.fill" : "headphones", label: listener.playing ? "Listening" : "Listen in", on: listener.playing) {
+                    Task { await listener.toggle(call: call.id, backend: store.backend) }
+                }
+                .accessibilityLabel(listener.playing ? "Stop listening" : "Listen")
                 // Only when the line can be handed over; a disabled one read as a broken button.
-                if call.takeover {
-                    Button { confirmTakeover = true } label: {
-                        Label("Take Over", systemImage: "phone.arrow.right").frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.glass)
-                }
-                Button(role: .destructive) { confirmEnd = true } label: {
-                    Label("End call", systemImage: "phone.down.fill").frame(maxWidth: .infinity)
-                }
-                .quietButton(ink: .redInk)
+                if call.takeover { CallBarButton(symbol: "phone.arrow.right", label: "Take over") { confirmTakeover = true } }
+                CallBarButton(symbol: "phone.down.fill", label: "End call", end: true) { confirmEnd = true }
             }
-            .controlSize(.large)
         }
-        .padding(.horizontal, 12).padding(.top, 8).padding(.bottom, 4)
+        .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 4)
     }
 
     private func say(_ action: String) async {
@@ -275,17 +322,12 @@ private struct CallBubble: View {
     private var ours: Bool { line.role == "assistant" }
 
     var body: some View {
-        VStack(alignment: ours ? .trailing : .leading, spacing: 2) {
+        VStack(alignment: ours ? .trailing : .leading, spacing: 4) {
             if first {
-                Text(ours ? "Otto" : "Them").font(.caption2).foregroundStyle(.secondary).padding(.horizontal, 12).padding(.top, 8)
+                Text(ours ? "Otto" : "Them").font(.footnote.weight(.medium)).foregroundStyle(Color.quietInk).padding(.horizontal, 12).padding(.top, 12)
             }
-            Text(line.text)
-                .foregroundStyle(ours ? .white : .primary)
-                .padding(.horizontal, 12).padding(.vertical, 7)
-                // The thread's own bubbles: Otto's side in the slate grey with a tail, theirs in the incoming grey.
-                .background(BubbleShape(mine: ours, tail: true).fill(ours ? Color.outgoingBubble : Color(.secondarySystemFill)))   // the thread grey vanishes on the sheet
-                .opacity(partial ? 0.55 : 1)
-                .frame(maxWidth: 300, alignment: ours ? .trailing : .leading)
+            // The thread's own bubbles: Otto's side as what you say, theirs as what's said to you.
+            SpokenBubble(mine: ours) { Text(line.text) }.opacity(partial ? 0.55 : 1)
         }
         .frame(maxWidth: .infinity, alignment: ours ? .trailing : .leading)
     }
@@ -300,30 +342,31 @@ struct CallsScreen: View {
 
     var body: some View {
         Loaded(path: "calls") { (r: DashCalls, reload) in
-            List {
+            PageScroll(spacing: 10) {
                 ForEach(r.calls) { c in
                     Button { open = c } label: {
-                        HStack(spacing: 12) {
-                            RowIcon(symbol: c.live ? "phone.fill" : "phone", tint: c.live ? .green : .secondary)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(c.to).monospacedDigit()
-                                Text(c.task).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                        HStack(alignment: .top, spacing: 12) {
+                            GlyphTile(symbol: c.live ? "phone.fill" : "phone", tint: c.live ? .greenInk : .primary, size: 44)
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                    Text(c.to).font(size: 17, weight: .semibold, relativeTo: .headline).monospacedDigit().frame(maxWidth: .infinity, alignment: .leading)
+                                    Text(ago(c.created)).font(.subheadline).foregroundStyle(Color.quietInk)
+                                }
+                                Text(c.task).font(size: 16, relativeTo: .callout).lineLimit(2)
+                                Text(c.statusLabel).font(size: 14, weight: .medium, relativeTo: .subheadline).foregroundStyle(c.live ? Color.greenInk : .quietInk)
                             }
-                            Spacer()
-                            VStack(alignment: .trailing, spacing: 4) {
-                                Pill(text: c.statusLabel, tint: c.live ? c.statusTint : .secondary)
-                                Text(ago(c.created)).font(.caption2).foregroundStyle(.secondary)
-                            }
+                            .multilineTextAlignment(.leading)
                         }
+                        .foregroundStyle(.primary).panelBox()
                     }
-                    .tint(.primary)
+                    .buttonStyle(.press)
                 }
             }
-            .emptyState(r.calls.isEmpty, "No recent calls", systemImage: "phone",
+            .emptyState(r.calls.isEmpty, "No recent calls",
                         "Calls from the last two hours. Ask Otto to call somewhere and it shows up here while it rings.")
             .refreshable { await reload() }
         }
-        .navigationTitle("Calls").navigationBarTitleDisplayMode(.inline)
+        .pageTitle("Calls")
         .sheet(item: $open) { CallSheet(call: $0) }
     }
 }

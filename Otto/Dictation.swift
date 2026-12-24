@@ -237,33 +237,31 @@ struct DictationListeningView: View {
     @ObservedObject var d = Dictation.shared
 
     var body: some View {
-        VStack(spacing: 22) {
+        VStack(spacing: 24) {
             Spacer()
-            OttoAvatar(size: 96, thinking: d.phase == .working, listening: d.phase == .listening)
-            Text(d.phase == .working ? "Cleaning it up…" : "Listening").font(.title2.weight(.semibold))
-            HStack(spacing: 4) {
-                ForEach(0..<14, id: \.self) { i in
-                    Capsule().fill(Color.primary)
-                        .frame(width: 5, height: 8 + CGFloat(d.level) * 46 * CGFloat(0.4 + 0.6 * abs(sin(Double(i) * 0.9))))
-                }
+            OttoAvatar(size: 148, thinking: d.phase == .working, listening: d.phase == .listening)
+            VStack(spacing: 6) {
+                Text(d.phase == .working ? "Cleaning it up" : "Listening").font(size: 32, weight: .semibold, relativeTo: .largeTitle).tracking(-0.6)
+                Text("Go back to where you were typing and keep talking. Tap the keyboard’s mic to finish.")
+                    .font(size: 17, relativeTo: .body).foregroundStyle(Color.quietInk).multilineTextAlignment(.center).padding(.horizontal, 40)
             }
-            .frame(height: 56)
-            .animation(.easeOut(duration: 0.12), value: d.level)
-            Text("Go back to where you were typing and keep talking. Tap the keyboard’s mic to finish.")
-                .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.horizontal, 40)
+            // Your voice, the way a voice note draws it.
+            DotWave(levels: (0..<28).map { i in CGFloat(d.level) * CGFloat(0.35 + 0.65 * abs(sin(Double(i) * 0.9))) }, columns: 28, ink: .primary, rows: 9)
+                .animation(.easeOut(duration: 0.12), value: d.level)
             Spacer()
             Button {
                 DictationBridge.write(.init(action: .stop, id: DictationBridge.readRequest()?.id ?? ""))
                 DictationBridge.post(DictationBridge.toApp)
             } label: {
-                Text("Stop")
+                Text("Stop").frame(maxWidth: .infinity)
             }
-            .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
-            .padding(.bottom, 30)
+            .font(.headline).mainButton().controlSize(.large)
+            .padding(.horizontal, 24).padding(.bottom, 24)
         }
         .frame(maxWidth: .infinity)
         .overlay(alignment: .topLeading) {
             Button("Close") { d.close() }.padding(.horizontal, 20).padding(.vertical, 12)
         }
+        .tint(.primary).background(Color.ground)
     }
 }

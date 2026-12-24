@@ -86,7 +86,7 @@ enum Block: Codable, Equatable {
 
 // MARK: - Views
 
-/// Under Otto's bubble, as wide as the widest bubble, in the bubble's grey (Messages' rich previews).
+/// Under Otto's bubble, as wide as the widest bubble, on a panel of its own.
 struct CardView: View {
     let card: Card
     /// What a tapped action does: the row's own button handling, so it matches the message's buttons.
@@ -94,45 +94,28 @@ struct CardView: View {
 
     var body: some View {
         let actions = Array((card.actions ?? []).prefix(4))
-        VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 16) {
-                if let t = card.title, !t.isEmpty {
-                    Text(t).font(size: 13, weight: .semibold, relativeTo: .footnote).foregroundStyle(.secondary).accessibilityAddTraits(.isHeader)
-                }
-                ForEach(Array(card.shown.enumerated()), id: \.offset) { _, b in BlockView(block: b) }
+        VStack(alignment: .leading, spacing: 18) {
+            if let t = card.title, !t.isEmpty {
+                Text(t.prefix(1).uppercased() + t.dropFirst()).font(size: 17, weight: .semibold, relativeTo: .headline)
+                    .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
             }
-            .padding(14)
-            if !actions.isEmpty {
-                Divider()
-                // Plain blue text along the card's foot; under a bubble they're pills (ActionPills).
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 20) { buttons(actions) }
-                    VStack(alignment: .leading, spacing: 0) { buttons(actions) }
-                }
-                .padding(.horizontal, 14)
-            }
+            ForEach(Array(card.shown.enumerated()), id: \.offset) { _, b in BlockView(block: b) }
+            // On the card, a step lighter than it; under a bubble they stand on the page (ActionPills).
+            if !actions.isEmpty { ActionPills(buttons: actions, press: press, fill: .raised) }
         }
+        .padding(16)
         .ottoCard(width: nil)
         .accessibilityElement(children: .contain)
-    }
-
-    private func buttons(_ a: [ActionButton]) -> some View {
-        ForEach(a) { b in
-            Button { press(b) } label: { b.tapLabel() }
-                .font(.subheadline).tint(.actionInk)
-                .frame(minHeight: 44)
-                .accessibilityLabel(b.label).accessibilityHint(b.tapHint)
-        }
     }
 }
 
 extension ActionButton {
     /// The label with a mark for what a tap does: a reply sends the label (↳ before it), a link opens outside the app
     /// (its mark trails), a copy fills the clipboard. The mark is the label's own font, so it scales with it, in `ink`
-    /// (a card's 70% blue, a pill's text colour); a no-break space keeps it on the label's first or last word when it wraps.
-    func tapLabel(ink: Color = .actionInk.opacity(0.7)) -> Text {
+    /// (a pill's quiet grey); a no-break space keeps it on the label's first or last word when it wraps.
+    func tapLabel(ink: Color = .quietInk) -> Text {
         let mark = { (symbol: String) in Text(Image(systemName: symbol)).foregroundStyle(ink) }
-        let words = Text(verbatim: label)
+        let words = Text(verbatim: self.words)
         if data == Self.openChangelog { return words }   // opens a screen here: nothing is sent, so no reply mark
         if url != nil { return Text("\(words)\u{00A0}\(mark("arrow.up.forward.square"))") }
         return Text("\(mark(copy != nil ? "doc.on.doc" : "arrow.turn.down.right"))\u{00A0}\(words)")
@@ -141,25 +124,26 @@ extension ActionButton {
     var tapHint: Text { data == Self.openChangelog ? Text("Opens What’s new") : url != nil ? Text("Opens in your browser") : copy != nil ? Text("Copies it") : Text(verbatim: "") }
 }
 
-/// The buttons under one of Otto's bubbles: each its own pill on the grey one step off the page, with a
-/// hairline, wrapping to a new row when the next doesn't fit, left edge on the bubble's. Text colour, not blue:
-/// the mark says what a tap does. 44pt tall and 8pt apart, so the targets don't overlap.
+/// The buttons under one of Otto's bubbles or on its card: each its own pill, a tone off what it stands on and no outline,
+/// wrapping to a new row when the next doesn't fit, left edge on the bubble's. The mark says what a tap does.
+/// 40pt tall and 8pt apart, 44 to the finger, so the targets don't overlap.
 struct ActionPills: View {
     let buttons: [ActionButton]
     let press: (ActionButton) -> Void
+    var fill = Color.panel
 
     var body: some View {
         Wrap(spacing: 8) {
             ForEach(buttons) { b in
                 Button { press(b) } label: {
-                    b.tapLabel(ink: .primary)
-                        .font(size: 16, relativeTo: .callout).foregroundStyle(.primary)
+                    b.tapLabel()
+                        .font(size: 15, weight: .medium, relativeTo: .subheadline).foregroundStyle(.primary)
                         .multilineTextAlignment(.leading)
-                        .padding(.horizontal, 18).padding(.vertical, 8)
-                        .frame(minHeight: 44)
+                        .padding(.horizontal, 14).padding(.vertical, 8)
+                        .frame(minWidth: 44, minHeight: 40)
                         // A fixed radius: a capsule round a label that wraps to three lines would balloon.
-                        .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: 22, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Color(.separator), lineWidth: 1))
+                        .background(fill, in: .rect(cornerRadius: 20, style: .continuous))
+                        .padding(.vertical, 2).contentShape(.rect).padding(.vertical, -2)
                 }
                 .buttonStyle(.press)
                 .accessibilityLabel(b.label.trimmingCharacters(in: .symbols.union(.whitespaces)))
@@ -260,11 +244,11 @@ private struct StatBlock: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(stat.value).font(.largeTitle.weight(.semibold)).monospacedDigit()
+            Text(stat.value).font(size: 40, weight: .semibold, relativeTo: .largeTitle).tracking(-0.8)   // proportional: a tabular 1 leaves a gap at this size
                 .lineLimit(2).minimumScaleFactor(0.6)
             if stat.label != nil || stat.delta != nil {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    if let l = stat.label { Text(l).foregroundStyle(.secondary) }
+                    if let l = stat.label { Text(l).foregroundStyle(Color.quietInk) }
                     if let d = stat.delta {
                         Label { Text(d).monospacedDigit() } icon: { if let arrow { Image(systemName: arrow) } }
                             .labelStyle(.titleAndIcon).font(.subheadline.weight(.medium))
@@ -282,19 +266,19 @@ private struct StatBlock: View {
 private struct ListBlock: View {
     let items: [Block.ListItem]
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 14) {
             ForEach(Array(items.enumerated()), id: \.offset) { _, i in
-                HStack(spacing: 10) {
+                HStack(spacing: 12) {
                     if let icon = i.icon {
-                        GlyphDisc(symbol: icon)
+                        GlyphTile(symbol: icon)
                     }
                     Row {
                         VStack(alignment: .leading, spacing: 1) {
                             Text(i.title)
-                            if let d = i.detail { Text(d).font(.subheadline).foregroundStyle(.secondary) }
+                            if let d = i.detail { Text(d.commas).font(.subheadline).foregroundStyle(Color.quietInk) }
                         }
                     } trail: {
-                        if let t = i.trailing { Text(t).monospacedDigit().foregroundStyle(.secondary) }
+                        if let t = i.trailing { Text(t).fontWeight(.medium).monospacedDigit() }
                     }
                 }
                 .accessibilityElement(children: .combine)
@@ -353,27 +337,47 @@ private struct TableBlock: View {
     }
 }
 
+/// A row a bar: what it is and how much over it, the longest as wide as the card. The first of the longest wears the ink,
+/// the rest a grey, so which one is biggest is there before any number is read.
 private struct BarsBlock: View {
     let bars: Block.Bars
-    @ScaledMetric private var row: CGFloat = 30
     var body: some View {
         let cents = bars.items.contains { $0.value != $0.value.rounded() }
-        Chart(Array(bars.items.enumerated()), id: \.offset) { _, b in
-            BarMark(x: .value("Value", b.value), y: .value("Label", b.label), height: .ratio(0.6))
-                .foregroundStyle(Color.primary)
-                .cornerRadius(4)
-                .annotation(position: .trailing, spacing: 6) {
-                    Text(amount(b.value, bars.unit, cents: cents)).font(.caption).monospacedDigit().foregroundStyle(.secondary)
+        let top = bars.items.map(\.value).max() ?? 0, first = bars.items.firstIndex { $0.value == top }
+        VStack(alignment: .leading, spacing: 14) {
+            ForEach(Array(bars.items.enumerated()), id: \.offset) { i, b in
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(b.label).lineLimit(1)
+                        Spacer(minLength: 0)
+                        Text(amount(b.value, bars.unit, cents: cents)).fontWeight(.medium).monospacedDigit().lineLimit(1).layoutPriority(1)
+                    }
+                    .font(.subheadline)
+                    Meter(share: top > 0 ? b.value / top : 0, ink: i == first ? .primary : .faintInk)
                 }
+            }
         }
-        .chartXAxis(.hidden)
-        .chartYAxis { AxisMarks(position: .leading) { AxisValueLabel().font(.footnote) } }
-        // Room on the right for the longest bar's figure.
-        .chartXScale(domain: 0...((bars.items.map(\.value).max() ?? 1) * 1.25))
-        .frame(height: row * CGFloat(max(bars.items.count, 1)))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Bar chart")
         .accessibilityValue(bars.items.map { "\($0.label), \(amount($0.value, bars.unit, cents: cents))" }.joined(separator: "; "))
+    }
+}
+
+/// A share of a whole as a rounded bar on its track.
+struct Meter: View {
+    /// 0 to 1.
+    let share: Double
+    var ink: Color = .primary
+    var height: CGFloat = 8
+    var body: some View {
+        GeometryReader { g in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.raised)
+                Capsule().fill(ink).frame(width: max(share > 0 ? height : 0, g.size.width * min(max(share, 0), 1)))
+            }
+        }
+        .frame(height: height)
+        .accessibilityHidden(true)
     }
 }
 
@@ -416,8 +420,8 @@ private struct ProgressBlock: View {
             Row { Text(progress.label).font(.subheadline) } trail: {
                 Text(p.formatted(.percent.precision(.fractionLength(0)))).font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
             }
-            ProgressView(value: p).tint(.primary)
-            if let d = progress.detail { Text(d).font(.footnote).foregroundStyle(.secondary) }
+            Meter(share: p)
+            if let d = progress.detail { Text(d.commas).font(.footnote).foregroundStyle(Color.quietInk) }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(progress.label)
@@ -438,7 +442,7 @@ private struct TimelineBlock: View {
                         .frame(width: timeWidth, alignment: .leading)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(m.title).font(.subheadline).foregroundStyle(done ? .secondary : .primary)
-                        if let d = m.detail { Text(d).font(.footnote).foregroundStyle(.secondary) }
+                        if let d = m.detail { Text(d.commas).font(.footnote).foregroundStyle(.secondary) }
                     }
                     .padding(.leading, 18)
                     .padding(.bottom, n == items.count - 1 ? 0 : 12)
@@ -508,7 +512,7 @@ private struct ImageBlock: View {
     @State private var failed = false
     @State private var tries = 0
 
-    private var neutral: Color { Color(.systemBackground).opacity(0.5) }
+    private var neutral: Color { .raised }
 
     var body: some View {
         // The frame comes from the card; a filling photo must never widen it (it would push the whole row off screen).
@@ -528,8 +532,7 @@ private struct ImageBlock: View {
                     .buttonStyle(.plain)
                 } else { MediaPlaceholder(fill: MediaCache.tint(picture.file) ?? neutral) }
             }
-            .clipShape(.rect(cornerRadius: 10, style: .continuous))
-        .overlay { RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.primary.opacity(0.08)) }
+            .clipShape(.rect(cornerRadius: 12, style: .continuous))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(picture.alt)
         .accessibilityValue(failed ? "Couldn’t load" : missing ? "No longer available" : "")

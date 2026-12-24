@@ -210,7 +210,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
         board.swipeEnabled = s.swipe
         board.popupsEnabled = s.keyPopups
         // Blank like iOS 26's; the languages show for a moment so a bilingual board says what it is.
-        let langs = s.languages.count > 1 ? s.languages.map(\.label).joined(separator: " · ") : s.languages[0].label
+        let langs = s.languages.count > 1 ? s.languages.map(\.label).joined(separator: ", ") : s.languages[0].label
         board.spaceTitle = langs
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { [weak self] in
             UIView.transition(with: self?.board ?? UIView(), duration: 0.3, options: .transitionCrossDissolve) { self?.board.spaceTitle = "" }

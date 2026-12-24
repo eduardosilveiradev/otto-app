@@ -19,8 +19,14 @@ import Foundation
 ///     otto -> app  {"type":"message","id":"...","text":"...","ts":"<ISO>","buttons":[{"label","data"} or {"label","url"}],
 ///                   "files":[{"id","name","kind"}]?,"voice":{"id","name","kind"}?,"reply_to":"<id>"?,
 ///                   "src"?,"why"?  (only on messages Otto sent unprompted)}
+///                   it may carry "component":{"kind":"code"|"limit"|…, …}: what the server wrote by itself, as data, drawn instead of the
+///                   text and the card (Components.swift; a kind this build doesn't know shows the text), and "held":true with
+///                   "reason":"talking"|"away"|"busy": kept back until you were free. History rows carry both too
 ///                  {"type":"react","id":"<id>","emoji":"👍"}
-///                  {"type":"edit","id":"<id>","text":"..."}   Otto rewrote a message it sent (also takes off its `otp`)
+///                  {"type":"edit","id":"<id>","text":"...","component"?:{…},"buttons"?:[…]}   Otto rewrote a message it sent (also takes
+///                   off its `otp`, and its component unless a new one comes along: a service that's back changes the row it was down in)
+///                  a history row may carry "componentUsed":["rule:<id>","pr:<repo>#<n>"]: rows of its component already answered; a
+///                   "button_tapped" names one of them the same way in `card`
 ///                  {"type":"delete","id":"<id>"}   Otto deleted a message it sent (history names it in X-Otto-Deleted)
 ///                  a "message" may carry "otp":{"code","sender"?}: a verification code, shown in a drawer (OTP.swift)
 ///                  {"type":"status","text":"Reading ChatView.swift","short"?:"Reading ChatView"}   while a reply is in the works;
@@ -111,7 +117,7 @@ final class LiveBackend: OttoBackend {
     let composing: AsyncStream<Bool>
     let approvalUpdates: AsyncStream<ApprovalUpdate>
     let voices: AsyncStream<(String, RemoteFile?)>
-    let edits: AsyncStream<(String, String)>
+    let edits: AsyncStream<Rewrite>
     let deletes: AsyncStream<String>
     let notifies: AsyncStream<(String, String)>
 
@@ -140,7 +146,7 @@ final class LiveBackend: OttoBackend {
     private let composingOn: AsyncStream<Bool>.Continuation
     private let approvalOut: AsyncStream<ApprovalUpdate>.Continuation
     private let voiceOut: AsyncStream<(String, RemoteFile?)>.Continuation
-    private let edited: AsyncStream<(String, String)>.Continuation
+    private let edited: AsyncStream<Rewrite>.Continuation
     private let deleted: AsyncStream<String>.Continuation
     private let notifyOut: AsyncStream<(String, String)>.Continuation
     private let session = URLSession(configuration: .default)
@@ -267,11 +273,14 @@ final class LiveBackend: OttoBackend {
             ? Message(id: r.id.flatMap(UUID.init(uuidString:)) ?? UUID(), from: .me, text: r.text, date: date(r.ts) ?? Date(), isVoice: r.voice != nil,
                       shared: r.shared, serverID: r.id, read: r.read, audio: r.voice)
             : Message(from: .otto, text: r.text, date: date(r.ts) ?? Date(),
-                      buttons: (r.buttons ?? []).map { ActionButton(label: $0.label, data: $0.data, url: $0.url, copy: $0.copy) },
+                      buttons: (r.buttons ?? []).map(\.button),
                       isVoice: r.voice != nil || r.voicePending == true, serverID: r.id, replyTo: r.reply_to, files: r.files, audio: r.voice,
                       thread: r.thread, level: r.level, src: r.src, why: r.why, scheduled: r.scheduled, recorded: r.recorded, card: r.card,
+                      component: r.component, held: Held(r.held, reason: r.reason),
                       jobs: r.jobs ?? r.job.map { [$0] }, quiet: r.quiet)
         m.reaction = r.reaction
+        // Rows of its component answered on another device: which, not how.
+        for key in r.componentUsed ?? [] { if let row = m.component?.row(named: key) { m.spend(row, "") } }
         if r.kind == "edit" || r.kind == "reaction" { m.patch = r.kind }
         return m
     }
@@ -703,7 +712,7 @@ final class LiveBackend: OttoBackend {
         }
         guard let f = try? JSONDecoder().decode(WireMessage.self, from: data) else { return }
         if f.type == "react", let id = f.id, let emoji = f.emoji { reacted.yield((id, emoji)); return }
-        if f.type == "edit", let id = f.id, let text = f.text { edited.yield((id, text)); return }
+        if f.type == "edit", let id = f.id, let text = f.text { edited.yield(Rewrite(id: id, text: text, component: f.component, buttons: f.buttons?.map(\.button))); return }
         if f.type == "delete", let id = f.id { deleted.yield(id); return }
         if f.type == "status", let text = f.text { status.yield((text, f.short)); return }
         if f.type == "todos" { todosOut.yield(f.items ?? []); return }
@@ -724,9 +733,10 @@ final class LiveBackend: OttoBackend {
         }
         guard f.type == "message", let text = f.text else { return }
         out.yield(Message(from: .otto, text: text, date: Self.date(f.ts) ?? Date(),
-                          buttons: (f.buttons ?? []).map { ActionButton(label: $0.label, data: $0.data, url: $0.url, copy: $0.copy) },
+                          buttons: (f.buttons ?? []).map(\.button),
                           isVoice: f.voice != nil || f.voicePending == true, serverID: f.id, replyTo: f.reply_to,
                           files: f.files, audio: f.voice, thread: f.thread, level: f.level, src: f.src, why: f.why, scheduled: f.scheduled, recorded: f.recorded, card: f.card,
+                          component: f.component, held: Held(f.held, reason: f.reason),
                           jobs: f.jobs ?? f.job.map { [$0] }, otp: f.otp, quiet: f.quiet))
     }
 
@@ -967,13 +977,13 @@ final class LiveBackend: OttoBackend {
 
     // MARK: Wire types
 
-    private struct WireButton: Decodable { let label: String; let data: String?; let url: String?; let copy: String? }
+    private struct WireButton: Decodable { let label: String; let data: String?; let url: String?; let copy: String?; var button: ActionButton { ActionButton(label: label, data: data, url: url, copy: copy) } }
     private struct WireMessage: Decodable {
         let type: String; let id: String?; let text: String?; let ts: String?; let buttons: [WireButton]?
         let files: [RemoteFile]?; let voice: RemoteFile?; let reply_to: String?; let emoji: String?; let ids: [String]?; let on: Bool?
         let thread: String?; let level: String?; let src: String?; let why: String?
         let voicePending: Bool?; let scheduled: [DashTrigger]?; let recorded: [RecordedCard]?; let shared: Bool?
-        let card: Card?
+        let card: Card?; let component: Component?; let held: JSON?; let reason: String?
         /// Coding jobs the reply started; `job` is the first of them, from a server that sends only one.
         let jobs: [String]?; let job: String?
         let items: [TodoItem]?
@@ -987,6 +997,7 @@ final class LiveBackend: OttoBackend {
         let dir: String; let text: String; let ts: String; let id: String?; let kind: String?
         let files: [RemoteFile]?; let voice: RemoteFile?; let voicePending: Bool?; let reply_to: String?; let buttons: [WireButton]?
         let thread: String?; let level: String?; let src: String?; let why: String?; let scheduled: [DashTrigger]?; let recorded: [RecordedCard]?; let card: Card?
+        let component: Component?; let componentUsed: [String]?; let held: JSON?; let reason: String?
         let shared: Bool?; let reaction: String?; let read: Bool?; let quiet: Bool?
         let jobs: [String]?; let job: String?
     }

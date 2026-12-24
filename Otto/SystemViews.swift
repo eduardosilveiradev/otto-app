@@ -23,12 +23,12 @@ struct ActivityScreen: View {
             case .triggers: Loaded(path: "triggers") { (t: Triggers, reload) in triggers(t).refreshable { await reload() } }
             }
         }
-        .contentMargins(.top, 4, for: .scrollContent)
+        .contentMargins(.top, 12, for: .scrollContent)
         .safeAreaBar(edge: .top) {
             Picker("Show", selection: $tab) { ForEach(Tab.allCases, id: \.self) { Text($0.rawValue) } }
-                .pickerStyle(.segmented).padding(.horizontal).padding(.bottom, 6)
+                .pickerStyle(.segmented).controlSize(.large).padding(.horizontal, 16).padding(.bottom, 6)
         }
-        .navigationTitle("Activity").navigationBarTitleDisplayMode(.inline)
+        .pageTitle("Activity")
         .task {
             if let t: Triggers = await store.backend.dash("triggers") {
                 gists = Dictionary(t.triggers.map { ($0.id, $0.gist) }, uniquingKeysWith: { a, _ in a })
@@ -44,112 +44,174 @@ struct ActivityScreen: View {
 
     private func proactivity(_ p: Proactivity, _ names: [String: String]) -> some View {
         let sent = p.stats.reduce(0) { $0 + $1.sent }, engaged = p.stats.reduce(0) { $0 + $1.engaged }
-        return List {
-            Section {
-                LabeledContent("Sent unasked", value: "\(sent)")
-                LabeledContent("Got a reply", value: sent > 0 ? "\(engaged) · \(Int((Double(engaged) / Double(sent) * 100).rounded()))%" : "—")
-            } footer: { Text("Last 30 days.") }
-            Section("By source") {
-                ForEach(p.stats.sorted { $0.sent > $1.sent }) { s in
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(alignment: .firstTextBaseline) {
-                            Text(source(s.src, names)).lineLimit(2)
-                            Spacer(minLength: 8)
-                            if s.engaged == 0 && s.sent >= 3 { Pill(text: "never answered", tint: .orange) }
+        return PageScroll {
+            VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(sent > 0 ? (Double(engaged) / Double(sent)).formatted(.percent.precision(.fractionLength(0))) : "0")
+                        .font(size: 56, weight: .semibold, relativeTo: .largeTitle).tracking(-1.8)
+                    Text(sent > 0 ? "of the messages Otto sent on its own got a reply (\(engaged) out of \(sent) in the last 30 days)."
+                         : "Otto hasn’t sent any messages on its own in the last 30 days.")
+                        .font(size: 20, relativeTo: .title3).foregroundStyle(Color.quietInk).fixedSize(horizontal: false, vertical: true)
+                }
+                .accessibilityElement(children: .combine)
+                if sent > 0 { Dots(on: engaged, of: sent) }
+            }
+            if !p.stats.isEmpty {
+                Part("Why Otto wrote") {
+                    ForEach(p.stats.sorted { $0.sent > $1.sent }) { s in
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                                Text(source(s.src, names)).font(size: 17, weight: .medium, relativeTo: .body).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
+                                Text("\(s.engaged) of \(s.sent)").monospacedDigit().foregroundStyle(Color.quietInk).accessibilityLabel("\(s.engaged) of \(s.sent) answered")
+                            }
+                            Meter(share: s.sent > 0 ? Double(s.engaged) / Double(s.sent) : 0)
+                            if s.engaged == 0 && s.sent >= 3 { NeedsMark(text: String(localized: "No replies")) }
+                            Text([s.engaged > 0 && s.silentStreak > 1 ? "The last \(s.silentStreak) went unanswered" : nil, s.lastSent.map { "sent \(ago($0))" }].compactMap { $0 }.joined(separator: ", ").capitalizedFirst)
+                                .font(.subheadline).foregroundStyle(Color.quietInk)
                         }
-                        Text("\(s.sent) sent · \(s.engaged) answered\(s.engaged > 0 && s.silentStreak > 1 ? " · last \(s.silentStreak) unanswered" : "")\(s.lastSent.map { " · \(ago($0))" } ?? "")")
-                            .font(.footnote).foregroundStyle(.secondary)
+                        .accessibilityElement(children: .combine)
+                        .panelBox()
                     }
                 }
             }
         }
     }
 
+    /// By day, newest first: what Otto changed about itself and what set it off.
     private func changes(_ c: Capabilities) -> some View {
-        List {
-            if c.entries.isEmpty { Text("Nothing changed in the last 30 days.").foregroundStyle(.secondary) }
-            ForEach(c.entries) { e in
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(alignment: .firstTextBaseline) {
-                        Text(e.what).lineLimit(4)
-                        Spacer(minLength: 8)
-                        if e.revertedAt != nil { Pill(text: "undone") }
+        let days = Dictionary(grouping: c.entries) { dashDate($0.at).map(Calendar.current.startOfDay(for:)) ?? .distantPast }.sorted { $0.key > $1.key }
+        return PageScroll(spacing: 28) {
+            if c.entries.isEmpty { Lead("Nothing changed in the last 30 days.") }
+            ForEach(days, id: \.key) { d, entries in
+                Part("\(d == .distantPast ? String(localized: "Undated") : Calendar.current.isDateInToday(d) ? String(localized: "Today") : Calendar.current.isDateInYesterday(d) ? String(localized: "Yesterday") : d.formatted(.dateTime.weekday(.wide).day().month(.wide)))") {
+                    ForEach(entries) { e in
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(e.what).font(size: 17, weight: .medium, relativeTo: .body).lineLimit(4)
+                                .strikethrough(e.revertedAt != nil).foregroundStyle(e.revertedAt != nil ? Color.quietInk : .primary)
+                            HStack(spacing: 8) {
+                                // What set it off, in words; not a log line of who, tier and origin.
+                                Text((["user-message": "You asked", "button-tap": "You tapped"][e.origin] ?? e.origin.replacing("-", with: " ").capitalizedFirst)
+                                     + (dashDate(e.at).map { " at \($0.formatted(date: .omitted, time: .shortened))" } ?? ""))
+                                    .font(.subheadline).foregroundStyle(Color.quietInk)
+                                if e.revertedAt != nil { Pill(text: "undone") }
+                            }
+                        }
+                        .accessibilityElement(children: .combine)
+                        .panelBox()
                     }
-                    // When and what set it off, in words; not a log line of who, tier and origin.
-                    let how = ["user-message": "you asked", "button-tap": "you tapped"][e.origin] ?? e.origin.replacing("-", with: " ")
-                    Text("\(ago(e.at)) · \(how)")
-                        .font(.footnote).foregroundStyle(.secondary)
                 }
             }
         }
     }
 
     private func jobs(_ j: Jobs) -> some View {
-        List {
+        PageScroll(spacing: 10) {
             ForEach(j.jobs.sorted { $0.createdAt > $1.createdAt }) { job in
-                let pill = Pill(text: job.state, tint: job.state == "failed" ? .red : .secondary)
-                let meta = Text([ago(job.createdAt), job.costUsd.map { $0.formatted(.currency(code: "USD")) }].compactMap { $0 }.joined(separator: " · "))
-                    .font(.footnote).foregroundStyle(.secondary)
-                NavigationLink {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 12) {
-                            Text(job.task).font(.title3.weight(.semibold))
-                            HStack(spacing: 8) { pill; meta }
-                            if let r = job.result { MarkdownText(text: r).textSelection(.enabled).padding(.top, 8) }
-                            if let e = job.error {
-                                Label { Text(e).textSelection(.enabled) } icon: { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red) }
-                                    .padding(.top, 8)
-                            }
-                            if job.result == nil && job.error == nil, job.state == "queued" || job.state == "running" {
-                                HStack(spacing: 8) {
-                                    if job.state == "running" { ProgressView().controlSize(.small) }
-                                    Text(job.state == "running" ? "Still running." : "Waiting to start.")
-                                }
-                                .foregroundStyle(.secondary).padding(.top, 8)
-                            }
+                NavigationLink { BackgroundJob(job: job) } label: {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(job.task).font(size: 17, weight: .medium, relativeTo: .body).lineLimit(3).multilineTextAlignment(.leading)
+                        HStack(spacing: 8) {
+                            BackgroundJob.mark(job)
+                            Text([ago(job.createdAt), job.costUsd.map { $0.formatted(.currency(code: "USD")) }].compactMap { $0 }.joined(separator: ", "))
+                                .font(.subheadline).foregroundStyle(Color.quietInk)
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading).padding()
                     }
-                    .navigationTitle("Job").navigationBarTitleDisplayMode(.inline)
-                } label: {
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(alignment: .firstTextBaseline) {
-                            Text(job.task).lineLimit(2)
-                            Spacer(minLength: 8)
-                            pill
-                        }
-                        meta
-                    }
+                    .foregroundStyle(.primary).panelBox()
                 }
+                .buttonStyle(.press)
             }
         }
-        .emptyState(j.jobs.isEmpty, "No background jobs", systemImage: "gearshape.2", "Longer tasks Otto runs on your Mac show up here.")
+        .emptyState(j.jobs.isEmpty, "No background jobs", "Longer tasks Otto runs on your Mac show up here.")
     }
 
     private func triggers(_ t: Triggers) -> some View {
         let on = t.triggers.filter(\.enabled).sorted { ($0.nextRun ?? .infinity) < ($1.nextRun ?? .infinity) }
         let off = t.triggers.filter { !$0.enabled }
-        return List {
-            Section("Armed · \(on.count)") {
-                if on.isEmpty { Text("Nothing armed.").foregroundStyle(.secondary) }
-                ForEach(on) { trig($0) }
+        return PageScroll {
+            if on.isEmpty { Lead("Nothing scheduled.") } else {
+                Part("Active", count: on.count) { VStack(alignment: .leading, spacing: 18) { ForEach(on) { trig($0) } }.panelBox() }
             }
             if !off.isEmpty {
-                Section {
-                    NavigationLink("Done or paused · \(off.count)") {
-                        List { ForEach(off) { trig($0) } }.navigationTitle("Done or paused").navigationBarTitleDisplayMode(.inline)
-                    }
-                }
+                NavigationLink {
+                    PageScroll { VStack(alignment: .leading, spacing: 18) { ForEach(off) { trig($0) } }.panelBox() }
+                        .navigationTitle("Done or paused").navigationBarTitleDisplayMode(.inline)
+                } label: { MoreRow(text: "Done or paused", count: off.count) }
+                .buttonStyle(.press)
             }
         }
     }
 
     private func trig(_ t: DashTrigger) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(t.gist).lineLimit(3)
-            // The same line Schedules shows for it.
-            Text(t.whenLine).font(.footnote).foregroundStyle(.secondary)
+        HStack(alignment: .top, spacing: 12) {
+            GlyphTile(symbol: t.icon)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(t.gist.capitalizedFirst).font(size: 17, weight: .medium, relativeTo: .body).lineLimit(3)
+                // The same line Schedules shows for it.
+                Text(t.whenLine.capitalizedFirst).font(.subheadline).foregroundStyle(Color.quietInk)
+            }
+            .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
         }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+extension String {
+    var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
+    /// "Sala 6 · E4", as the server writes two facts on a line, as this app does: "Sala 6, E4".
+    var commas: String { replacing(" · ", with: ", ") }
+}
+
+/// So many of so many, a dot each while they can be counted at a glance, a bar past that.
+private struct Dots: View {
+    let on: Int, of: Int
+    @ScaledMetric(relativeTo: .body) private var dot: CGFloat = 11
+    var body: some View {
+        Group {
+            if of <= 160 {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: dot, maximum: dot), spacing: 6)], alignment: .leading, spacing: 6) {
+                    ForEach(0..<of, id: \.self) { i in Circle().fill(i < on ? Color.primary : .raised).frame(width: dot, height: dot) }
+                }
+            } else { Meter(share: Double(on) / Double(of), height: 14) }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// One background job: what it was asked, how it went, and what came of it.
+private struct BackgroundJob: View {
+    let job: JobRow
+    var body: some View {
+        PageScroll(spacing: 24) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(job.task).font(size: 26, weight: .semibold, relativeTo: .title).tracking(-0.4).accessibilityAddTraits(.isHeader)
+                HStack(spacing: 8) {
+                    Self.mark(job)
+                    Text([ago(job.createdAt), job.costUsd.map { $0.formatted(.currency(code: "USD")) }].compactMap { $0 }.joined(separator: ", "))
+                        .font(.subheadline).foregroundStyle(Color.quietInk)
+                }
+            }
+            if let r = job.result { MarkdownText(text: r).textSelection(.enabled) }
+            if let e = job.error { Part("What went wrong", spacing: 8) { Text(e).textSelection(.enabled) } }
+            if job.result == nil && job.error == nil, job.state == "queued" || job.state == "running" {
+                Text(job.state == "running" ? "Otto is working on it. The answer will appear here and in the chat." : "Waiting to start.").foregroundStyle(Color.quietInk)
+            }
+        }
+        .navigationTitle("").navigationBarTitleDisplayMode(.inline)
+    }
+
+    /// Where it stands: a glyph and a word in its colour, the way a coding job's does.
+    static func mark(_ job: JobRow) -> some View {
+        let ink: Color = switch job.state { case "failed": .redInk; case "done": .greenInk; case "running": .blueInk; default: .quietInk }
+        return HStack(spacing: 5) {
+            switch job.state {
+            case "running": ProgressView().controlSize(.mini)
+            case "done": Image(systemName: "checkmark").font(size: 11, weight: .semibold, relativeTo: .caption).accessibilityHidden(true)
+            case "failed": Image(systemName: "xmark").font(size: 11, weight: .semibold, relativeTo: .caption).accessibilityHidden(true)
+            default: EmptyView()
+            }
+            Text(job.state.capitalizedFirst).font(size: 14, weight: .medium, relativeTo: .subheadline)
+        }
+        .foregroundStyle(ink)
     }
 }
 
@@ -160,14 +222,23 @@ struct Triggers: Decodable { let triggers: [DashTrigger] }
 
 // MARK: - Status
 
-/// Every moving part on the Mac and when it last checked in.
-private func phoneRow(_ label: String, _ value: String, ok: Bool) -> some View {
-    HStack(spacing: 10) {
-        Circle().fill(ok ? Color.green : Color.secondary).frame(width: 9, height: 9)
-        LabeledContent(label, value: value)
+/// One moving part: whether it's fine, what it is, and what it last said.
+private struct PartRow: View {
+    let name: String
+    let detail: String
+    let ink: Color
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Circle().fill(ink).frame(width: 9, height: 9).accessibilityHidden(true)
+            Text(name).frame(maxWidth: .infinity, alignment: .leading)
+            Text(detail).font(.subheadline).foregroundStyle(Color.quietInk).multilineTextAlignment(.trailing)
+        }
+        .padding(.vertical, 14)
+        .accessibilityElement(children: .combine)
     }
 }
 
+/// Every moving part on the Mac and when it last checked in.
 struct StatusScreen: View {
     @Environment(OttoStore.self) private var store
     @Environment(\.scenePhase) private var phase
@@ -175,56 +246,60 @@ struct StatusScreen: View {
     @State private var allowed: Notifier.Allowed?
     var body: some View {
         Loaded(path: "status") { (s: DashStatus, reload) in
-            List {
-                Section("This phone") {
-                    HStack(spacing: 10) {
-                        Circle().fill(store.connected ? Color.green : Color.red).frame(width: 9, height: 9)
-                        LabeledContent("Live connection", value: store.connected ? "Connected" : "Not connected")
+            let bad = s.rows.filter { $0.verdict == "down" || $0.verdict == "degraded" }
+            let rest = s.rows.filter { r in !bad.contains { $0.id == r.id } }
+            PageScroll {
+                Text(bad.isEmpty ? "Everything that’s on is up." : bad.count == 1 ? "\(bad[0].label) needs a look." : "\(bad.count) things need a look.")
+                    .font(size: 26, weight: .semibold, relativeTo: .title).tracking(-0.4).fixedSize(horizontal: false, vertical: true)
+                if !bad.isEmpty {
+                    VStack(spacing: 10) {
+                        ForEach(bad) { r in
+                            VStack(alignment: .leading, spacing: 8) {
+                                if bad.count > 1 { Text(r.label).font(size: 20, weight: .semibold, relativeTo: .title3) }   // alone, the line above has named it
+                                Text(r.detail)
+                                if r.verdict == "down" { Pill(text: r.verdict, tint: .red) } else { NeedsMark(text: r.verdict) }
+                            }
+                            .accessibilityElement(children: .combine)
+                            .panelBox(18)
+                        }
                     }
-                    if let drop = (store.backend as? LiveBackend)?.lastDrop {
-                        Text("Last drop \(drop)").font(.footnote).foregroundStyle(.secondary).textSelection(.enabled)
+                }
+                Part("On the Mac") {
+                    Rows { ForEach(rest) { r in PartRow(name: r.label, detail: r.detail, ink: color(r.verdict)) } }
+                }
+                Part("This phone") {
+                    Rows {
+                        PartRow(name: "Live connection", detail: store.connected ? "Connected" : "Not connected", ink: store.connected ? .greenInk : .redInk)
+                        if let drop = (store.backend as? LiveBackend)?.lastDrop {
+                            Text("Last drop \(drop)").font(.subheadline).foregroundStyle(Color.quietInk).textSelection(.enabled).padding(.vertical, 12)
+                        }
+                        // What decides whether this phone can alert you and catch up on its own: the same three
+                        // things the Mac is told (Notifier.health), said here too.
+                        if let allowed {
+                            PartRow(name: "Notifications", detail: allowed == .yes ? "Allowed" : allowed == .no ? "Not allowed" : "Not asked yet", ink: allowed == .yes ? .greenInk : .faintInk)
+                        }
+                        let refresh = UIApplication.shared.backgroundRefreshStatus == .available
+                        PartRow(name: "Background App Refresh", detail: refresh ? "On" : "Off", ink: refresh ? .greenInk : .faintInk)
+                        PartRow(name: "Stay connected", detail: Keepalive.enabled ? "On" : "Off", ink: Keepalive.enabled ? .greenInk : .faintInk)
                     }
-                    // What decides whether this phone can alert you and catch up on its own: the same three
-                    // things the Mac is told (Notifier.health), said here too.
-                    if let allowed {
-                        phoneRow("Notifications", allowed == .yes ? "Allowed" : allowed == .no ? "Not allowed" : "Not asked yet", ok: allowed == .yes)
-                    }
-                    phoneRow("Background App Refresh", UIApplication.shared.backgroundRefreshStatus == .available ? "On" : "Off",
-                             ok: UIApplication.shared.backgroundRefreshStatus == .available)
-                    phoneRow("Stay connected", Keepalive.enabled ? "On" : "Off", ok: Keepalive.enabled)
                 }
                 .task(id: phase) { allowed = await Notifier.allowed() }
-                Section {
-                    ForEach(s.rows) { r in
-                        HStack(alignment: .firstTextBaseline, spacing: 10) {
-                            Circle().fill(color(r.verdict)).frame(width: 9, height: 9)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(r.label)
-                                Text(r.detail).font(.footnote).foregroundStyle(.secondary)
-                            }
-                            Spacer(minLength: 8)
-                            if r.verdict != "up" { Pill(text: r.verdict, tint: r.verdict == "down" ? .red : r.verdict == "degraded" ? .orange : .secondary) }
-                        }
-                    }
-                } header: { Text("On the Mac") } footer: {
-                    let bad = s.rows.filter { $0.verdict == "down" || $0.verdict == "degraded" }.count
-                    Text(bad == 0 ? "Everything that’s on is up." : "\(bad) need\(bad == 1 ? "s" : "") a look.")
-                }
                 if !s.repairs.isEmpty {
-                    Section("Recent repairs") {
-                        ForEach(Array(s.repairs.enumerated()), id: \.offset) { _, line in
-                            Text(line).font(.caption.monospaced()).foregroundStyle(.secondary)
+                    Part("Recent repairs") {
+                        VStack(alignment: .leading, spacing: 8) {
+                            ForEach(Array(s.repairs.enumerated()), id: \.offset) { _, line in Text(line).font(.footnote.monospaced()).foregroundStyle(Color.quietInk) }
                         }
+                        .panelBox()
                     }
                 }
             }
             .refreshable { await reload() }
         }
-        .navigationTitle("Status").navigationBarTitleDisplayMode(.inline)
+        .pageTitle("Status")
     }
 
     private func color(_ v: String) -> Color {
-        switch v { case "up": .green; case "degraded": .otto; case "down": .red; default: .gray }
+        switch v { case "up": .greenInk; case "degraded": .otto; case "down": .redInk; default: .faintInk }
     }
 }
 
@@ -247,10 +322,12 @@ struct RulesScreen: View {
             List {
                 Section {
                     ForEach(r.rules) { rule in
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(rule.label.prefix(1).uppercased() + rule.label.dropFirst())
-                            Text(detail(rule)).font(.footnote).foregroundStyle(.secondary)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(rule.label.capitalizedFirst).font(size: 17, weight: .medium, relativeTo: .body)
+                            Text(detail(rule)).font(.subheadline).foregroundStyle(Color.quietInk)
                         }
+                        .padding(.vertical, 8)
+                        .panelRows()
                         .swipeActions {
                             Button("Ask Again", role: .destructive) {
                                 Task {
@@ -263,15 +340,18 @@ struct RulesScreen: View {
                             }
                         }
                     }
-                } footer: {
-                    if !r.rules.isEmpty { Text("Otto does these without asking. Swipe one to be asked again.") }
+                } header: {
+                    if !r.rules.isEmpty {
+                        Lead("Otto does these without asking. Swipe one to be asked again.").textCase(nil).padding(.bottom, 8).partHeader()
+                    }
                 }
             }
-            .emptyState(r.rules.isEmpty, "Otto asks every time", systemImage: "hand.raised",
+            .pageList()
+            .emptyState(r.rules.isEmpty, "Otto asks every time",
                         "Choose Always on an approval and it’s listed here, where you can take it back.")
             .refreshable { await reload() }
         }
-        .navigationTitle("Allowed without asking").navigationBarTitleDisplayMode(.inline)
+        .pageTitle("Allowed without asking")
         .alert("Still allowed", isPresented: $failed) { Button("OK") {} } message: {
             Text("Your Mac didn’t confirm, so Otto may still do this without asking. Try again.")
         }
@@ -286,9 +366,9 @@ struct RulesScreen: View {
         let used = switch r.uses ?? 0 {
         case 0: "never used"
         case 1: "used once" + (r.lastUsed.map { ", \(ago($0))" } ?? "")
-        case let n: "used \(n.formatted()) times" + (r.lastUsed.map { ", last \(ago($0))" } ?? "")
+        case let n: "used \(n.formatted()) times" + (r.lastUsed.map { ", most recently \(ago($0))" } ?? "")
         }
-        return [given, used].compactMap { $0 }.joined(separator: " · ")
+        return [given, used].compactMap { $0 }.joined(separator: ", ").capitalizedFirst
     }
 }
 
@@ -306,15 +386,17 @@ struct DevicesScreen: View {
                 Section {
                     ForEach(d.devices.sorted { ($0.lastUsed ?? $0.created) > ($1.lastUsed ?? $1.created) }) { dev in
                         HStack(spacing: 12) {
-                            RowIcon(symbol: dev.origin == nil ? "iphone" : "macbook")
-                            VStack(alignment: .leading, spacing: 2) {
-                                HStack {
-                                    Text(dev.name)
+                            GlyphTile(symbol: dev.origin == nil ? "iphone" : "macbook", size: 44)
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 8) {
+                                    Text(dev.name).font(size: 17, weight: .medium, relativeTo: .body)
                                     if dev.id == me { Pill(text: "this phone") }
                                 }
-                                Text(detail(dev)).font(.footnote).foregroundStyle(.secondary)
+                                Text(detail(dev)).font(.subheadline).foregroundStyle(Color.quietInk)
                             }
                         }
+                        .padding(.vertical, 8)
+                        .panelRows()
                         .swipeActions {
                             if dev.origin != nil {
                                 Button("Sign Out", role: .destructive) {
@@ -328,11 +410,12 @@ struct DevicesScreen: View {
                             }
                         }
                     }
-                } footer: { Text("Swipe a dashboard to sign it out. App tokens are revoked on the Mac.") }
+                } footer: { Text("Swipe a dashboard to sign it out. App tokens are revoked on the Mac.").font(.subheadline).foregroundStyle(Color.quietInk).padding(.top, 6) }
             }
+            .pageList()
             .refreshable { await reload() }
         }
-        .navigationTitle("Devices").navigationBarTitleDisplayMode(.inline)
+        .pageTitle("Devices")
         .alert("Still signed in", isPresented: $failed) { Button("OK") {} } message: {
             Text("Your Mac didn’t confirm, so that dashboard may still be signed in. Try again.")
         }
@@ -341,10 +424,10 @@ struct DevicesScreen: View {
 
     private func detail(_ d: Device) -> String {
         var bits: [String] = []
-        if let o = d.origin { bits.append("\(d.scope == "write" ? "control" : "read only") · \(URL(string: o)?.host() ?? o)") } else { bits.append("app") }
+        if let o = d.origin { bits.append("\(d.scope == "write" ? "Can change things" : "Read only"), \(URL(string: o)?.host() ?? o)") } else { bits.append("App") }
         if let ua = d.ua { bits.append(ua) }
         bits.append(d.lastUsed.map { "used \(ago($0))" } ?? "never used")
         if let e = d.expires { bits.append(dashDate(e).map { $0 < .now ? "expired" : "until \($0.formatted(date: .abbreviated, time: .omitted))" } ?? "") }
-        return bits.joined(separator: " · ")
+        return bits.joined(separator: ", ")
     }
 }

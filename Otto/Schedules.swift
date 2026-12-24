@@ -16,8 +16,8 @@ extension DashTrigger {
     var whenLine: String {
         let line = scheduleLine(type: type, schedule: schedule, repeating: repeating, next: next)
         if !enabled { return lastFired.map { "ran \(ago($0))" } ?? "paused" }
-        if repeating, let n = next { return "\(line) · next \(ago(n))" }
-        if let n = next { return "\(line) · \(ago(n))" }
+        if repeating, let n = next { return "\(line), next \(ago(n))" }
+        if let n = next { return "\(line), \(ago(n))" }
         return line
     }
     var icon: String { type == "email" ? "envelope.badge" : repeating ? "repeat" : "alarm" }
@@ -77,18 +77,17 @@ struct ScheduleChip: View {
 
     var body: some View {
         Button { open = true } label: {
-            HStack(spacing: 10) {
-                GlyphDisc(symbol: trigger.icon)
+            HStack(spacing: 12) {
+                GlyphTile(symbol: trigger.icon, size: 40)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(trigger.gist).font(size: 15, weight: .semibold, relativeTo: .subheadline).foregroundStyle(.primary).lineLimit(type.isAccessibilitySize ? nil : 2)
                     Text(scheduleLine(type: trigger.type, schedule: trigger.schedule, repeating: trigger.repeating, next: trigger.next))
                         .font(size: 13, relativeTo: .footnote).foregroundStyle(Color.quietInk).lineLimit(type.isAccessibilitySize ? nil : 1)
                 }
                 Spacer(minLength: 4)
-                Image(systemName: "chevron.right").font(size: 12, weight: .semibold, relativeTo: .caption).foregroundStyle(.tertiary)
+                Image(systemName: "chevron.right").font(size: 12, weight: .semibold, relativeTo: .caption).foregroundStyle(Color.faintInk)
             }
-            .padding(10)
-            .background(Color.chip, in: .rect(cornerRadius: 8, style: .continuous))   // concentric: 14pt in from the bubble's 19
+            .chipBox()
         }
         .buttonStyle(.press)
         .accessibilityLabel("Scheduled: \(trigger.gist)")
@@ -99,7 +98,7 @@ struct ScheduleChip: View {
             }
             .buttonStyle(.automatic)   // not the chip's plain style, which would come down into its sheet
             .environment(store)
-            .presentationDetents(Self.shot ? [.large] : [.medium, .large])
+            .presentationDetents(Self.shot ? [.large] : [.medium, .large]).presentationBackground(Color.ground)
         }
     }
 }
@@ -113,42 +112,41 @@ struct ScheduleDetail: View {
         Loaded(path: "triggers/item", query: ["id": id]) { (t: TriggerDetail, reload) in
             detail(t).refreshable { await reload() }
         }
-        .navigationTitle("Schedule").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("").navigationBarTitleDisplayMode(.inline)
     }
 
     private func detail(_ t: TriggerDetail) -> some View {
         let next = t.nextRun.map { Date(timeIntervalSince1970: $0 / 1000) }
-        return List {
-            Section {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(t.gist).font(.headline)
-                    if !t.enabled { Pill(text: t.lastFired == nil ? "paused" : "done", tint: .secondary) }
-                }
+        return PageScroll(spacing: 24) {
+            VStack(alignment: .leading, spacing: 10) {
+                GlyphTile(symbol: t.type == "email" ? "envelope.badge" : t.repeating ? "repeat" : "alarm", size: 48)
+                Text(t.gist.capitalizedFirst).font(size: 26, weight: .semibold, relativeTo: .title).tracking(-0.4).accessibilityAddTraits(.isHeader)
+                if !t.enabled { Pill(text: t.lastFired == nil ? "paused" : "done") }
             }
-            Section("When") {
-                LabeledContent(t.repeating ? "Repeats" : "Runs",
-                               value: scheduleLine(type: t.type, schedule: t.schedule, repeating: t.repeating, next: next))
-                if t.repeating, t.enabled, let next { LabeledContent("Next", value: next.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).hour().minute())) }
-                if let tz = t.tz { LabeledContent("Time zone", value: tz) }
-                if let last = t.lastFired { LabeledContent("Last ran", value: ago(last)) }
-                LabeledContent("Set up", value: ago(t.createdAt))
+            VStack(alignment: .leading, spacing: 12) {
+                Fact(t.repeating ? "Repeats" : "Runs", scheduleLine(type: t.type, schedule: t.schedule, repeating: t.repeating, next: next))
+                if t.repeating, t.enabled, let next { Fact("Next", next.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).hour().minute())) }
+                if let tz = t.tz { Fact("Time zone", tz) }
+                if let last = t.lastFired { Fact("Last ran", ago(last)) }
+                Fact("Set up", ago(t.createdAt))
             }
-            if let c = t.condition { Section("Watching for") { Text(c) } }
-            Section("What Otto will do") {
-                Text(t.action).font(.callout).textSelection(.enabled)
-            }
+            .panelBox(18)
+            if let c = t.condition { Part("Watching for", spacing: 8) { Text(c) } }
+            Part("What Otto will do", spacing: 8) { Text(t.action).textSelection(.enabled) }
             // Otto changes its own schedules, so both open the composer on the words that ask it: you finish
             // the sentence or just send, and Otto answers in the chat. The schedule goes in by a slug of its
             // line, as a memory does: its words come from the Mac and could be anything, and what's sent from
             // here is sent as you.
             if t.enabled {
                 let name = MemoryDetailScreen.slug(t.gist)
-                Section {
-                    // Coloured here, not left to the tint: opened from a chip, the sheet inherits the bubble's ink.
-                    Button("Change", systemImage: "pencil") { ask("change schedule \(name): ") }.foregroundStyle(.blue)
-                    Button(t.repeating ? "Stop It" : "Cancel It", systemImage: "stop.circle", role: .destructive) { ask("stop schedule \(name)") }.foregroundStyle(.red)
-                } footer: {
-                    Text("Opens the chat with the words ready. Nothing changes until you send them.")
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 8) {
+                        // Coloured here, not left to the tint: opened from a chip, the sheet inherits the bubble's ink.
+                        Button { ask("change schedule \(name): ") } label: { Text("Change").frame(maxWidth: .infinity) }.quietButton(ink: .actionInk)
+                        Button(role: .destructive) { ask("stop schedule \(name)") } label: { Text(t.repeating ? "Stop it" : "Cancel it").frame(maxWidth: .infinity) }.quietButton(ink: .redInk)
+                    }
+                    .font(.headline).controlSize(.large)
+                    Text("Opens the chat with the words ready. Nothing changes until you send them.").font(.subheadline).foregroundStyle(Color.quietInk)
                 }
             }
         }
@@ -159,9 +157,10 @@ struct ScheduleDetail: View {
 
 /// Everything armed, soonest first, and what has already run.
 struct SchedulesScreen: View {
+    @Environment(\.dynamicTypeSize) private var type
     var body: some View {
         Loaded(path: "triggers") { (t: Triggers, reload) in list(t).refreshable { await reload() } }
-            .navigationTitle("Schedules").navigationBarTitleDisplayMode(.inline)
+            .pageTitle("Schedules")
     }
 
     private func list(_ t: Triggers) -> some View {
@@ -170,32 +169,42 @@ struct SchedulesScreen: View {
         let repeating = on.filter { $0.type == "cron" && $0.repeating }.sorted { ($0.nextRun ?? .infinity) < ($1.nextRun ?? .infinity) }
         let mail = on.filter { $0.type == "email" }
         let off = t.triggers.filter { !$0.enabled }.sorted { ($0.lastFired ?? "") > ($1.lastFired ?? "") }
-        return List {
-            if on.isEmpty && !off.isEmpty { Text("Nothing scheduled.").foregroundStyle(.secondary) }
-            if !once.isEmpty { Section("Coming up") { ForEach(once) { row($0) } } }
-            if !repeating.isEmpty { Section("Repeating") { ForEach(repeating) { row($0) } } }
-            if !mail.isEmpty { Section("Watching mail") { ForEach(mail) { row($0) } } }
+        return PageScroll {
+            if on.isEmpty && !off.isEmpty { Lead("Nothing scheduled.") }
+            if !once.isEmpty { Part("Coming up") { grid(once) } }
+            if !repeating.isEmpty { Part("Repeating") { grid(repeating) } }
+            if !mail.isEmpty { Part("Watching mail") { grid(mail) } }
             if !off.isEmpty {
-                Section {
-                    NavigationLink("Done or paused · \(off.count)") {
-                        List { ForEach(off) { row($0) } }.navigationTitle("Done or paused").navigationBarTitleDisplayMode(.inline)
-                    }
-                }
+                NavigationLink {
+                    PageScroll { grid(off) }.navigationTitle("Done or paused").navigationBarTitleDisplayMode(.inline)
+                } label: { MoreRow(text: "Done or paused", count: off.count) }
+                .buttonStyle(.press)
             }
         }
-        .emptyState(t.triggers.isEmpty, "Nothing scheduled", systemImage: "calendar.badge.clock", "Ask Otto to remind you, or to check something on a schedule.")
+        .emptyState(t.triggers.isEmpty, "Nothing scheduled", "Ask Otto to remind you, or to check something on a schedule.")
     }
 
-    private func row(_ t: DashTrigger) -> some View {
-        NavigationLink { ScheduleDetail(id: t.id) } label: {
-            Label {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(t.gist).lineLimit(2)
-                    Text(t.whenLine).font(.footnote).foregroundStyle(.secondary)
+    /// Two across: what sets it off, what it is, and when it's next.
+    private func grid(_ list: [DashTrigger]) -> some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .top), count: type.isAccessibilitySize || list.count == 1 ? 1 : 2), spacing: 10) {   // one on its own has the row
+            ForEach(list) { t in
+                NavigationLink { ScheduleDetail(id: t.id) } label: {
+                    VStack(alignment: .leading, spacing: 12) {
+                        GlyphTile(symbol: t.icon)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(t.gist.capitalizedFirst).font(size: 16, weight: .medium, relativeTo: .callout).lineLimit(4)
+                            Text(t.whenLine.prefix(1).uppercased() + t.whenLine.dropFirst()).font(size: 14, relativeTo: .subheadline).foregroundStyle(Color.quietInk).lineLimit(3)
+                        }
+                    }
+                    .foregroundStyle(.primary).multilineTextAlignment(.leading)
+                    .padding(14).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .background(Color.panel, in: .rect(cornerRadius: 20, style: .continuous))
+                    .contentShape(.rect(cornerRadius: 20, style: .continuous))
+                    .opacity(t.enabled ? 1 : 0.6)
+                    .accessibilityElement(children: .combine)
                 }
-            } icon: { RowIcon(symbol: t.icon) }
-            .opacity(t.enabled ? 1 : 0.5)
+                .buttonStyle(.press)
+            }
         }
     }
-
 }

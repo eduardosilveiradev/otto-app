@@ -303,20 +303,18 @@ struct ApprovalPill: View {
     let tap: () -> Void
     @Environment(\.dynamicTypeSize) private var size
     /// The dot grows with the text, so it still reads as the ask's mark at accessibility sizes.
-    @ScaledMetric(relativeTo: .footnote) private var dot: CGFloat = 7
+    @ScaledMetric(relativeTo: .footnote) private var dot: CGFloat = 9
 
     var body: some View {
-        // At accessibility sizes the time goes under the ask, which gets two lines: the amount leads it and never truncates.
+        // The time under the ask, always: the amount and the payee get the row to themselves, two lines of it once the text is
+        // very large.
         let stacked = size.isAccessibilitySize
-        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout(spacing: 8))
         Button(action: tap) {
-            HStack(alignment: stacked ? .firstTextBaseline : .center, spacing: 8) {
-                // On the ask's first line when it stacks, not halfway down three.
-                Circle().fill(lapsed ? Color.secondary : Color.otto).frame(width: dot, height: dot)
-                    .alignmentGuide(.firstTextBaseline) { $0[.bottom] }
-                layout {
-                    Text(request.ask).foregroundStyle(lapsed ? .secondary : .primary).lineLimit(stacked ? 2 : 1)
-                    if !stacked { Spacer(minLength: 0) }
+            HStack(spacing: 12) {
+                Circle().fill(lapsed ? Color.faintInk : Color.otto).frame(width: dot, height: dot)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(request.ask).font(size: 16, weight: .semibold, relativeTo: .callout)
+                        .foregroundStyle(lapsed ? Color.quietInk : .primary).lineLimit(stacked ? 2 : 1)
                     Group {
                         if lapsed {
                             Text("Expired")
@@ -324,26 +322,23 @@ struct ApprovalPill: View {
                             TimelineView(.periodic(from: .now, by: 15)) { tl in
                                 let left = request.minutesLeft(at: tl.date).map { "\($0) min left" }
                                 let more = waiting > 1 ? "\(waiting) waiting" : nil
-                                Text([more, left].compactMap { $0 }.joined(separator: " · ")).monospacedDigit()
+                                Text([more, left].compactMap { $0 }.joined(separator: ", ")).monospacedDigit()
                             }
                         }
                     }
-                    .foregroundStyle(.secondary).lineLimit(1).fixedSize()
+                    .font(size: 14, relativeTo: .subheadline).foregroundStyle(Color.quietInk).lineLimit(1)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 Image(systemName: lapsed ? "xmark" : "chevron.up")
-                    .font(size: 10, weight: .semibold, relativeTo: .caption2)
-                    .foregroundStyle(.secondary)
+                    .font(size: 13, weight: .semibold, relativeTo: .footnote)
+                    .foregroundStyle(Color.quietInk)
             }
-            .font(size: 13, weight: .medium, relativeTo: .footnote)
-            .padding(.vertical, stacked ? 8 : 0)
-            .frame(minHeight: 34)
-            // 44pt to tap, reaching into the gap above the box, as the helpers capsule does.
-            .padding(.bottom, 10).contentShape(.rect).padding(.bottom, -10)
+            .padding(.vertical, 10)
+            .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .padding(.horizontal, 12)
-        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 17, style: .continuous))   // the glass answers the touch
+        .padding(.horizontal, 18)
+        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: ComposerUI.bar / 2, style: .continuous))   // the bar's own corner; the glass answers the touch
         .accessibilityLabel(lapsed ? "Expired before you answered: \(request.ask)" : waiting > 1 ? "\(waiting) waiting on you. The newest: \(request.ask)" : "Waiting on you: \(request.ask)")
         .accessibilityValue(lapsed ? "" : request.minutesLeft(at: .now).map { "\($0) minutes left" } ?? "")
         .accessibilityHint(lapsed ? "Dismisses it" : "Opens it to approve or decline")
@@ -358,6 +353,7 @@ struct ApprovalSheet: View {
     init(request: ApprovalRequest) { given = request }
     @State private var busy = false
     @State private var failed: String?
+    @Environment(\.accessibilityReduceMotion) private var still
     /// The decision sent without an answer: the sheet then only offers that one again. Kept by the
     /// store, so Later and the pill bringing the sheet back can't offer the other one.
     private var unconfirmed: ApprovalDecision? { store.unconfirmedApprovals[request.id] }
@@ -375,55 +371,58 @@ struct ApprovalSheet: View {
         #endif
     }
     @Environment(\.dynamicTypeSize) private var size
-    /// A title too long for the bar would be cut off there, and it's the ask: so it's the sheet's first row instead, whole.
-    /// ponytail: by length, not measured. Beside Later the bar holds about 30 characters at the default text size and
-    /// 25 from extra-extra-large up (its title stops growing there); erring short only moves a title into the list.
-    private var titleInList: Bool { !paid && request.payment == nil && request.title.count > (size >= .xxLarge ? 20 : 30) }
     /// Paid: the decision has gone to the Mac, and the receipt prints before the sheet closes.
     /// `-receiptDemo`: straight to the receipt, for recordings (Face ID can't be tapped in the simulator).
     @State private var paid = ProcessInfo.processInfo.arguments.contains("-receiptDemo")
+    /// Approved, and the Mac has it: the button says so for a moment, then the sheet closes itself.
+    @State private var done = false
     /// How much of the bar's fade shows: none while nothing lies under the bar, all of it once 36pt does.
     @State private var fade = 0.0
 
     var body: some View {
         NavigationStack {
-            List {
-                if titleInList {
-                    Section { Text(request.title).font(.headline).accessibilityAddTraits(.isHeader) }
-                }
-                // At accessibility sizes what a lasting yes means is the first thing on the sheet (in the bar it could
-                // push the buttons off the screen; at the end of the list it would be out of sight of them).
-                if !paid, size.isAccessibilitySize, let lasting, !wider.isEmpty, unconfirmed == nil {
-                    Section { Text(lasting).fontWeight(.semibold) }
-                }
-                if paid, let p = request.payment {
-                    Section { PrintedReceipt(payment: p).listRowBackground(Color.clear).listRowInsets(EdgeInsets()) } footer: {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    if !paid, request.payment == nil {
+                        Text(request.title).font(size: 28, weight: .semibold, relativeTo: .title).tracking(-0.5)
+                            .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
+                    }
+                    // At accessibility sizes what a lasting yes means is the first thing on the sheet (in the bar it could
+                    // push the buttons off the screen; at the end of the page it would be out of sight of them).
+                    if !paid, size.isAccessibilitySize, let lasting, !wider.isEmpty, unconfirmed == nil {
+                        Text(lasting).fontWeight(.semibold)
+                    }
+                    if paid, let p = request.payment {
+                        PrintedReceipt(payment: p)
                         // What the slip is: your yes, on its way. The payment is Otto's to make and to report.
                         Text(p.test == true ? "A test: nothing is charged." : "Your Mac has your yes. Otto pays it now and tells you in the chat when it’s done.")
-                            .frame(maxWidth: .infinity).multilineTextAlignment(.center)
+                            .foregroundStyle(Color.quietInk).frame(maxWidth: .infinity).multilineTextAlignment(.center)
+                    } else if let p = request.payment { paymentRows(p) } else if let d = request.draft { draftRows(d) } else { changeRows }
+                    // (Out of reach is said in the bar, beside the buttons it turns off.)
+                    if let failed = (failed == Self.outOfReach ? nil : failed) ?? unconfirmed.map({ _ in Self.unconfirmedLine }) {
+                        Text(failed).foregroundStyle(Color.redInk)
                     }
-                } else if let p = request.payment { paymentRows(p) } else if let d = request.draft { draftRows(d) } else { changeRows }
-                // (Out of reach is said in the bar, beside the buttons it turns off.)
-                if let failed = (failed == Self.outOfReach ? nil : failed) ?? unconfirmed.map({ _ in Self.unconfirmedLine }) {
-                    Section { Text(failed).foregroundStyle(Color.redInk).font(.footnote) }
                 }
+                .frame(maxWidth: 640, alignment: .leading).frame(maxWidth: .infinity)
+                .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 16)
             }
+            .background(Color.ground)
             // What's left to scroll is what sits under the bar. A sheet that fits, or one scrolled to its end, has
             // none, so its last row isn't faded; one with more below fades it as it goes under the buttons. Less the
-            // list's own blank margin under its last section (17pt, measured), so the fade starts when the row does.
-            // ponytail: 17 measured at the default text size; where the system's margin differs, a few points early or late.
+            // 16pt of padding under the last of it, so the fade starts when the words do.
             // Clamped here, so the sheet redraws only over those last 36pt, not on every frame of a scroll.
             .onScrollGeometryChange(for: Double.self) { g in
-                min(max((g.contentSize.height + g.contentInsets.bottom - g.containerSize.height - g.contentOffset.y - 17) / 36, 0), 1)
+                min(max((g.contentSize.height + g.contentInsets.bottom - g.containerSize.height - g.contentOffset.y - 16) / 36, 0), 1)
             } action: { _, f in fade = f }
             // "Approved", not "Paid": the Mac has the go-ahead; the payment itself is Otto's to report in the chat.
-            // The amount the way the sheet writes it ("€17.00"), not the server's "17.00 EUR".
-            .navigationTitle(paid ? "Approved" : request.payment.map { "Pay \($0.money($0.total))" } ?? (titleInList ? "" : request.title))
+            // Before that the ask is the page's own first line, whole, with nothing said twice in the bar.
+            .navigationTitle(paid ? "Approved" : "")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if !paid {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("Later") { store.hideApproval(request.id) }
+                        // Answered: off but still there. An empty bar closes up, and the page jumped under the check.
+                        Button("Later") { store.hideApproval(request.id) }.disabled(done)
                     }
                 }
             }
@@ -433,14 +432,14 @@ struct ApprovalSheet: View {
                 Group {
                 if paid {
                     Button { store.closeApproval(request.id) } label: { Text("Done").frame(maxWidth: .infinity) }
-                        .buttonStyle(.borderedProminent).controlSize(.large)
+                        .font(.headline).mainButton().controlSize(.large)
                         .padding(.horizontal, 16).padding(.vertical, 12)
                 } else if let tried = unconfirmed {
                     // The first answer may have landed: only the same one can be sent again, never the other.
                     Button { Task { await decide(tried.approve, scope: tried.scope) } } label: {
                         Text(tried.approve ? "Try again: \(approveLabel(tried.scope))" : "Try again: Decline").frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.borderedProminent).controlSize(.large)
+                    .font(.headline).mainButton().controlSize(.large)
                     .padding(.horizontal, 16).padding(.vertical, 12)
                 } else {
                 VStack(spacing: 10) {
@@ -448,7 +447,7 @@ struct ApprovalSheet: View {
                 let expiry = TimelineView(.periodic(from: .now, by: 15)) { tl in
                     if let m = request.minutesLeft(at: tl.date) {
                         Text("Expires in \(m) min").monospacedDigit()
-                            .font(.footnote).foregroundStyle(Color.quietInk)
+                            .font(.subheadline).foregroundStyle(Color.quietInk)
                     }
                 }
                 if wider.isEmpty { expiry } else {
@@ -466,9 +465,9 @@ struct ApprovalSheet: View {
                         } label: {
                             HStack(spacing: 4) {
                                 Text(scope == .once ? "Just this once" : scope == .task ? "For this task" : "Always")
-                                Image(systemName: "chevron.up.chevron.down").imageScale(.small).accessibilityHidden(true)
+                                Image(systemName: "chevron.down").imageScale(.small).foregroundStyle(Color.quietInk).accessibilityHidden(true)
                             }
-                            .font(.subheadline.weight(.medium))
+                            .font(.subheadline.weight(.medium)).foregroundStyle(.primary)
                             // 44pt to tap, reaching into the gaps above and below, as the capsule over the composer does.
                             .padding(.vertical, 13).contentShape(.rect).padding(.vertical, -13)
                         }
@@ -478,7 +477,7 @@ struct ApprovalSheet: View {
                     // What the wider yes means, before Face ID: said in words, not left to the menu's label. At
                     // accessibility sizes it's the list's first row instead: here it could push the buttons off the screen.
                     if let lasting, !size.isAccessibilitySize {
-                        Text(lasting).font(.footnote).foregroundStyle(.secondary)
+                        Text(lasting).font(.subheadline).foregroundStyle(Color.quietInk)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .transition(.opacity)
                     }
@@ -487,7 +486,7 @@ struct ApprovalSheet: View {
                 // can't go. After a try that never left the phone, it says that nothing was sent.
                 if store.asleep || failed == Self.outOfReach {
                     Text(failed == Self.outOfReach ? Self.outOfReach : "Your Mac is out of reach. You can answer when it’s back.")
-                        .font(.footnote).foregroundStyle(failed == Self.outOfReach ? Color.redInk : Color.secondary)
+                        .font(.subheadline).foregroundStyle(failed == Self.outOfReach ? Color.redInk : Color.quietInk)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 // Side by side; one over the other once the text is too large for two to share a line, yes on top.
@@ -497,16 +496,21 @@ struct ApprovalSheet: View {
                         Text("Decline").frame(maxWidth: .infinity)
                     }
                     .quietButton()
-                    if !size.isAccessibilitySize { no }
+                    if !size.isAccessibilitySize && !done { no }
                     Button { Task { await decide(true, scope: scope) } } label: {
-                        Label(approveLabel(scope), systemImage: "faceid").frame(maxWidth: .infinity)
+                        // Face ID's glyph breathes while it looks at you, and turns into the check once the Mac has the yes.
+                        Label(done ? (request.draft != nil ? "Sent to your Mac" : "Approved") : approveLabel(scope), systemImage: done ? "checkmark" : "faceid")
+                            .symbolEffect(.pulse, isActive: busy && !done)
+                            .contentTransition(still ? .opacity : .symbolEffect(.replace.downUp))
+                            .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
-                    if size.isAccessibilitySize { no }
+                    .mainButton()
+                    if size.isAccessibilitySize && !done { no }
                 }
                 .font(.headline)
                 .controlSize(.large)
-                .disabled(busy || store.asleep)
+                .disabled((busy || store.asleep) && !done)
+                .allowsHitTesting(!done)
                 }
                 .animation(.easeOut(duration: 0.2), value: scope)   // the line under the picker fades in; nothing slides
                 // Back in reach, the line that said it wasn't goes: the answer can be given now.
@@ -517,57 +521,71 @@ struct ApprovalSheet: View {
                 .bottomBarFade(fade)
             }
         }
+        .tint(.primary)
         .interactiveDismissDisabled()
         // On screen: now the Mac can be told the owner has been alerted (it holds its own push until then).
         .onAppear { store.sawApproval(request.id) }
     }
 
-    @ViewBuilder private func paymentRows(_ p: ApprovalRequest.Payment) -> some View {
-        Section {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(p.money(p.total)).font(size: 34, weight: .semibold, relativeTo: .largeTitle)   // proportional: a tabular 1 leaves a gap at this size
-                    .lineLimit(1).minimumScaleFactor(0.5).allowsTightening(true)
-                Text(p.merchant).font(.headline)
-                if let site = p.site { Text(site).font(.subheadline).foregroundStyle(Color.quietInk) }
-                // The card is part of what Face ID approves, so it's with the amount, never under the fade.
-                // In the text colour: it's read before Face ID, so it gets full contrast, not the secondary grey.
-                Label(p.method, systemImage: "creditcard").font(.subheadline)
-                    .labelStyle(PlainIcon()).padding(.top, 6)
+    /// A panel of the things to know before saying yes.
+    private func warnings(_ title: LocalizedStringKey, _ lines: [(String, String)]) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(title).font(size: 17, weight: .semibold, relativeTo: .headline).accessibilityAddTraits(.isHeader)
+            ForEach(Array(lines.enumerated()), id: \.offset) { _, l in
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Image(systemName: l.1).foregroundStyle(Color.ottoInk).accessibilityHidden(true)
+                    Text(l.0).fixedSize(horizontal: false, vertical: true)
+                }
+                .accessibilityElement(children: .combine)
             }
-            .padding(.bottom, 8)   // the 34pt amount brings its own room above it
-            .accessibilityElement(children: .combine)
         }
+        .panelBox(18)
+    }
+
+    @ViewBuilder private func paymentRows(_ p: ApprovalRequest.Payment) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(p.money(p.total)).font(size: 64, weight: .semibold, relativeTo: .largeTitle).tracking(-2.4)   // proportional: a tabular 1 leaves a gap at this size
+                .lineLimit(1).minimumScaleFactor(0.4).allowsTightening(true)
+            Text("to \(p.merchant)").font(size: 24, weight: .semibold, relativeTo: .title2).tracking(-0.3)
+            if let site = p.site { Text(site).foregroundStyle(Color.quietInk) }
+        }
+        .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
+
+        // The card is part of what Face ID approves, so it's with the amount, never under the fade, in the text colour.
+        HStack(spacing: 12) {
+            GlyphTile(symbol: "creditcard")
+            Text(p.method).font(size: 17, weight: .medium, relativeTo: .body)
+        }
+        .accessibilityElement(children: .combine)
 
         // Right under the amount, so a caveat (no refunds, a seat hold) is read before the lines and the
         // buttons, never left under the bar's fade at the bottom of a long list.
         if !p.notes.isEmpty || p.test == true {
-            Section {
-                if p.test == true { Label("Test — nothing will be charged", systemImage: "testtube.2").foregroundStyle(.secondary) }
-                ForEach(p.notes, id: \.self) { Label($0, systemImage: "exclamationmark.circle").font(.subheadline) }
-            } header: { Text("Before you pay") }
-            .labelStyle(PlainIcon())   // a caveat isn't an action: its glyph takes the text colour, not the blue
+            warnings("Before you pay", (p.test == true ? [("This is a test. Nothing will be charged.", "testtube.2")] : []) + p.notes.map { ($0, "exclamationmark.circle") })
         }
 
-        Section {
+        VStack(alignment: .leading, spacing: 14) {
             ForEach(Array(p.items.enumerated()), id: \.offset) { _, i in
                 HStack(alignment: .firstTextBaseline) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(i.quantity > 1 ? "\(i.quantity) × \(i.name)" : i.name)
-                        if let d = i.detail { Text(d).font(.footnote).foregroundStyle(Color.quietInk) }
+                        if let d = i.detail { Text(d.commas).font(.subheadline).foregroundStyle(Color.quietInk) }
                     }
                     Spacer(minLength: 8)
                     Text(p.money(i.unit * Double(i.quantity))).monospacedDigit().lineLimit(1).layoutPriority(1)   // the name wraps first
                 }
                 .accessibilityElement(children: .combine)
             }
+            Rectangle().fill(Color.hairline).frame(height: 0.5)
             HStack {
-                Text("Total").fontWeight(.semibold)
+                Text("Total")
                 Spacer()
-                Text(p.money(p.total)).fontWeight(.semibold).monospacedDigit()
+                Text(p.money(p.total)).monospacedDigit()
             }
-        } header: { Text("Items") }
-
-
+            .fontWeight(.semibold)
+            .accessibilityElement(children: .combine)
+        }
+        .panelBox(18)
     }
 
     /// A message Otto wants to send: who gets it comes first and whole. Who it reaches is what Face ID
@@ -575,23 +593,23 @@ struct ApprovalSheet: View {
     /// The caveats, first: read before the rest and never left under the bar's fade, as on a payment.
     @ViewBuilder private var caveats: some View {
         if let notes = request.notes, !notes.isEmpty {
-            Section {
-                ForEach(notes, id: \.self) { Label($0, systemImage: "exclamationmark.circle").font(.subheadline) }
-            } header: { Text(request.draft != nil ? "Before you send" : "Before you approve") }
-            .labelStyle(PlainIcon())
+            warnings(request.draft != nil ? "Before you send" : "Before you approve", notes.map { ($0, "exclamationmark.circle") })
         }
     }
 
     @ViewBuilder private func draftRows(_ d: ApprovalRequest.Draft) -> some View {
         caveats
-        Section {
+        VStack(alignment: .leading, spacing: 18) {
+            Text(d.channelName).font(size: 17, weight: .semibold, relativeTo: .headline).accessibilityAddTraits(.isHeader)
             field("To", d.to)
             if let cc = d.cc, !cc.isEmpty { field("Cc", cc) }
             if let subject = d.subject, !subject.isEmpty { field("Subject", [subject]) }
             if let files = d.attachments, !files.isEmpty { field(files.count == 1 ? "Attachment" : "Attachments", files) }
-        } header: { Text(d.channelName) }
-        Section("Message") { Text(d.body).textSelection(.enabled) }
-        if !request.summary.isEmpty { Section("Why Otto is sending it") { Text(request.summary) } }
+            Rectangle().fill(Color.hairline).frame(height: 0.5)
+            Text(d.body).textSelection(.enabled)
+        }
+        .panelBox(18)
+        if !request.summary.isEmpty { Part("Why Otto is sending it", spacing: 8) { Text(request.summary) } }
     }
 
     /// A header line of the message, as Mail writes one: its name small above, each value on a line of its
@@ -600,7 +618,7 @@ struct ApprovalSheet: View {
     /// call it ("Marta <someone-else@…>" must not read as Marta).
     private func field(_ label: String, _ values: [String]) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(values.count > 3 ? "\(label) · \(values.count)" : label).font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+            Text(values.count > 3 ? "\(label) (\(values.count))" : label).font(.subheadline).foregroundStyle(Color.quietInk)
             VStack(alignment: .leading, spacing: 8) {
             ForEach(Array(values.enumerated()), id: \.offset) { _, v in
                 if let m = v.firstMatch(of: /^\s*(.+?)\s*<([^<>]+)>\s*$/) {
@@ -613,45 +631,34 @@ struct ApprovalSheet: View {
             }
             }
         }
-        .padding(.vertical, 2)
         .accessibilityElement(children: .combine)
     }
 
     @ViewBuilder private var changeRows: some View {
         caveats
-        Section {
-            Text(request.summary)
-                .font(.body)
-                .textSelection(.enabled)
-        } header: { Text("What it does") }
+        Text(request.summary).textSelection(.enabled)
 
         if !request.files.isEmpty {
-        Section {
-            ForEach(request.files, id: \.path) { f in
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(f.path).font(.system(.subheadline, design: .monospaced)).lineLimit(2)
-                        Spacer(minLength: 4)
+            Part("Changes in ^[\(request.files.count) file](inflect: true)") {
+                ForEach(request.files, id: \.path) { f in
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(f.path).font(.system(.subheadline, design: .monospaced).weight(.medium)).lineLimit(2)
+                        Text(f.why.capitalizedFirst)
+                        if let lines = f.lines, !lines.isEmpty { DiffPreview(lines: lines) }
                         // Guarded is why this needs you, so it wears the mark; any other tier is only named.
                         if f.tier == "guarded" { NeedsMark(text: f.tier) }
-                        else { Text(f.tier.prefix(1).uppercased() + f.tier.dropFirst()).font(.footnote).foregroundStyle(.secondary) }
+                        else { Text(f.tier.capitalizedFirst).font(.subheadline).foregroundStyle(Color.quietInk) }
                     }
-                    Text(f.why.prefix(1).uppercased() + f.why.dropFirst()).font(.footnote).foregroundStyle(.secondary)
-                    if let lines = f.lines, !lines.isEmpty { DiffPreview(lines: lines).padding(.top, 6) }
+                    .panelBox()
                 }
-                .padding(.vertical, 2)
+                if let totals { Text(totals).font(.subheadline).foregroundStyle(Color.quietInk) }
             }
-        } header: {
-            Text(request.files.count == 1 ? "Changes · 1 file" : "Changes · \(request.files.count) files")
-        } footer: {
-            if let totals { Text(totals) }
-        }
         }
 
         // A stat that isn't git's summary is the change itself (the memory clean-up sends the lines it
         // drops): what you approve stays on the screen, tinted like the previews.
         if totals == nil, let stat = request.stat, !stat.isEmpty {
-            Section("Details") { DiffPreview(lines: stat.split(whereSeparator: \.isNewline).map(String.init), whole: true) }
+            Part("Details") { DiffPreview(lines: stat.split(whereSeparator: \.isNewline).map(String.init), whole: true) }
         }
     }
 
@@ -694,17 +701,25 @@ struct ApprovalSheet: View {
             } catch let e as LAError where [.userCancel, .appCancel, .systemCancel].contains(e.code) {
                 return   // you cancelled it yourself: nothing to report
             } catch {
-                failed = "Not approved — \(error.localizedDescription)"
+                failed = "Not approved. \(error.localizedDescription)"
                 return
             }
         }
-        // A paid payment goes to the Mac now, then the sheet stays for the receipt until Done.
-        let keep = approve && request.payment != nil   // the receipt stays up until Done
+        // A yes goes to the Mac now, and the sheet stays: a payment's for its receipt, until Done; any other just long
+        // enough for the button to say it's done.
+        let keep = approve
         let outcome = await store.decide(request.id, approve: approve, scope: scope, keep: keep)
         // Felt as well as seen. A payment's slip gives its own tick and thump as it prints.
-        if !(keep && outcome == .done) { UINotificationFeedbackGenerator().notificationOccurred(outcome == .done ? .success : .warning) }
+        if !(keep && request.payment != nil && outcome == .done) { UINotificationFeedbackGenerator().notificationOccurred(outcome == .done ? .success : .warning) }
         switch outcome {
-        case .done: if keep { withAnimation(.snappy) { paid = true } }
+        case .done where approve && request.payment != nil: withAnimation(.snappy) { paid = true }
+        case .done:
+            guard approve else { return }
+            withAnimation(.spring(duration: 0.35, bounce: 0)) { done = true }
+            AccessibilityNotification.Announcement(request.draft != nil ? "Sent to your Mac" : "Approved").post()
+            // Its own task, not the sheet's: it closes whatever becomes of the view meanwhile.
+            let id = request.id, store = store
+            Task { try? await Task.sleep(for: .milliseconds(700)); store.closeApproval(id) }
         // It never left the phone: nothing was decided, so nothing is held to, and either answer is still open.
         case .notSent: failed = Self.outOfReach
         case .gone: failed = "This had expired before your answer reached your Mac, so nothing was done. Ask Otto again."
@@ -745,7 +760,7 @@ private struct DiffPreview: View {
                     .accessibilityLabel((removed ? "Removed: " : added ? "Added: " : "") + code)
             }
         }
-        .clipShape(.rect(cornerRadius: 8, style: .continuous))
+        .padding(.vertical, 6).background(Color.raised).clipShape(.rect(cornerRadius: 12, style: .continuous))
     }
 }
 
@@ -885,14 +900,14 @@ struct PrintedReceipt: View {
 
     private var paper: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Image(systemName: "sparkle").font(.system(size: 16, weight: .bold)).foregroundStyle(.white)
+            Image(systemName: "checkmark").font(.system(size: 15, weight: .bold)).foregroundStyle(.white)
                 .frame(width: 32, height: 32).background(Color(white: 0.12), in: .rect(cornerRadius: 6))
                 .frame(maxWidth: .infinity).padding(.bottom, 14)
             dashed
             ForEach(Array(payment.items.enumerated()), id: \.offset) { _, i in
                 VStack(alignment: .leading, spacing: 1) {
                     row((i.quantity > 1 ? "\(i.quantity) × \(i.name)" : i.name).uppercased(), payment.money(i.unit * Double(i.quantity))).fontWeight(.bold)
-                    if let d = i.detail { Text(d).foregroundStyle(Color(white: 0.45)) }
+                    if let d = i.detail { Text(d.commas).foregroundStyle(Color(white: 0.45)) }
                 }
                 .padding(.vertical, 4)
             }
@@ -908,7 +923,7 @@ struct PrintedReceipt: View {
             .padding(.vertical, 6)
             Barcode(seed: payment.merchant + payment.money(payment.total)).frame(height: 34).padding(.top, 10).padding(.horizontal, 30)
                 .accessibilityHidden(true)
-            Text(payment.test == true ? "TEST · NOTHING CHARGED" : "APPROVED · NOT PAID YET").font(size: 9, design: .monospaced, relativeTo: .caption2)
+            Text(payment.test == true ? "Test only. No charge." : "Approved. Not paid yet.").font(size: 9, design: .monospaced, relativeTo: .caption2)
                 .foregroundStyle(Color(white: 0.5)).frame(maxWidth: .infinity).padding(.top, 4)
         }
         .font(size: 11, weight: .medium, design: .monospaced, relativeTo: .caption2)
@@ -994,6 +1009,7 @@ struct PrintedReceipt: View {
         }
         guard let want, let top = Self.top() else { return }
         let host = UIHostingController(rootView: ApprovalSheet(request: want).environment(store))
+        host.view.backgroundColor = .ground   // a sheet put up from UIKit takes no presentationBackground
         host.isModalInPresentation = true   // closed only by its own buttons (Later hides it)
         top.present(host, animated: true)
         shown = host; shownID = want.id
