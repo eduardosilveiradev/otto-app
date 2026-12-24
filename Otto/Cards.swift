@@ -115,7 +115,7 @@ extension ActionButton {
     /// (a pill's quiet grey); a no-break space keeps it on the label's first or last word when it wraps.
     func tapLabel(ink: Color = .quietInk) -> Text {
         let mark = { (symbol: String) in Text(Image(systemName: symbol)).foregroundStyle(ink) }
-        let words = Text(verbatim: label)
+        let words = Text(verbatim: self.words)
         if data == Self.openChangelog { return words }   // opens a screen here: nothing is sent, so no reply mark
         if url != nil { return Text("\(words)\u{00A0}\(mark("arrow.up.forward.square"))") }
         return Text("\(mark(copy != nil ? "doc.on.doc" : "arrow.turn.down.right"))\u{00A0}\(words)")
