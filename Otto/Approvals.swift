@@ -993,6 +993,20 @@ struct PrintedReceipt: View {
     private(set) var covering = false
     @ObservationIgnored private weak var shown: UIViewController? { didSet { covering = shown != nil } }
     @ObservationIgnored private var shownID: String?
+    @ObservationIgnored fileprivate let rows = NSMapTable<NSString, UIView>.strongToWeakObjects()
+
+    /// Behind the contact card's row for one that waits: where it is.
+    struct Row: UIViewRepresentable {
+        let id: String
+        func makeUIView(context: Context) -> UIView {
+            let v = UIView()
+            v.isUserInteractionEnabled = false
+            v.layer.cornerRadius = 24
+            v.layer.cornerCurve = .continuous
+            return v
+        }
+        func updateUIView(_ v: UIView, context: Context) { ApprovalPresenter.shared.rows.setObject(v, forKey: id as NSString) }
+    }
 
     func sync(_ store: OttoStore) {
         let want = store.shownApproval
@@ -1011,6 +1025,16 @@ struct PrintedReceipt: View {
         let host = UIHostingController(rootView: ApprovalSheet(request: want).environment(store))
         host.view.backgroundColor = .ground   // a sheet put up from UIKit takes no presentationBackground
         host.isModalInPresentation = true   // closed only by its own buttons (Later hides it)
+        // Its row on the contact card is on screen: it grows out of that, as the card's pages do out of theirs.
+        if let row = rows.object(forKey: want.id as NSString), row.window != nil {
+            if UIAccessibility.isReduceMotionEnabled {
+                host.modalTransitionStyle = .crossDissolve
+            } else {
+                let fixed = UIViewController.Transition.ZoomOptions()
+                fixed.interactiveDismissShouldBegin = { _ in false }
+                host.preferredTransition = .zoom(options: fixed) { [weak row] _ in row }
+            }
+        }
         top.present(host, animated: true)
         shown = host; shownID = want.id
     }

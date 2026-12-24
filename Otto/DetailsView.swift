@@ -265,14 +265,16 @@ struct DetailsView: View {
 
     // MARK: The day
 
-    /// What waits on your yes or your answer: an approval put off with Later, a coding job with a question.
+    /// What waits on your yes or your answer: an approval, a coding job with a question. An approval's row stays while its sheet is
+    /// up, for Later to shrink it back into.
     @ViewBuilder private var needsYou: some View {
-        let asks = store.approvals.filter { store.hiddenApprovals.contains($0.id) }
+        let asks = store.approvals
         let jobs = store.jobs.byID.values.filter(\.needsYou).sorted { ($0.startedAt ?? "") > ($1.startedAt ?? "") }
         if !asks.isEmpty || !jobs.isEmpty {
             Section {
                 ForEach(asks) { a in
                     waits(a.ask, a.minutesLeft(at: .now).map { "\($0) min left" } ?? "Waiting for your approval") { store.reopenApproval(a.id) }
+                        .background(ApprovalPresenter.Row(id: a.id))
                         .opens(a.id, in: zoom)
                 }
                 ForEach(jobs) { j in
