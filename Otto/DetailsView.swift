@@ -29,6 +29,8 @@ struct DetailsView: View {
     @AppStorage("talkSounds") private var talkSounds = true
     /// `-screen Money` opens straight onto a page, for screenshots.
     @State private var screen = UserDefaults.standard.string(forKey: "screen")
+    /// What each row hands to what opens from it (opens).
+    @Namespace private var zoom
     /// Someone tapped in iPhone Search: their page, over whatever the card is showing.
     @State private var person: String?
     /// Set each time the address or token is submitted; the check under the token answers for it.
@@ -137,33 +139,9 @@ struct DetailsView: View {
                     if let card = p.cards.first(where: { $0.name == name }) { PersonScreen(card: card) } else { PeopleScreen() }
                 }
                 .id(name)   // another tap while one is open: that person's own page, not the last one's memories
+                .grows(from: "People", in: zoom)
             }
-            .navigationDestination(item: $screen) { name in
-                switch name {
-                case "Loops": LoopsScreen()
-                case "Schedules": SchedulesScreen()
-                case "Calls": CallsScreen()
-                case "Memory": MemoryScreen()
-                case "People": PeopleScreen()
-                case "Money": MoneyScreen()
-                case "Money this month": MoneyScreen(month: monthKey())   // the spending widget's door
-                case "Health": HealthScreen()
-                case "Sleep": HealthScreen(page: .sleep)
-                case "Body battery": HealthScreen(page: .battery)
-                case "Steps": HealthScreen(page: .steps)
-                case "Heart": HealthScreen(page: .heart)
-                case "Trips": TripsScreen()
-                case "Passport": PassportScreen()
-                case "Packages": PackagesScreen()
-                case "Activity": ActivityScreen()
-                case "Status": StatusScreen()
-                case "Settings": SettingsView()
-                case "Glasses": GlassesScreen()
-                case "Rules": RulesScreen()
-                case "WhatsNew": WhatsNewScreen()
-                default: DevicesScreen()
-                }
-            }
+            .navigationDestination(item: $screen) { opened($0) }
             .tint(.primary)
             // Messages' card: a back chevron in a glass circle.
             .toolbar {
@@ -174,7 +152,7 @@ struct DetailsView: View {
             }
             .navigationBarTitleDisplayMode(.inline)
             .sheet(isPresented: Binding(get: { openJob != nil }, set: { if !$0 { openJob = nil } })) {
-                if let id = openJob { JobSheet(id: id).environment(store) }
+                if let id = openJob { JobSheet(id: id).environment(store).grows(from: id, in: zoom) }
             }
             .sheet(isPresented: $scanning) {
                 QRScanner { code in
@@ -189,6 +167,7 @@ struct DetailsView: View {
                     Button("Cancel", systemImage: "xmark") { scanning = false }
                         .labelStyle(.iconOnly).buttonStyle(.glass).controlSize(.large).padding()
                 }
+                .grows(from: "scan", in: zoom)
             }
             // Rows scrolled up blur away under the clock and the back button, as in Settings; no ruled line.
             .scrollEdgeEffectStyle(.soft, for: .top)
@@ -294,9 +273,11 @@ struct DetailsView: View {
             Section {
                 ForEach(asks) { a in
                     waits(a.ask, a.minutesLeft(at: .now).map { "\($0) min left" } ?? "Waiting for your approval") { store.reopenApproval(a.id) }
+                        .opens(a.id, in: zoom)
                 }
                 ForEach(jobs) { j in
                     waits(j.title.isEmpty ? String(localized: "Coding job") : j.title, j.question?.text ?? "Waiting for your answer") { openJob = j.id }
+                        .opens(j.id, in: zoom)
                 }
             } header: { aside("Needs you") }
         }
@@ -307,8 +288,9 @@ struct DetailsView: View {
             HStack(spacing: 12) {
                 Circle().fill(Color.otto).frame(width: 9, height: 9).accessibilityHidden(true)   // the part's name says it
                 twoLines(title, line)
-                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Color.faintInk).accessibilityHidden(true)
+                chevron
             }
+            .fillsRow()
         }
     }
 
@@ -384,26 +366,69 @@ struct DetailsView: View {
         Section {
             // Counted from the page's own list: the brief names only the loops that matter today.
             let open = loops?.open.filter { store.loopMarks[$0.id]?.done != true }.count
-            page("Loops", "checklist", open.map { $0 == 0 ? "None open" : "\($0) open" }) { LoopsScreen() }
+            page("Loops", "checklist", open.map { $0 == 0 ? "None open" : "\($0) open" })
             let next = store.brief?.triggers.map(\.next).min()
-            page("Schedules", "calendar.badge.clock", next.map { Calendar.current.isDateInToday($0) ? $0.formatted(date: .omitted, time: .shortened) : $0.formatted(.relative(presentation: .named)) }) { SchedulesScreen() }
-            page("Money", "creditcard", spent?.byCurrency.first.map { "\(money($0.total, $0.currency)) this month" }) { MoneyScreen() }
+            page("Schedules", "calendar.badge.clock", next.map { Calendar.current.isDateInToday($0) ? $0.formatted(date: .omitted, time: .shortened) : $0.formatted(.relative(presentation: .named)) })
+            page("Money", "creditcard", spent?.byCurrency.first.map { "\(money($0.total, $0.currency)) this month" })
             let arriving = parcels?.arriving().parcels.count ?? 0, coming = parcels?.packages.count { $0.status != "delivered" } ?? 0
-            page("Packages", "shippingbox", arriving > 0 ? "\(arriving) arriving today" : coming > 0 ? "\(coming) on the way" : nil) { PackagesScreen() }
-            page("Memory", "brain") { MemoryScreen() }
-            page("People", "person.2") { PeopleScreen() }
-            if hasHealth { page("Health", "heart") { HealthScreen() } }
-            page("Calls", "phone") { CallsScreen() }
-            page("Trips", "airplane") { TripsScreen() }
-            page("Passport", "globe.europe.africa") { PassportScreen() }
-            page("Activity", "waveform.path.ecg") { ActivityScreen() }
-            page("Glasses", "eyeglasses") { GlassesScreen() }
+            page("Packages", "shippingbox", arriving > 0 ? "\(arriving) arriving today" : coming > 0 ? "\(coming) on the way" : nil)
+            page("Memory", "brain")
+            page("People", "person.2")
+            if hasHealth { page("Health", "heart") }
+            page("Calls", "phone")
+            page("Trips", "airplane")
+            page("Passport", "globe.europe.africa")
+            page("Activity", "waveform.path.ecg")
+            page("Glasses", "eyeglasses")
         }
     }
 
-    private func page(_ title: LocalizedStringKey, _ symbol: String, _ news: String? = nil, @ViewBuilder to page: @escaping () -> some View) -> some View {
-        NavigationLink(destination: page) {
-            LabeledContent { if let news { value(news) } } label: { Label(title, systemImage: symbol).labelStyle(PlainIcon()) }
+    private func page(_ name: String, _ symbol: String, _ news: String? = nil) -> some View {
+        row(name) { LabeledContent { if let news { value(news) } } label: { Label(LocalizedStringKey(name), systemImage: symbol).labelStyle(PlainIcon()) } }
+    }
+
+    /// A row that opens the page of this name.
+    private func row(_ name: String, @ViewBuilder says: () -> some View) -> some View {
+        NavigationLink { opened(name) } label: { HStack(spacing: 8) { says(); chevron }.fillsRow() }
+            .navigationLinkIndicatorVisibility(.hidden)   // the list draws its own outside the row's words, where the page couldn't grow over it
+            .opens(name, in: zoom)
+    }
+
+    /// The page a name opens: from its row, or from a door outside (`screen`), whose names say a little more. It grows out of
+    /// its row and shrinks back into it.
+    private func opened(_ name: String) -> some View {
+        let row = switch name {
+        case "Money this month": "Money"   // the spending widget's door
+        case "Sleep", "Body battery", "Steps", "Heart": "Health"
+        default: name
+        }
+        return named(name).grows(from: row, in: zoom)
+    }
+
+    @ViewBuilder private func named(_ name: String) -> some View {
+        switch name {
+        case "Loops": LoopsScreen()
+        case "Schedules": SchedulesScreen()
+        case "Calls": CallsScreen()
+        case "Memory": MemoryScreen()
+        case "People": PeopleScreen()
+        case "Money": MoneyScreen()
+        case "Money this month": MoneyScreen(month: monthKey())
+        case "Health": HealthScreen()
+        case "Sleep": HealthScreen(page: .sleep)
+        case "Body battery": HealthScreen(page: .battery)
+        case "Steps": HealthScreen(page: .steps)
+        case "Heart": HealthScreen(page: .heart)
+        case "Trips": TripsScreen()
+        case "Passport": PassportScreen()
+        case "Packages": PackagesScreen()
+        case "Activity": ActivityScreen()
+        case "Status": StatusScreen()
+        case "Settings": SettingsView()
+        case "Glasses": GlassesScreen()
+        case "Rules": RulesScreen()
+        case "WhatsNew": WhatsNewScreen()
+        default: DevicesScreen()
         }
     }
 
@@ -412,25 +437,23 @@ struct DetailsView: View {
     /// Otto himself: how he's running, what he may do, and what changed in him.
     private var ottoRows: some View {
         Section {
-            NavigationLink("Settings") { SettingsView() }
-            NavigationLink("Status") { StatusScreen() }
-            NavigationLink("Devices") { DevicesScreen() }
-            if hasRules || rulesSeen { NavigationLink("Allowed without asking") { RulesScreen() } }
-            if hasChangelog { whatsNew }
+            row("Settings") { wide("Settings") }
+            row("Status") { wide("Status") }
+            row("Devices") { wide("Devices") }
+            if hasRules || rulesSeen { row("Rules") { wide("Allowed without asking") } }
+            if hasChangelog { row("WhatsNew") { whatsNew } }
         } header: { aside("Otto") }
     }
 
     /// What's new, with the version this copy runs and a dot until its newest release has been opened once.
     private var whatsNew: some View {
         let newest = changelog?.releases.first?.name
-        return NavigationLink { WhatsNewScreen() } label: {
-            LabeledContent("What’s new") {
-                HStack(spacing: 8) {
-                    // "2026-12-06:0.17" is 0.17 here; its day is on the page.
-                    if let name = changelog?.currentName?.split(separator: ":").last { value(String(name)).lineLimit(1) }
-                    if let newest, newest != changelogSeen {
-                        Circle().fill(Color.otto).frame(width: 9, height: 9).accessibilityLabel("New release")
-                    }
+        return LabeledContent("What’s new") {
+            HStack(spacing: 8) {
+                // "2026-12-06:0.17" is 0.17 here; its day is on the page.
+                if let name = changelog?.currentName?.split(separator: ":").last { value(String(name)).lineLimit(1) }
+                if let newest, newest != changelogSeen {
+                    Circle().fill(Color.otto).frame(width: 9, height: 9).accessibilityLabel("New release")
                 }
             }
         }
@@ -509,7 +532,7 @@ struct DetailsView: View {
                 TextField("Otto’s phone number", text: $callNumber, prompt: Text(verbatim: "+1 555 0100")).keyboardType(.phonePad)
             }
             if DataScannerViewController.isSupported && DataScannerViewController.isAvailable {
-                Button("Scan a pairing code") { scanning = true }.fontWeight(.semibold)
+                Button { scanning = true } label: { wide("Scan a pairing code").fillsRow() }.fontWeight(.semibold).opens("scan", in: zoom)
             }
         } header: { aside("Your Mac") } footer: {
             aside("Over Tailscale. Paste a pairing link into the address to fill both. Quit and reopen the app after changing these.")
@@ -539,6 +562,12 @@ struct DetailsView: View {
 
     /// What stands at the end of a row.
     private func value(_ words: String) -> Text { Text(verbatim: words).monospacedDigit().foregroundStyle(Color.quietInk) }
+
+    private func wide(_ words: LocalizedStringKey) -> some View { Text(words).frame(maxWidth: .infinity, alignment: .leading) }
+
+    private var chevron: some View {
+        Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Color.faintInk).accessibilityHidden(true)
+    }
 
     private func twoLines(_ title: String, _ line: String, ink: Color = .primary) -> some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -633,6 +662,23 @@ struct DetailsView: View {
         }
     }
 
+}
+
+private extension View {
+    /// What a row says, out to the edges of its cell (opens).
+    func fillsRow() -> some View {
+        padding(.horizontal, 16).padding(.vertical, 8).frame(maxWidth: .infinity, minHeight: 52, alignment: .leading).contentShape(.rect)
+    }
+    /// A row something opens from. It fills its cell, so what opens grows out of the whole of it, in its colour and with its
+    /// corners, and shrinks back into it.
+    func opens(_ id: String, in zoom: Namespace.ID) -> some View {
+        matchedTransitionSource(id: id, in: zoom) { $0.background(Color.card).clipShape(.rect(cornerRadius: 24, style: .continuous)) }
+            .listRowInsets(EdgeInsets())
+            .alignmentGuide(.listRowSeparatorTrailing) { $0.width - 16 }
+    }
+    /// What opens from that row. The system's own zoom: a finger can catch it half way, and a swipe down on a page at its top
+    /// closes it.
+    func grows(from id: String, in zoom: Namespace.ID) -> some View { navigationTransition(.zoom(sourceID: id, in: zoom)) }
 }
 
 /// One of the contact card's round buttons, with what it does under it.
@@ -764,7 +810,10 @@ struct CardZoom: UIViewRepresentable {
                 host.modalTransitionStyle = .crossDissolve
                 DispatchQueue.main.async { self.face(false) }   // not inside the view update that asked for the card
             } else {
-                host.preferredTransition = .zoom { [weak self] ctx in
+                let swipe = UIViewController.Transition.ZoomOptions()
+                // With a page open the swipe down is that page's: it closes back to the card, and the card stays.
+                swipe.interactiveDismissShouldBegin = { [weak host] in $0.willBegin && host?.onPage != true }
+                host.preferredTransition = .zoom(options: swipe) { [weak self] ctx in
                     guard let self else { return nil }
                     // Asked for as the zoom starts, both ways. On the way in, the header's face goes only now, so there's no gap.
                     if !ctx.zoomedViewController.isBeingDismissed { self.face(false) }
@@ -795,6 +844,12 @@ struct CardZoom: UIViewRepresentable {
     final class Host: UIHostingController<AnyView> {
         var face: (Bool) -> Void = { _ in }
         var gone: () -> Void = {}
+        /// A page is open on the card, or still on its way in or out.
+        var onPage: Bool {
+            func stack(_ vc: UIViewController) -> UINavigationController? { vc as? UINavigationController ?? vc.children.lazy.compactMap(stack).first }
+            guard let pages = stack(self) else { return false }
+            return pages.viewControllers.count > 1 || pages.transitionCoordinator != nil
+        }
         override func viewWillDisappear(_ animated: Bool) {
             super.viewWillDisappear(animated)
             guard isBeingDismissed else { return }
