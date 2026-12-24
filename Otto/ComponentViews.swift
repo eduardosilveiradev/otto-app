@@ -63,7 +63,7 @@ struct DoneLine: View {
     /// Right under a Stamp, which already has the spacing above.
     let afterStamp: Bool
     var body: some View {
-        Text("\(Text(Image(systemName: "checkmark")).fontWeight(.semibold)) \(what.capitalizedFirst)")
+        Text("\(Text(Image(systemName: "checkmark")).fontWeight(.semibold)) \(Text(verbatim: what.capitalizedFirst))")
             .font(size: 14, relativeTo: .subheadline).foregroundStyle(Color.quietInk)
             .multilineTextAlignment(.center).lineLimit(4)
             .frame(maxWidth: .infinity).padding(.horizontal, 24)
@@ -170,7 +170,7 @@ private struct SmallButton: View {
 private struct Settled: View {
     let label: String
     var body: some View {
-        Text("\(Text(Image(systemName: "checkmark")).fontWeight(.semibold)) \(words)")
+        Text("\(Text(Image(systemName: "checkmark")).fontWeight(.semibold)) \(Text(verbatim: words))")
             .font(size: 14, relativeTo: .subheadline).foregroundStyle(Color.quietInk)
     }
     /// Otto carries it out after the tap, so it was asked for, not done.
@@ -295,13 +295,15 @@ private struct CodeCard: View {
             VStack(alignment: .leading, spacing: 14) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(from.map { "Code from \($0)" } ?? "Your code").font(size: 16, weight: .semibold, relativeTo: .callout).lineLimit(2)
-                    Figure(code: code).foregroundStyle(over ? Color.faintInk : .primary)
+                    // Run out, it isn't left lying in the thread to be read.
+                    Figure(code: over ? "••••••" : code).foregroundStyle(over ? Color.faintInk : .primary).accessibilityHidden(over)
                     if let expires { TimeLeft(end: expires) }
                 }
                 if !over {
                     Button {
-                        // Gone from the clipboard in two minutes, and never synced to the Mac's (as the drawer copies it).
-                        UIPasteboard.general.setItems([[UTType.plainText.identifier: code]], options: [.expirationDate: Date().addingTimeInterval(120), .localOnly: true])
+                        // Gone from the clipboard with the code, in two minutes at most, and never synced to the Mac's (as the drawer copies it).
+                        let until = min(expires ?? .distantFuture, Date().addingTimeInterval(120))
+                        UIPasteboard.general.setItems([[UTType.plainText.identifier: code]], options: [.expirationDate: until, .localOnly: true])
                         copied += 1
                     } label: {
                         Label(fresh ? "Copied" : "Copy code", systemImage: fresh ? "checkmark" : "doc.on.doc")
@@ -469,7 +471,7 @@ private struct PullsCard: View {
         guard let state = p.state?.capitalizedFirst else { return Text(facts) }
         let s = state.lowercased()
         let icon = s.contains("conflict") || s.contains("fail") ? "exclamationmark.triangle" : s.contains("clean") || s.contains("ready") || s.contains("pass") ? "checkmark.circle" : "circle.dotted"
-        return Text("\(Text(Image(systemName: icon))) \(state), \(facts)")
+        return Text("\(Text(Image(systemName: icon))) \(Text(verbatim: "\(state), \(facts)"))")
     }
 }
 
@@ -487,13 +489,13 @@ private struct RestartCard: View {
         @State private var copied = false
         /// What to type: the words in backticks, or a slash command.
         private var command: String? {
-            if let m = text.firstMatch(of: /`([^`]+)`/) { return String(m.output.1) }
+            if let m = text.firstMatch(of: /`([^`\n]+)`/) { return String(m.output.1) }
             // "In my terminal, type /mcp." A path has more slashes in it, and isn't one.
             return text.firstMatch(of: /(?:^|\s)(\/[A-Za-z][\w:\-]*)(?=[\s.,;]|$)/).map { String($0.output.1) }
         }
         private var words: Text {
             guard let command, let r = text.range(of: text.contains("`") ? "`\(command)`" : command) else { return Text(text) }
-            return Text("\(String(text[..<r.lowerBound]))\(Text(command).font(.system(.callout, design: .monospaced)).fontWeight(.semibold))\(String(text[r.upperBound...]))")
+            return Text("\(Text(verbatim: String(text[..<r.lowerBound])))\(Text(verbatim: command).font(.system(.callout, design: .monospaced)).fontWeight(.semibold))\(Text(verbatim: String(text[r.upperBound...])))")
         }
         var body: some View {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -543,7 +545,7 @@ private struct AdvisoryCard: View {
                     grade(a).font(size: 14, relativeTo: .subheadline).lineLimit(3).fixedSize(horizontal: false, vertical: true)
                 }
                 if let url = a.url {
-                    SmallButton(text: "Read about it", symbol: "arrow.up.forward") { press(ActionButton(label: "Read about it", data: nil, url: url.absoluteString)) }
+                    SmallButton(text: "Read about it on \(url.host() ?? "the web")", symbol: "arrow.up.forward") { press(ActionButton(label: "Read about it", data: nil, url: url.absoluteString)) }
                         .accessibilityLabel("Read about \(a.package)").accessibilityHint("Opens in your browser")
                 }
             }
@@ -553,10 +555,10 @@ private struct AdvisoryCard: View {
     /// How bad, by icon and word, then the one line on it.
     private func grade(_ a: Component.Advisory) -> Text {
         let bad = ["critical", "high"].contains(a.severity.lowercased())
-        let mark = Text("\(Text(Image(systemName: bad ? "exclamationmark.octagon.fill" : "exclamationmark.triangle"))) \(a.severity.capitalizedFirst)")
+        let mark = Text("\(Text(Image(systemName: bad ? "exclamationmark.octagon.fill" : "exclamationmark.triangle"))) \(Text(verbatim: a.severity.capitalizedFirst))")
             .fontWeight(.semibold).foregroundStyle(bad ? Color.redInk : .primary)
         guard let s = a.summary else { return mark }
-        return Text("\(mark)\(Text(". \(s.capitalizedFirst)").foregroundStyle(Color.quietInk))")
+        return Text("\(mark)\(Text(verbatim: ". \(s.capitalizedFirst)").foregroundStyle(Color.quietInk))")
     }
 }
 
@@ -670,7 +672,7 @@ private struct ChargesCard: View {
     private func file() {
         let chosen = open.compactMap { m in picks[m.id].map { (m, $0) } }
         if chosen.count == open.count, Set(chosen.map(\.1)).count == 1, let b = chosen.first.flatMap({ all($0.1) }) { return press(b) }
-        store.answer(chosen.map { "\($0.0.name): \($0.1)" }.joined(separator: ", "), on: message.id, row: "charges")
+        store.answer(chosen.map { "\($0.0.key): \($0.1)" }.joined(separator: ", "), on: message.id, row: "charges")
     }
 }
 
@@ -857,7 +859,8 @@ private struct PairCard: View {
                 CardHead(symbol: "lock.shield", title: "\(claim.what) wants to connect to Otto") {
                     VStack(alignment: .leading, spacing: 2) {
                         if let says = claim.says { Text(says.replacing(/"([^"]*)"/) { "“\($0.output.1)”" }) }
-                        if let gets = terms.gets { Text("It would get \(gets)") }
+                        // The server's own words, in the text's own colour: what the app says of itself stays grey above them.
+                        if let gets = terms.gets { Text(verbatim: "It would get \(gets)").foregroundStyle(Color.primary) }
                     }
                     .font(size: 14, relativeTo: .subheadline).foregroundStyle(Color.quietInk).fixedSize(horizontal: false, vertical: true)
                 }

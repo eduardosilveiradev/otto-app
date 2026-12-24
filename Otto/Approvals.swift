@@ -634,8 +634,8 @@ struct ApprovalSheet: View {
     }
 
     @ViewBuilder private var changeRows: some View {
-        Text(request.summary).textSelection(.enabled)
         caveats
+        Text(request.summary).textSelection(.enabled)
 
         if !request.files.isEmpty {
             Part("Changes in ^[\(request.files.count) file](inflect: true)") {

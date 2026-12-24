@@ -550,9 +550,11 @@ final class OttoStore {
         disk.sync {
             guard gen > committed else { return true }
             // Photos go to their own files; the thread keeps a flag. One whose file can't be written stays inline.
+            // A login code goes nowhere: it's only ever in memory.
             let lean = snapshot.map { m -> Message in
-                guard let jpeg = m.image, ImageStore.save(jpeg, for: m.id) else { return m }
-                var c = m; c.image = nil; c.photo = true; return c
+                var c = m; c.otp = nil
+                guard let jpeg = m.image, ImageStore.save(jpeg, for: m.id) else { return c }
+                c.image = nil; c.photo = true; return c
             }
             guard let data = try? JSONEncoder().encode(lean), (try? data.write(to: file, options: .atomic)) != nil else { return false }
             committed = gen
@@ -1565,6 +1567,8 @@ final class OttoStore {
                 // while the phone was away brings the buttons it changed to.
                 if messages[i].component != h.component {
                     if messages[i].component != nil { messages[i].buttons = h.buttons }
+                    // A code that ran out while the phone was away goes everywhere it was.
+                    if h.component == nil, let o = messages[i].otp { KeyboardCode.clear(o.code); messages[i].otp = nil }
                     messages[i].component = h.component
                 }
                 for (row, label) in h.used ?? [:] { messages[i].spend(row, label) }

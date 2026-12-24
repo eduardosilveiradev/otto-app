@@ -66,6 +66,10 @@ assert(try! JSONDecoder().decode(Row.self, from: Data(#"{"text":"t","component":
 if case .advisory(let a)? = read(#"{"kind":"advisory","items":[{"package":"p","severity":"low","url":"javascript:alert(1)"}]}"#).kind { assert(a[0].url == nil) } else { fatalError() }
 if case .pair(_, let app, _, _)? = read("{\"kind\":\"pair\",\"code\":\"A\",\"app\":\"\u{202E}ottO\"}").kind { assert(app == "ottO") } else { fatalError() }
 
+// A merchant goes back exactly as it came, whatever was left out to show it; a code too long to read isn't saved either.
+if case .charges(_, let open, _)? = read("{\"kind\":\"charges\",\"open\":[{\"merchant\":\" \u{202E}kiosk\",\"count\":1}]}").kind { assert(open[0].name == "kiosk" && open[0].key == " \u{202E}kiosk") } else { fatalError() }
+assert(String(decoding: try! JSONEncoder().encode(read(#"{"kind":"code","code":"0000-0000-0000-0000-0000-0000"}"#)), as: UTF8.self) == "{}")
+
 // A tap goes to its own row, by its whole id, wherever it was made: r1 is not r12, garden#4 not garden#47.
 func b(_ l: String, _ d: String) -> ActionButton { ActionButton(label: l, data: d) }
 let rules = Message(from: .otto, text: "rules", buttons: [b("delete: A", "delete rule r1"), b("keep: A", "keep rule r1"), b("delete: B", "delete rule r12"), b("review", "review rulebook")],
@@ -86,7 +90,7 @@ m.spend("r1", "keep: A"); m.spend("r1", ""); assert(m.used == ["r1": "keep: A"],
 let pulls = read(#"{"kind":"prs","count":3,"items":[{"repo":"garden","n":4,"title":"A"},{"repo":"garden","n":47,"title":"B"},{"repo":"my-garden","n":4,"title":"C"}]}"#)
 assert(pulls.row(of: "merge PR garden#47 @abc") == "garden#47" && pulls.row(of: "merge stack garden#4..#6 @a,b") == "garden#4" && pulls.row(of: "close PR my-garden#4") == "my-garden#4")
 assert(pulls.row(of: "merge PR garden#470") == nil && pulls.row(named: "pr:garden#47") == "garden#47" && pulls.row(named: "pr:garden#5") == nil && pulls.row(named: "a4") == nil)
-assert(b("merge the stack garden#4..#6", "x").verb == "Merge the stack" && b("send ✓", "x").verb == "Send")
+assert(b("merge the stack garden#4..#6", "x").verb == "Merge the stack garden#4..#6" && b("merge garden#4", "x").verb == "Merge" && b("send ✓", "x").verb == "Send")
 // What the charges were, answered for all of them at once, is kept to say so.
 m = Message(from: .otto, text: "charges", buttons: [b("all food", "money category c 0"), b("skip", "money category c skip")], component: read(#"{"kind":"charges","open":[{"merchant":"kiosk","count":1}],"categories":["food"]}"#))
 m.use("money category c 0", label: "all food")
@@ -116,7 +120,7 @@ let old = n("loop", "Ask the landlord about the boiler, and everything else you 
 assert(old.noteTitle == "Opened a loop" && old.noteBody == old.title)
 assert(n("loop", "Old one", done: "Done").noteTitle == "Closed a loop" && n("memory", "Old", done: "Forget it", data: "forget note x").noteTitle == "Asked to forget a memory")
 assert(n("memory", "Old", done: "Forget it", data: "forget note x").noteOutcome == nil, "said once")
-assert(n("write", "Sim racing", "Calendar").noteTitle == "Added to your calendar" && !n("money", "€4").isNote && n("fact", "Saved a memory").isNote)
+assert(n("write", "Bread course", "Calendar").noteTitle == "Added to your calendar" && !n("money", "€4").isNote && n("fact", "Saved a memory").isNote)
 print("component checks passed")
 SWIFT
 } > "$T/check.swift"

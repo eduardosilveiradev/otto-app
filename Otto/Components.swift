@@ -43,6 +43,8 @@ enum JSON: Codable, Hashable {
         default: return nil
         }
     }
+    /// As it was sent, marks and all: to give back, never to show.
+    var asSent: String? { if case .string(let s) = self { s } else { text } }
     var number: Double? { switch self { case .number(let n): n.isFinite ? n : nil; case .string(let s): Double(s).flatMap { $0.isFinite ? $0 : nil }; default: nil } }
     var flag: Bool? { switch self { case .bool(let b): b; case .number(let n): n != 0; default: nil } }
     var list: [JSON]? { if case .array(let a) = self { a } else { nil } }
@@ -67,7 +69,7 @@ struct Component: Codable, Equatable {
     /// A login code is never written down: after a restart the message is its words again, until history says the code is still good.
     func encode(to encoder: Encoder) throws {
         var c = encoder.singleValueContainer()
-        if case .code? = kind { try c.encode([String: JSON]()) } else { try c.encode(raw) }
+        if raw["kind"] == .string("code") { try c.encode([String: JSON]()) } else { try c.encode(raw) }
     }
     static func == (a: Component, b: Component) -> Bool { a.raw == b.raw }
 
@@ -83,7 +85,11 @@ struct Component: Codable, Equatable {
         var id: String { "\(repo)#\(n)" }
     }
     struct Advisory: Equatable, Identifiable { let id: Int; let package: String; let version: String?; let severity: String; let summary: String?; let url: URL? }
-    struct Merchant: Equatable, Identifiable { let id: Int; let name: String; let count: Int; let category: String? }
+    struct Merchant: Equatable, Identifiable {
+        let id: Int; let name: String; let count: Int; let category: String?
+        /// The name exactly as it came, for the answer: the server matches it letter for letter.
+        let key: String
+    }
     struct Figure: Equatable, Identifiable { let id: Int; let value: String; let label: String }
     struct Highlight: Equatable, Identifiable { let id: Int; let title: String; let detail: String?; let value: String? }
     /// Minutes of the day, from and to; past midnight when `to` is the smaller.
@@ -133,7 +139,7 @@ struct Component: Codable, Equatable {
     private static func read(_ r: [String: JSON]) -> Kind? {
         func item<T>(_ k: String, _ make: (Int, [String: JSON]) -> T?) -> [T] { r.rows(k).enumerated().compactMap { make($0.offset, $0.element) } }
         func merchants(_ k: String) -> [Merchant] {
-            item(k) { i, o in o.text("merchant").map { Merchant(id: i, name: $0, count: o.count("count") ?? 1, category: o.text("category")) } }
+            item(k) { i, o in o.text("merchant").map { Merchant(id: i, name: $0, count: o.count("count") ?? 1, category: o.text("category"), key: o["merchant"]?.asSent ?? $0) } }
         }
         switch r.text("kind") {
         case "code":
@@ -237,9 +243,10 @@ extension ActionButton {
         let s = label.trimmingCharacters(in: .symbols.union(.whitespaces))
         return s.isEmpty ? label : s.prefix(1).uppercased() + s.dropFirst()
     }
-    /// The same on a row that already says what it's about: "delete: Homework goes in…" is "Delete", "merge garden#47" is "Merge".
+    /// The same on a row that already says what it's about: "delete: Homework goes in…" is "Delete", "merge garden#47" is "Merge". A
+    /// stack keeps how far it goes: "Merge the stack garden#3..#7".
     var verb: String {
-        let s = words.prefix { $0 != ":" }.split(separator: " ").filter { !$0.contains("#") }.joined(separator: " ")
+        let s = words.prefix { $0 != ":" }.split(separator: " ").filter { !$0.contains("#") || $0.contains("..") }.joined(separator: " ")
         return s.isEmpty ? words : s
     }
     /// Whether its data names a row by its whole id, as the server tells them apart: garden#4 isn't in "merge PR garden#47",
