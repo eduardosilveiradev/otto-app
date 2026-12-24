@@ -96,7 +96,7 @@ struct RecordedSheet: View {
                 } else {
                     ForEach(cards) { c in
                         VStack(alignment: .leading, spacing: 12) {
-                            CardHead(symbol: c.noteIcon, title: c.noteTitle, line: c.outcome ?? c.noteDue.map { "Due \($0)" })
+                            CardHead(symbol: c.noteIcon, title: c.noteTitle, line: c.noteOutcome ?? c.noteDue.map { "Due \($0)" })
                             if let b = c.noteBody { Text(b).font(size: 16, relativeTo: .callout).textSelection(.enabled).fixedSize(horizontal: false, vertical: true) }
                             if let a = pending(c) { action(a, of: c).font(size: 15, weight: .medium, relativeTo: .subheadline) }
                         }
@@ -123,7 +123,7 @@ struct RecordedSheet: View {
 
     /// A note is its own words; the bar over them says what was done with them.
     @ViewBuilder private func note(_ c: RecordedCard) -> some View {
-        if let o = c.outcome { settled(o) } else if let d = c.noteDue { Text("Due \(d)").foregroundStyle(Color.quietInk) }
+        if let o = c.noteOutcome { settled(o) } else if let d = c.noteDue { Text("Due \(d)").foregroundStyle(Color.quietInk) }
         Text(c.noteBody ?? c.noteTitle).font(size: 20, relativeTo: .title3).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
     }
 
@@ -212,6 +212,8 @@ extension RecordedCard {
         default: return detail == "Saved" ? (hasLink ? "Saved a link" : "Saved for later") : "Saved a memory"
         }
     }
+    /// What became of it, unless the title already says so.
+    var noteOutcome: String? { noteTitle == title ? outcome : nil }
     private var hasLink: Bool { "\(title) \(body ?? "")".contains(#/https?:///#) }
     /// The whole note: the body, or for an older row the title it was all put into.
     var noteBody: String? { isShort ? body : [title, body].compactMap { $0 }.joined(separator: "\n\n") }

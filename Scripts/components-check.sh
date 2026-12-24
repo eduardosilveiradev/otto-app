@@ -115,6 +115,7 @@ assert(RecordedCard.line([n("fact", "Saved a memory"), n("fact", "Saved a memory
 let old = n("loop", "Ask the landlord about the boiler, and everything else you said")
 assert(old.noteTitle == "Opened a loop" && old.noteBody == old.title)
 assert(n("loop", "Old one", done: "Done").noteTitle == "Closed a loop" && n("memory", "Old", done: "Forget it", data: "forget note x").noteTitle == "Asked to forget a memory")
+assert(n("memory", "Old", done: "Forget it", data: "forget note x").noteOutcome == nil, "said once")
 assert(n("write", "Sim racing", "Calendar").noteTitle == "Added to your calendar" && !n("money", "€4").isNote && n("fact", "Saved a memory").isNote)
 print("component checks passed")
 SWIFT
