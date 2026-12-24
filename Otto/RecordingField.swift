@@ -228,8 +228,9 @@ final class RestingPress: UIGestureRecognizer {
     private var start = CGPoint.zero
     private var waiting: Task<Void, Never>?
     private var held = false
-    /// Sooner than the field's own long press (half a second), which would bring the keyboard up.
-    private static let after = Duration.milliseconds(400)
+    /// 0.4 s: sooner than the field's own long press (half a second), which would bring the keyboard up. In short steps, so that
+    /// after a hitch the finger's lift is heard first, and a tap isn't taken for a rest.
+    private static let steps = 8, step = Duration.milliseconds(50)
     /// Moved further than this first, it's a scroll.
     private static let slack: CGFloat = 10
 
@@ -243,8 +244,11 @@ final class RestingPress: UIGestureRecognizer {
         finger = touch
         start = touch.location(in: nil)
         waiting = Task { [weak self] in
-            try? await Task.sleep(for: Self.after)
-            if !Task.isCancelled { self?.hold() }
+            for _ in 0..<Self.steps {
+                try? await Task.sleep(for: Self.step)
+                if Task.isCancelled { return }
+            }
+            self?.hold()
         }
     }
 
@@ -260,16 +264,17 @@ final class RestingPress: UIGestureRecognizer {
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
         guard let finger, touches.contains(finger) else { return }
         let p = finger.location(in: nil)
-        if held { state = .changed; on(.moved(p)) } else if hypot(p.x - start.x, p.y - start.y) > Self.slack { state = .failed }
+        if held { state = .changed; on(.moved(p)) } else if hypot(p.x - start.x, p.y - start.y) > Self.slack { giveUp() }
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { over(touches, .up(inside: true), .ended) }
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { over(touches, .gone, .cancelled) }
     private func over(_ touches: Set<UITouch>, _ how: FingerArea.Touch, _ end: UIGestureRecognizer.State) {
         guard let finger, touches.contains(finger) else { return }
-        if held { on(how) }
-        state = held ? end : .failed
+        if held { on(how); state = end } else { giveUp() }
     }
+    /// At once: UIKit's reset comes only when the finger is off, and until then the wait would go on.
+    private func giveUp() { waiting?.cancel(); state = .failed }
 
     override func reset() { waiting?.cancel(); waiting = nil; finger = nil; held = false }
     override func canBePrevented(by other: UIGestureRecognizer) -> Bool { false }
