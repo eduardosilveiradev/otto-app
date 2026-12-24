@@ -19,6 +19,12 @@
 			</array>
 		</dict>
 	</array>
+	<!-- Opens on the page's own colour (Theme's ground), so nothing jumps when the app draws. -->
+	<key>UILaunchScreen</key>
+	<dict>
+		<key>UIColorName</key>
+		<string>LaunchGround</string>
+	</dict>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.social-networking</string>
 	<key>UIBackgroundModes</key>

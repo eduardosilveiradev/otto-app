@@ -354,7 +354,7 @@ private struct DownCard: View {
 private struct BackCard: View {
     let from: Date, to: Date, late: [String]
     var body: some View {
-        let long = Duration.seconds(to.timeIntervalSince(from)).formatted(.units(allowed: [.days, .hours, .minutes], width: .abbreviated, maximumUnitCount: 2))
+        let long = Duration.seconds(to.timeIntervalSince(from)).formatted(.units(allowed: [.days, .hours, .minutes], width: .abbreviated, maximumUnitCount: 2, fractionalPart: .hide(rounded: .down)))
         let sameDay = Calendar.current.isDate(from, inSameDayAs: to)
         CardHead(symbol: "checkmark.circle", title: "Otto is back after \(long)",
                  line: "Offline from \(clock(from)) to \(sameDay ? to.formatted(date: .omitted, time: .shortened) : said(to))")
