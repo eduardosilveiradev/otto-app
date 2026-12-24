@@ -78,7 +78,7 @@ struct HeldLine: View {
     var body: some View {
         Text("\(Text(Image(systemName: icon)))\u{00A0} \(held.words)")
             .font(size: 13, relativeTo: .footnote).foregroundStyle(Color.quietInk)
-            .padding(.leading, 4)
+            .padding(.leading, Bubble.h)   // where the bubble's own words start
     }
     private var icon: String {
         switch held.reason { case "talking": "phone"; case "away": "moon.zzz"; default: "clock" }
@@ -843,7 +843,7 @@ private struct PairCard: View {
             VStack(alignment: .leading, spacing: 14) {
                 CardHead(symbol: "lock.shield", title: "\(claim.what) wants to connect to Otto") {
                     VStack(alignment: .leading, spacing: 2) {
-                        if let says = claim.says { Text(says) }
+                        if let says = claim.says { Text(says.replacing(/"([^"]*)"/) { "“\($0.output.1)”" }) }
                         if let gets = terms.gets { Text("It would get \(gets)") }
                     }
                     .font(size: 14, relativeTo: .subheadline).foregroundStyle(Color.quietInk).fixedSize(horizontal: false, vertical: true)
