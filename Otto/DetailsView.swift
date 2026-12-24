@@ -7,8 +7,10 @@ enum CardAction { case call, talk, search }
 
 /// The contact card, laid out as a contact is in Messages: Otto's face and name, what you can do with him as a row of round
 /// buttons, then plain grouped rows: today, the pages behind them, and the few settings there are.
+/// Each part, row and page is a view of its own, and they have to stay so. Swift works out a body's whole type on the main
+/// thread's stack, a level for every view and modifier inside another: with the parts written in here it ran out of the 1 MB a
+/// phone has, and the card crashed as it opened. (A simulator has 8 MB; ours are built with the phone's, in the project.)
 struct DetailsView: View {
-    @Environment(\.dynamicTypeSize) private var type
     /// The header's face, so the one zooming in is the one that was there.
     var look: FaceLook? = nil
     var act: (CardAction) -> Void = { _ in }
@@ -18,15 +20,11 @@ struct DetailsView: View {
     // Speak-replies and snooze live on the Mac.
     @AppStorage("serverURL") private var server = ""
     @AppStorage("serverToken") private var token = ""
-    @AppStorage("callNumber") private var callNumber = ""
     /// What a web call needs (CallManager reads them when one starts). Empty, the phone button dials the number above.
     @AppStorage("vapiPublicKey") private var callKey = ""
     @AppStorage("vapiAssistantId") private var callAssistant = ""
     /// Nil until the Mac has said; the switch shows on and stays put until then.
     @State private var speakReplies: Bool?
-    /// Keepalive: instant notifications for some battery. Read by Keepalive.enabled.
-    @AppStorage("stayAwake") private var stayAwake = true
-    @AppStorage("talkSounds") private var talkSounds = true
     @State private var screen: String?
     /// A page asked for from outside the card, until it opens: a widget's door, or `-screen Money`, for screenshots.
     @State private var asked = UserDefaults.standard.string(forKey: "screen")
@@ -57,11 +55,6 @@ struct DetailsView: View {
     @State private var changelog: DashChangelog?
     /// This Mac has a change log. Only its 404 (an Otto from before the log) takes the row away, not a Mac that's asleep.
     @AppStorage("otto.hasChangelog") private var hasChangelog = false
-    @AppStorage("otto.changelogSeen") private var changelogSeen = ""
-    /// "Ring my phone" on its way to the Mac: the switch moves under the finger, and the Mac's answer settles it.
-    @State private var ringFlip: Bool?
-    /// The Mac didn't answer the last flip, so the switch slid back: said under it.
-    @State private var ringUnchanged = false
     /// What the Loops, Money and Packages rows say, read once per opening and never kept: show-off mode answers them empty.
     @State private var spent: DashMoney?
     @State private var parcels: DashPackages?
@@ -81,33 +74,23 @@ struct DetailsView: View {
             ScrollViewReader { proxy in
             List {
                 Section {
-                    hero.listRowInsets(EdgeInsets()).listRowBackground(Color.clear).listRowSeparator(.hidden)
+                    CardHero(look: look, act: act).listRowInsets(EdgeInsets()).listRowBackground(Color.clear).listRowSeparator(.hidden)
                 }
                 Group {
-                    if let s = store.snooze, let until = s.until, until > .now { snoozed(s, until: until) }
-                    needsYou
-                    if let b = store.brief, b.asOf > .distantPast { today(b); stillOpen(b.loops) }   // .distantPast: none came, not a clear day
-                    pages
-                    if let b = store.brief { inbox(b); comingUp(b.triggers) }
-                    ottoRows
-                    phoneRows
-                    macRows
-                    callRows
+                    if let s = store.snooze, let until = s.until, until > .now { SnoozedPart(s: s, until: until) }
+                    NeedsYouPart(job: $openJob, zoom: zoom)
+                    if let b = store.brief, b.asOf > .distantPast { TodayPart(b: b); StillOpenPart(loops: b.loops) }   // .distantPast: none came, not a clear day
+                    PagesPart(loops: loops, spent: spent, parcels: parcels, hasHealth: hasHealth, zoom: zoom)
+                    if let b = store.brief { InboxPart(b: b); ComingUpPart(triggers: b.triggers) }
+                    OttoPart(rules: hasRules || rulesSeen, changes: hasChangelog, changelog: changelog, zoom: zoom)
+                    PhonePart(speakReplies: $speakReplies, allowed: $allowed)
+                    MacPart(server: $server, token: $token, submitted: $submitted, scanning: $scanning, check: serverCheck, zoom: zoom)
+                    CallsPart(key: $callKey, assistant: $callAssistant)
                 }
                 .panelRows()
             }
-            .listStyle(.insetGrouped)
-            .contentMargins(.top, 0, for: .scrollContent)   // the face right under the bar
-            .scrollContentBackground(.hidden).background(Color.ground)
-            .refreshable { await store.refreshBrief(); await store.setSnooze(nil) }
-            .task { await store.refreshBrief() }   // the one from launch can be hours old
-            .task {
-                async let s: Void = store.setSnooze(nil)
-                speakReplies = await store.backend.speakReplies(set: nil)
-                hasRules = (await store.backend.dash("rules") as RulesScreen.Rules?) != nil
-                if hasRules { rulesSeen = true }
-                await s
-            }
+            .modifier(CardLook())
+            .task { await read() }
             .task(id: phase) { allowed = await Notifier.allowed() }
             .task(id: submitted) { if submitted != nil { await checkServer() } }
             .onChange(of: server) {
@@ -117,35 +100,14 @@ struct DetailsView: View {
                 submitted = nil; serverCheck = nil
             }
             .onChange(of: token) { if linked?.token == token { return }; submitted = nil; serverCheck = nil }
-            // Once per opening. No watch, a 404, an error, or show-off mode's veil (hidden: true): no row.
-            .task {
-                let probe: DashHealth.Probe? = await store.backend.dash("health")
-                hasHealth = probe.map { $0.connected && $0.hidden != true } ?? false
-            }
-            .task {
-                async let m: DashMoney? = store.backend.dash("money", query: ["month": monthKey()])
-                async let p: DashPackages? = store.backend.dash("packages")
-                async let l: DashLoops? = store.backend.dash("loops")
-                let (month, list, open) = await (m, p, l)
-                withAnimation(.easeOut(duration: 0.2)) { spent = month; parcels = list; loops = open }
-            }
-            .task {
-                changelog = await store.backend.dash("changelog")
-                if changelog != nil { hasChangelog = true } else if store.backend.dashFailure("changelog") == 404 { hasChangelog = false }
-            }
             // A door's page (Doors' "packages", "money"), taken once, whether the card was just opened for it or already up.
             .onChange(of: store.openPage, initial: true) { _, page in if let page { asked = page; store.openPage = nil } }
             .task(id: landed ? [asked, store.openPerson] : []) { await openAsked(proxy) }
             .background { Landed { landed = true } }
-            .navigationDestination(item: $person) { name in
-                Loaded(path: "people") { (p: People, _) in
-                    // Someone the Mac no longer lists: the People list instead.
-                    if let card = p.cards.first(where: { $0.name == name }) { PersonScreen(card: card) } else { PeopleScreen() }
-                }
-                .id(name)   // another tap while one is open: that person's own page, not the last one's memories
-                .grows(from: "People", in: zoom)
-            }
-            .navigationDestination(item: $screen) { opened($0) }
+            .modifier(CardOpens(person: $person, screen: $screen, job: $openJob, scanning: $scanning, zoom: zoom) { code in
+                guard let code else { serverCheck = .failed("The scanner isn’t available right now. Paste the link into the address instead."); return }
+                if let link = PairingLink(code) { apply(link) } else { serverCheck = .failed("That isn’t an Otto pairing code.") }
+            })
             .tint(.primary)
             // Messages' card: a back chevron in a glass circle.
             .toolbar {
@@ -155,26 +117,6 @@ struct DetailsView: View {
                 }
             }
             .navigationBarTitleDisplayMode(.inline)
-            .sheet(isPresented: Binding(get: { openJob != nil }, set: { if !$0 { openJob = nil } })) {
-                if let id = openJob { JobSheet(id: id).environment(store).grows(from: id, in: zoom) }
-            }
-            .sheet(isPresented: $scanning) {
-                QRScanner { code in
-                    scanning = false
-                    if let link = PairingLink(code) { apply(link) } else { serverCheck = .failed("That isn’t an Otto pairing code.") }
-                } failed: {
-                    scanning = false
-                    serverCheck = .failed("The scanner isn’t available right now. Paste the link into the address instead.")
-                }
-                .ignoresSafeArea()
-                .overlay(alignment: .topTrailing) {
-                    Button("Cancel", systemImage: "xmark") { scanning = false }
-                        .labelStyle(.iconOnly).buttonStyle(.glass).controlSize(.large).padding()
-                }
-                .grows(from: "scan", in: zoom)
-            }
-            // Rows scrolled up blur away under the clock and the back button, as in Settings; no ruled line.
-            .scrollEdgeEffectStyle(.soft, for: .top)
             .containerBackground(.clear, for: .navigation)   // the glass behind is CardZoom's
             .task {
                 #if DEBUG
@@ -200,9 +142,296 @@ struct DetailsView: View {
         .tint(.primary)   // the pages it opens too: a tint inside the stack stops at the first one
     }
 
-    // MARK: Otto
+    // MARK: What it opens
 
-    private var hero: some View {
+    /// What the card shows of the Mac's, read as it opens: all at once, each there as it comes.
+    private func read() async {
+        async let brief: Void = store.refreshBrief()   // the one from launch can be hours old
+        async let settings: Void = readSettings()
+        async let health: Void = readHealth()
+        async let counts: Void = readCounts()
+        async let changes: Void = readChanges()
+        _ = await (brief, settings, health, counts, changes)
+    }
+
+    private func readSettings() async {
+        async let s: Void = store.setSnooze(nil)
+        speakReplies = await store.backend.speakReplies(set: nil)
+        hasRules = (await store.backend.dash("rules") as RulesScreen.Rules?) != nil
+        if hasRules { rulesSeen = true }
+        await s
+    }
+
+    /// Once per opening. No watch, a 404, an error, or show-off mode's veil (hidden: true): no row.
+    private func readHealth() async {
+        let probe: DashHealth.Probe? = await store.backend.dash("health")
+        hasHealth = probe.map { $0.connected && $0.hidden != true } ?? false
+    }
+
+    private func readCounts() async {
+        async let m: DashMoney? = store.backend.dash("money", query: ["month": monthKey()])
+        async let p: DashPackages? = store.backend.dash("packages")
+        async let l: DashLoops? = store.backend.dash("loops")
+        let (month, list, open) = await (m, p, l)
+        withAnimation(.easeOut(duration: 0.2)) { spent = month; parcels = list; loops = open }
+    }
+
+    private func readChanges() async {
+        changelog = await store.backend.dash("changelog")
+        if changelog != nil { hasChangelog = true } else if store.backend.dashFailure("changelog") == 404 { hasChangelog = false }
+    }
+
+    /// Opens what was asked for from outside, out of its row, which comes into view first. Only once the card is up: a page there
+    /// sooner was to UIKit a part of the card's own opening, and a swipe down on it closed both.
+    private func openAsked(_ proxy: ScrollViewProxy) async {
+        guard landed, let row = store.openPerson != nil ? "People" : asked.map(CardPage.row) else { return }
+        proxy.scrollTo(row, anchor: .center)
+        try? await Task.sleep(for: .milliseconds(80))   // the row has to be there to grow out of
+        if Task.isCancelled { return }
+        if let name = store.openPerson { person = name; store.openPerson = nil } else { screen = asked; asked = nil }
+    }
+
+    // MARK: The Mac
+
+    /// From the card's own scanner, or pasted into its address field: the owner's act, so it fills the fields,
+    /// where every value it brought can be read, and runs the check.
+    private func apply(_ link: PairingLink) {
+        linked = link
+        server = link.server; token = link.token
+        submitted = UUID()   // the call keys it brought wait for this check (checkServer)
+    }
+
+    /// Asks the server for this app's settings with the address and token as typed: the same
+    /// request onboarding makes before it saves them.
+    private func checkServer() async {
+        let s = server.trimmingCharacters(in: .whitespaces), t = token.trimmingCharacters(in: .whitespaces)
+        guard let url = URL(string: s), url.scheme?.hasPrefix("http") == true, url.host != nil else {
+            serverCheck = .failed("Enter the whole address, starting with https://"); return
+        }
+        guard !t.isEmpty else { serverCheck = .failed("Enter the app token from your Mac."); return }
+        serverCheck = .checking
+        var req = URLRequest(url: url.appending(path: "app/settings"), timeoutInterval: 10)
+        req.setValue("Bearer \(t)", forHTTPHeaderField: "Authorization")
+        var status: Int?, failure: (any Error)?, otto = false
+        do {
+            let (body, answer) = try await URLSession.shared.data(for: req)
+            status = (answer as? HTTPURLResponse)?.statusCode; otto = ServerProblem.isOtto(body)
+        } catch { failure = error }
+        guard !Task.isCancelled else { return }   // edited or submitted again meanwhile
+        serverCheck = switch ServerProblem(status: status, error: failure) {
+        case nil where !otto: .failed(ServerProblem.notOtto.message)
+        case nil: .connected
+        case .unreachable?, .timedOut?: .failed("Can’t reach that address. Check it, and that Tailscale is on.")
+        case .refused?: .failed("The server didn’t accept that token. Check it, or make a new one on your Mac.")
+        case let problem?: .failed(problem.message)
+        }
+        if case .failed(let why) = serverCheck { AccessibilityNotification.Announcement(why).post() }
+        else {
+            AccessibilityNotification.Announcement("Connected").post()
+            // What a link said about calls is kept only now: that Mac has taken the link's token. Both or neither.
+            if let link = linked, link.server == s, link.token == t, let key = link.callKey, let assistant = link.callAssistant { callKey = key; callAssistant = assistant }
+            linked = nil
+        }
+    }
+
+}
+
+// MARK: - Its list
+
+/// How the card's list looks, and what a pull on it does.
+private struct CardLook: ViewModifier {
+    @Environment(OttoStore.self) private var store
+    func body(content: Content) -> some View {
+        content
+            .listStyle(.insetGrouped)
+            .contentMargins(.top, 0, for: .scrollContent)   // the face right under the bar
+            .scrollContentBackground(.hidden).background(Color.ground)
+            .refreshable { await store.refreshBrief(); await store.setSnooze(nil) }
+            // Rows scrolled up blur away under the clock and the back button, as in Settings; no ruled line.
+            .scrollEdgeEffectStyle(.soft, for: .top)
+    }
+}
+
+/// What opens from the card: a person's page, a page, a coding job and the pairing scanner.
+private struct CardOpens: ViewModifier {
+    @Environment(OttoStore.self) private var store
+    @Binding var person: String?
+    @Binding var screen: String?
+    @Binding var job: String?
+    @Binding var scanning: Bool
+    let zoom: Namespace.ID
+    /// What the scanner read; nil when it couldn't start.
+    let scanned: (String?) -> Void
+    func body(content: Content) -> some View {
+        content
+            .navigationDestination(item: $person) { PersonPage(name: $0, zoom: zoom) }
+            .navigationDestination(item: $screen) { CardPage(name: $0, zoom: zoom) }
+            .sheet(isPresented: Binding(get: { job != nil }, set: { if !$0 { job = nil } })) {
+                if let id = job { JobSheet(id: id).environment(store).grows(from: id, in: zoom) }
+            }
+            .sheet(isPresented: $scanning) { ScanSheet(scanning: $scanning, scanned: scanned).grows(from: "scan", in: zoom) }
+    }
+}
+
+private struct ScanSheet: View {
+    @Binding var scanning: Bool
+    let scanned: (String?) -> Void
+    var body: some View {
+        QRScanner { code in
+            scanning = false
+            scanned(code)
+        } failed: {
+            scanning = false
+            scanned(nil)
+        }
+        .ignoresSafeArea()
+        .overlay(alignment: .topTrailing) {
+            Button("Cancel", systemImage: "xmark") { scanning = false }
+                .labelStyle(.iconOnly).buttonStyle(.glass).controlSize(.large).padding()
+        }
+    }
+}
+
+/// Someone tapped in iPhone Search.
+private struct PersonPage: View {
+    let name: String
+    let zoom: Namespace.ID
+    var body: some View {
+        Loaded(path: "people") { (p: People, _) in
+            // Someone the Mac no longer lists: the People list instead.
+            if let card = p.cards.first(where: { $0.name == name }) { PersonScreen(card: card) } else { PeopleScreen() }
+        }
+        .id(name)   // another tap while one is open: that person's own page, not the last one's memories
+        .grows(from: "People", in: zoom)
+    }
+}
+
+/// The page a name opens: from its row, or from a door outside (`asked`), whose names say a little more. It grows out of its row
+/// and shrinks back into it.
+private struct CardPage: View {
+    let name: String
+    let zoom: Namespace.ID
+    var body: some View { page.grows(from: Self.row(of: name), in: zoom) }
+
+    static func row(of name: String) -> String {
+        switch name {
+        case "Money this month": "Money"   // the spending widget's door
+        case "Sleep", "Body battery", "Steps", "Heart": "Health"
+        default: name
+        }
+    }
+
+    @ViewBuilder private var page: some View {
+        switch name {
+        case "Loops": LoopsScreen()
+        case "Schedules": SchedulesScreen()
+        case "Calls": CallsScreen()
+        case "Memory": MemoryScreen()
+        case "People": PeopleScreen()
+        case "Money": MoneyScreen()
+        case "Money this month": MoneyScreen(month: monthKey())
+        case "Health": HealthScreen()
+        case "Sleep": HealthScreen(page: .sleep)
+        case "Body battery": HealthScreen(page: .battery)
+        case "Steps": HealthScreen(page: .steps)
+        case "Heart": HealthScreen(page: .heart)
+        case "Trips": TripsScreen()
+        case "Passport": PassportScreen()
+        case "Packages": PackagesScreen()
+        case "Activity": ActivityScreen()
+        case "Status": StatusScreen()
+        case "Settings": SettingsView()
+        case "Glasses": GlassesScreen()
+        case "Rules": RulesScreen()
+        case "WhatsNew": WhatsNewScreen()
+        default: DevicesScreen()
+        }
+    }
+}
+
+/// A row that opens the page of its name.
+private struct CardRow: View {
+    let name: String
+    let title: LocalizedStringKey
+    var symbol: String?
+    /// What stands at its end.
+    var news: String?
+    /// Something in there hasn't been seen yet.
+    var dot = false
+    let zoom: Namespace.ID
+    var body: some View {
+        NavigationLink { CardPage(name: name, zoom: zoom) } label: {
+            // At the largest text sizes a row's words and its value stand one over the other, no wider than they are.
+            HStack(spacing: 8) { says.frame(maxWidth: .infinity, alignment: .leading); Chevron() }.fillsRow()
+        }
+        .navigationLinkIndicatorVisibility(.hidden)   // the list draws its own outside the row's words, where the page couldn't grow over it
+        .opens(name, in: zoom)
+        .id(name)
+    }
+
+    @ViewBuilder private var says: some View {
+        if let symbol {
+            LabeledContent { if let news { value(news) } } label: { Label(title, systemImage: symbol).labelStyle(PlainIcon()) }
+        } else if news != nil || dot {
+            LabeledContent(title) {
+                HStack(spacing: 8) {
+                    if let news { value(news).lineLimit(1) }
+                    if dot { Circle().fill(Color.otto).frame(width: 9, height: 9).accessibilityLabel("New release") }
+                }
+            }
+        } else {
+            Text(title)
+        }
+    }
+}
+
+private struct Chevron: View {
+    var body: some View {
+        Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Color.faintInk).accessibilityHidden(true)
+    }
+}
+
+/// A part's name, or what's said under it: in the grey the app reads in, since a list's own is too faint on white.
+private func aside(_ words: LocalizedStringKey) -> Text { Text(words).foregroundStyle(Color.quietInk) }
+
+/// What stands at the end of a row.
+private func value(_ words: String) -> Text { Text(verbatim: words).monospacedDigit().foregroundStyle(Color.quietInk) }
+
+private struct TwoLines: View {
+    @Environment(\.dynamicTypeSize) private var type
+    let title: String, line: String
+    var ink = Color.primary
+    init(_ title: String, _ line: String, ink: Color = .primary) { self.title = title; self.line = line; self.ink = ink }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).foregroundStyle(ink).lineLimit(type.isAccessibilitySize ? nil : 2)
+            Text(line).font(.subheadline).foregroundStyle(Color.quietInk).lineLimit(type.isAccessibilitySize ? nil : 2)
+        }
+        .multilineTextAlignment(.leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// A label over its field. The field carries the same name for VoiceOver, so the label is hidden from it.
+private struct Labeled<Field: View>: View {
+    let title: String
+    @ViewBuilder let field: Field
+    init(_ title: String, @ViewBuilder field: () -> Field) { self.title = title; self.field = field() }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.subheadline).foregroundStyle(Color.quietInk).accessibilityHidden(true)
+            field
+        }
+    }
+}
+
+// MARK: - Its parts
+
+private struct CardHero: View {
+    @Environment(OttoStore.self) private var store
+    let look: FaceLook?
+    let act: (CardAction) -> Void
+    var body: some View {
         VStack(spacing: 24) {
             VStack(spacing: 10) {
                 OttoAvatar(size: 120, asleep: store.asleep, pokeable: true, look: look)   // a tap: a hop and a smile, nothing else
@@ -216,13 +445,18 @@ struct DetailsView: View {
                     }
                 }
             }
-            actions
+            CardActions(act: act)
         }
         .frame(maxWidth: .infinity).padding(.bottom, 4)
     }
+}
 
-    /// The ones he really has. At the accessibility sizes the words need the room of two to a row.
-    private var actions: some View {
+/// The ones he really has. At the accessibility sizes the words need the room of two to a row.
+private struct CardActions: View {
+    @Environment(OttoStore.self) private var store
+    @Environment(\.dynamicTypeSize) private var type
+    let act: (CardAction) -> Void
+    var body: some View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0, alignment: .top), count: type.isAccessibilitySize ? 2 : 4), spacing: 16) {
             Button { act(.call) } label: { RoundAction(title: "Call") { RoundGlyph(symbol: "phone") } }.accessibilityLabel("Call Otto")
             Button { act(.talk) } label: { RoundAction(title: "Talk") { RoundGlyph(symbol: "waveform") } }.accessibilityLabel("Talk with Otto")
@@ -250,9 +484,14 @@ struct DetailsView: View {
     }
 
     private func snooze(_ change: SnoozeChange) { Task { await store.setSnooze(change) } }
+}
 
-    /// How long Otto is holding things back, and what's waiting.
-    @ViewBuilder private func snoozed(_ s: Snooze, until: Date) -> some View {
+/// How long Otto is holding things back, and what's waiting.
+private struct SnoozedPart: View {
+    @Environment(OttoStore.self) private var store
+    let s: Snooze
+    let until: Date
+    var body: some View {
         Section {
             LabeledContent("Snoozed until") { value(until.formatted(date: .omitted, time: .shortened)) }
             Button("Another hour") { snooze(.minutes(60)) }.fontWeight(.semibold)
@@ -267,11 +506,16 @@ struct DetailsView: View {
         }
     }
 
-    // MARK: The day
+    private func snooze(_ change: SnoozeChange) { Task { await store.setSnooze(change) } }
+}
 
-    /// What waits on your yes or your answer: an approval, a coding job with a question. An approval's row stays while its sheet is
-    /// up, for Later to shrink it back into.
-    @ViewBuilder private var needsYou: some View {
+/// What waits on your yes or your answer: an approval, a coding job with a question. An approval's row stays while its sheet is
+/// up, for Later to shrink it back into.
+private struct NeedsYouPart: View {
+    @Environment(OttoStore.self) private var store
+    @Binding var job: String?
+    let zoom: Namespace.ID
+    var body: some View {
         let asks = store.approvals
         let jobs = store.jobs.byID.values.filter(\.needsYou).sorted { ($0.startedAt ?? "") > ($1.startedAt ?? "") }
         if !asks.isEmpty || !jobs.isEmpty {
@@ -282,7 +526,7 @@ struct DetailsView: View {
                         .opens(a.id, in: zoom)
                 }
                 ForEach(jobs) { j in
-                    waits(j.title.isEmpty ? String(localized: "Coding job") : j.title, j.question?.text ?? "Waiting for your answer") { openJob = j.id }
+                    waits(j.title.isEmpty ? String(localized: "Coding job") : j.title, j.question?.text ?? "Waiting for your answer") { job = j.id }
                         .opens(j.id, in: zoom)
                 }
             } header: { aside("Needs you") }
@@ -293,14 +537,17 @@ struct DetailsView: View {
         Button(action: open) {
             HStack(spacing: 12) {
                 Circle().fill(Color.otto).frame(width: 9, height: 9).accessibilityHidden(true)   // the part's name says it
-                twoLines(title, line)
-                chevron
+                TwoLines(title, line)
+                Chevron()
             }
             .fillsRow()
         }
     }
+}
 
-    private func today(_ b: Brief) -> some View {
+private struct TodayPart: View {
+    let b: Brief
+    var body: some View {
         Section {
             if b.events.isEmpty { Text("Nothing on the calendar").foregroundStyle(Color.quietInk) }
             ForEach(b.events.sorted { $0.start < $1.start }) { e in
@@ -308,16 +555,21 @@ struct DetailsView: View {
                     let now = tl.date, over = e.over(now)
                     // How soon, once that's a matter of minutes; before that its hours say it all.
                     let soon = !over && (e.on(now) || e.start.timeIntervalSince(now) < 3600)
-                    twoLines(e.title, soon ? "\(e.hours), \(e.on(now) ? "now" : NextUp.soon(e, now))" : e.hours, ink: over ? .quietInk : .primary)
+                    TwoLines(e.title, soon ? "\(e.hours), \(e.on(now) ? "now" : NextUp.soon(e, now))" : e.hours, ink: over ? .quietInk : .primary)
                         .accessibilityElement(children: .combine)
                         .accessibilityValue(over ? "Over" : "")
                 }
             }
         } header: { aside("Today") } footer: { aside("As of \(b.asOf.formatted(date: .omitted, time: .shortened))") }
     }
+}
 
-    /// The circle closes one, and opens it again; the Loops page has the rest of what can be done with them.
-    @ViewBuilder private func stillOpen(_ loops: [Loop]) -> some View {
+/// The circle closes one, and opens it again; the Loops page has the rest of what can be done with them.
+private struct StillOpenPart: View {
+    @Environment(OttoStore.self) private var store
+    @Environment(\.dynamicTypeSize) private var type
+    let loops: [Loop]
+    var body: some View {
         if !loops.isEmpty {
             Section {
                 ForEach(loops) { l in
@@ -345,17 +597,23 @@ struct DetailsView: View {
             } header: { aside("Still open") }
         }
     }
+}
 
-    @ViewBuilder private func inbox(_ b: Brief) -> some View {
+private struct InboxPart: View {
+    let b: Brief
+    var body: some View {
         if !b.inbox.isEmpty || b.bulk > 0 {
             Section {
-                ForEach(b.inbox) { m in twoLines(m.subject, m.from).accessibilityElement(children: .combine) }
+                ForEach(b.inbox) { m in TwoLines(m.subject, m.from).accessibilityElement(children: .combine) }
                 if b.bulk > 0 { Text("\(b.bulk) more in your inbox").foregroundStyle(Color.quietInk) }
             } header: { aside("Worth a look") }
         }
     }
+}
 
-    @ViewBuilder private func comingUp(_ triggers: [Trigger]) -> some View {
+private struct ComingUpPart: View {
+    let triggers: [Trigger]
+    var body: some View {
         if !triggers.isEmpty {
             Section {
                 ForEach(triggers.sorted { $0.next < $1.next }.prefix(5)) { t in
@@ -364,11 +622,17 @@ struct DetailsView: View {
             } header: { aside("Coming up") }
         }
     }
+}
 
-    // MARK: The pages
-
-    /// Every page behind the card, and in a word what the ones with news have to say.
-    private var pages: some View {
+/// Every page behind the card, and in a word what the ones with news have to say.
+private struct PagesPart: View {
+    @Environment(OttoStore.self) private var store
+    let loops: DashLoops?
+    let spent: DashMoney?
+    let parcels: DashPackages?
+    let hasHealth: Bool
+    let zoom: Namespace.ID
+    var body: some View {
         Section {
             // Counted from the page's own list: the brief names only the loops that matter today.
             let open = loops?.open.filter { store.loopMarks[$0.id]?.done != true }.count
@@ -389,98 +653,47 @@ struct DetailsView: View {
         }
     }
 
-    private func page(_ name: String, _ symbol: String, _ news: String? = nil) -> some View {
-        row(name) { LabeledContent { if let news { value(news) } } label: { Label(LocalizedStringKey(name), systemImage: symbol).labelStyle(PlainIcon()) } }
+    private func page(_ name: String, _ symbol: String, _ news: String? = nil) -> CardRow {
+        CardRow(name: name, title: LocalizedStringKey(name), symbol: symbol, news: news, zoom: zoom)
     }
+}
 
-    /// A row that opens the page of this name.
-    private func row(_ name: String, @ViewBuilder says: () -> some View) -> some View {
-        NavigationLink { opened(name) } label: {
-            // At the largest text sizes a row's words and its value stand one over the other, no wider than they are.
-            HStack(spacing: 8) { says().frame(maxWidth: .infinity, alignment: .leading); chevron }.fillsRow()
-        }
-            .navigationLinkIndicatorVisibility(.hidden)   // the list draws its own outside the row's words, where the page couldn't grow over it
-            .opens(name, in: zoom)
-            .id(name)
-    }
-
-    /// The page a name opens: from its row, or from a door outside (`asked`), whose names say a little more. It grows out of
-    /// its row and shrinks back into it.
-    private func opened(_ name: String) -> some View { named(name).grows(from: Self.row(of: name), in: zoom) }
-
-    private static func row(of name: String) -> String {
-        switch name {
-        case "Money this month": "Money"   // the spending widget's door
-        case "Sleep", "Body battery", "Steps", "Heart": "Health"
-        default: name
-        }
-    }
-
-    /// Opens what was asked for from outside, out of its row, which comes into view first. Only once the card is up: a page there
-    /// sooner was to UIKit a part of the card's own opening, and a swipe down on it closed both.
-    private func openAsked(_ proxy: ScrollViewProxy) async {
-        guard landed, let row = store.openPerson != nil ? "People" : asked.map(Self.row) else { return }
-        proxy.scrollTo(row, anchor: .center)
-        try? await Task.sleep(for: .milliseconds(80))   // the row has to be there to grow out of
-        if Task.isCancelled { return }
-        if let name = store.openPerson { person = name; store.openPerson = nil } else { screen = asked; asked = nil }
-    }
-
-    @ViewBuilder private func named(_ name: String) -> some View {
-        switch name {
-        case "Loops": LoopsScreen()
-        case "Schedules": SchedulesScreen()
-        case "Calls": CallsScreen()
-        case "Memory": MemoryScreen()
-        case "People": PeopleScreen()
-        case "Money": MoneyScreen()
-        case "Money this month": MoneyScreen(month: monthKey())
-        case "Health": HealthScreen()
-        case "Sleep": HealthScreen(page: .sleep)
-        case "Body battery": HealthScreen(page: .battery)
-        case "Steps": HealthScreen(page: .steps)
-        case "Heart": HealthScreen(page: .heart)
-        case "Trips": TripsScreen()
-        case "Passport": PassportScreen()
-        case "Packages": PackagesScreen()
-        case "Activity": ActivityScreen()
-        case "Status": StatusScreen()
-        case "Settings": SettingsView()
-        case "Glasses": GlassesScreen()
-        case "Rules": RulesScreen()
-        case "WhatsNew": WhatsNewScreen()
-        default: DevicesScreen()
-        }
-    }
-
-    // MARK: Settings
-
-    /// Otto himself: how he's running, what he may do, and what changed in him.
-    private var ottoRows: some View {
+/// Otto himself: how he's running, what he may do, and what changed in him.
+private struct OttoPart: View {
+    let rules: Bool
+    let changes: Bool
+    let changelog: DashChangelog?
+    let zoom: Namespace.ID
+    @AppStorage("otto.changelogSeen") private var changelogSeen = ""
+    var body: some View {
         Section {
-            row("Settings") { wide("Settings") }
-            row("Status") { wide("Status") }
-            row("Devices") { wide("Devices") }
-            if hasRules || rulesSeen { row("Rules") { wide("Allowed without asking") } }
-            if hasChangelog { row("WhatsNew") { whatsNew } }
+            CardRow(name: "Settings", title: "Settings", zoom: zoom)
+            CardRow(name: "Status", title: "Status", zoom: zoom)
+            CardRow(name: "Devices", title: "Devices", zoom: zoom)
+            if rules { CardRow(name: "Rules", title: "Allowed without asking", zoom: zoom) }
+            if changes {
+                // The version this copy runs ("2026-12-06:0.17" is 0.17 here; its day is on the page), and a dot until its newest
+                // release has been opened once.
+                let newest = changelog?.releases.first?.name
+                CardRow(name: "WhatsNew", title: "What’s new", news: changelog?.currentName?.split(separator: ":").last.map(String.init),
+                        dot: newest != nil && newest != changelogSeen, zoom: zoom)
+            }
         } header: { aside("Otto") }
     }
+}
 
-    /// What's new, with the version this copy runs and a dot until its newest release has been opened once.
-    private var whatsNew: some View {
-        let newest = changelog?.releases.first?.name
-        return LabeledContent("What’s new") {
-            HStack(spacing: 8) {
-                // "2026-12-06:0.17" is 0.17 here; its day is on the page.
-                if let name = changelog?.currentName?.split(separator: ":").last { value(String(name)).lineLimit(1) }
-                if let newest, newest != changelogSeen {
-                    Circle().fill(Color.otto).frame(width: 9, height: 9).accessibilityLabel("New release")
-                }
-            }
-        }
-    }
-
-    private var phoneRows: some View {
+private struct PhonePart: View {
+    @Environment(OttoStore.self) private var store
+    @Binding var speakReplies: Bool?
+    @Binding var allowed: Notifier.Allowed?
+    /// Keepalive: instant notifications for some battery. Read by Keepalive.enabled.
+    @AppStorage("stayAwake") private var stayAwake = true
+    @AppStorage("talkSounds") private var talkSounds = true
+    /// "Ring my phone" on its way to the Mac: the switch moves under the finger, and the Mac's answer settles it.
+    @State private var ringFlip: Bool?
+    /// The Mac didn't answer the last flip, so the switch slid back: said under it.
+    @State private var ringUnchanged = false
+    var body: some View {
         Section {
             Group {
                 // The Mac's value, never a guess: no row until it has said, and it flips off by itself when the Mac does.
@@ -532,73 +745,6 @@ struct DetailsView: View {
         } header: { aside("This phone") }
     }
 
-    private var macRows: some View {
-        Section {
-            labeled("Server address") {
-                TextField("Server address", text: $server, prompt: Text(verbatim: "https://your-mac.your-tailnet.ts.net"))
-                    .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
-                    .onSubmit { submitted = UUID() }
-            }
-            VStack(alignment: .leading, spacing: 8) {
-                labeled("App token") {
-                    // A one-time code field, so iOS offers a code it sees in Messages. The token isn't numeric: default keyboard.
-                    SecureField("App token", text: $token, prompt: Text(verbatim: ""))
-                        .textContentType(.oneTimeCode)
-                        .onSubmit { submitted = UUID() }
-                }
-                if let serverCheck { checkLine(serverCheck) }
-            }
-            .id("server")
-            labeled("Otto’s phone number") {
-                TextField("Otto’s phone number", text: $callNumber, prompt: Text(verbatim: "+1 555 0100")).keyboardType(.phonePad)
-            }
-            if DataScannerViewController.isSupported && DataScannerViewController.isAvailable {
-                Button { scanning = true } label: { wide("Scan a pairing code").fillsRow() }.fontWeight(.semibold).opens("scan", in: zoom)
-            }
-        } header: { aside("Your Mac") } footer: {
-            aside("Over Tailscale. Paste a pairing link into the address to fill both. Quit and reopen the app after changing these.")
-        }
-    }
-
-    private var callRows: some View {
-        Section {
-            labeled("Vapi public key") {
-                TextField("Vapi public key", text: $callKey, prompt: Text(verbatim: "from your Vapi dashboard"))
-                    .textInputAutocapitalization(.never).autocorrectionDisabled()
-            }
-            labeled("Vapi assistant ID") {
-                TextField("Vapi assistant ID", text: $callAssistant, prompt: Text(verbatim: "the assistant that answers as Otto"))
-                    .textInputAutocapitalization(.never).autocorrectionDisabled()
-            }
-        } header: { aside("Calls in the app") } footer: {
-            aside(callKey.isEmpty || callAssistant.isEmpty ? "With both filled in, the phone button calls Otto inside the app. Without them it dials the number above."
-                 : "The phone button calls Otto inside the app.")
-        }
-    }
-
-    // MARK: Pieces
-
-    /// A part's name, or what's said under it: in the grey the app reads in, since a list's own is too faint on white.
-    private func aside(_ words: LocalizedStringKey) -> Text { Text(words).foregroundStyle(Color.quietInk) }
-
-    /// What stands at the end of a row.
-    private func value(_ words: String) -> Text { Text(verbatim: words).monospacedDigit().foregroundStyle(Color.quietInk) }
-
-    private func wide(_ words: LocalizedStringKey) -> some View { Text(words).frame(maxWidth: .infinity, alignment: .leading) }
-
-    private var chevron: some View {
-        Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Color.faintInk).accessibilityHidden(true)
-    }
-
-    private func twoLines(_ title: String, _ line: String, ink: Color = .primary) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title).foregroundStyle(ink).lineLimit(type.isAccessibilitySize ? nil : 2)
-            Text(line).font(.subheadline).foregroundStyle(Color.quietInk).lineLimit(type.isAccessibilitySize ? nil : 2)
-        }
-        .multilineTextAlignment(.leading)
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
     /// As SettingsView's flips: the switch slides over at once; no answer from the Mac slides it back and says so.
     private func flipRing(_ on: Bool) {
         ringFlip = on
@@ -612,24 +758,45 @@ struct DetailsView: View {
             if ringUnchanged { AccessibilityNotification.Announcement("Didn’t change: your Mac didn’t answer.").post() }
         }
     }
+}
 
-    /// From the card's own scanner, or pasted into its address field: the owner's act, so it fills the fields,
-    /// where every value it brought can be read, and runs the check.
-    private func apply(_ link: PairingLink) {
-        linked = link
-        server = link.server; token = link.token
-        submitted = UUID()   // the call keys it brought wait for this check (checkServer)
-    }
-
-    /// A label over its field. The field carries the same name for VoiceOver, so the label is hidden from it.
-    private func labeled(_ title: String, @ViewBuilder field: () -> some View) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.subheadline).foregroundStyle(Color.quietInk).accessibilityHidden(true)
-            field()
+private struct MacPart: View {
+    @Binding var server: String
+    @Binding var token: String
+    @Binding var submitted: UUID?
+    @Binding var scanning: Bool
+    let check: DetailsView.ServerCheck?
+    let zoom: Namespace.ID
+    @AppStorage("callNumber") private var callNumber = ""
+    var body: some View {
+        Section {
+            Labeled("Server address") {
+                TextField("Server address", text: $server, prompt: Text(verbatim: "https://your-mac.your-tailnet.ts.net"))
+                    .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
+                    .onSubmit { submitted = UUID() }
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                Labeled("App token") {
+                    // A one-time code field, so iOS offers a code it sees in Messages. The token isn't numeric: default keyboard.
+                    SecureField("App token", text: $token, prompt: Text(verbatim: ""))
+                        .textContentType(.oneTimeCode)
+                        .onSubmit { submitted = UUID() }
+                }
+                if let check { checkLine(check) }
+            }
+            .id("server")
+            Labeled("Otto’s phone number") {
+                TextField("Otto’s phone number", text: $callNumber, prompt: Text(verbatim: "+1 555 0100")).keyboardType(.phonePad)
+            }
+            if DataScannerViewController.isSupported && DataScannerViewController.isAvailable {
+                Button { scanning = true } label: { Text("Scan a pairing code").fillsRow() }.fontWeight(.semibold).opens("scan", in: zoom)
+            }
+        } header: { aside("Your Mac") } footer: {
+            aside("Over Tailscale. Paste a pairing link into the address to fill both. Quit and reopen the app after changing these.")
         }
     }
 
-    @ViewBuilder private func checkLine(_ check: ServerCheck) -> some View {
+    @ViewBuilder private func checkLine(_ check: DetailsView.ServerCheck) -> some View {
         switch check {
         case .checking:
             HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Checking…") }
@@ -649,40 +816,26 @@ struct DetailsView: View {
         .font(.subheadline)
         .accessibilityElement(children: .combine)
     }
+}
 
-    /// Asks the server for this app's settings with the address and token as typed: the same
-    /// request onboarding makes before it saves them.
-    private func checkServer() async {
-        let s = server.trimmingCharacters(in: .whitespaces), t = token.trimmingCharacters(in: .whitespaces)
-        guard let url = URL(string: s), url.scheme?.hasPrefix("http") == true, url.host != nil else {
-            serverCheck = .failed("Enter the whole address, starting with https://"); return
-        }
-        guard !t.isEmpty else { serverCheck = .failed("Enter the app token from your Mac."); return }
-        serverCheck = .checking
-        var req = URLRequest(url: url.appending(path: "app/settings"), timeoutInterval: 10)
-        req.setValue("Bearer \(t)", forHTTPHeaderField: "Authorization")
-        var status: Int?, failure: (any Error)?, otto = false
-        do {
-            let (body, answer) = try await URLSession.shared.data(for: req)
-            status = (answer as? HTTPURLResponse)?.statusCode; otto = ServerProblem.isOtto(body)
-        } catch { failure = error }
-        guard !Task.isCancelled else { return }   // edited or submitted again meanwhile
-        serverCheck = switch ServerProblem(status: status, error: failure) {
-        case nil where !otto: .failed(ServerProblem.notOtto.message)
-        case nil: .connected
-        case .unreachable?, .timedOut?: .failed("Can’t reach that address. Check it, and that Tailscale is on.")
-        case .refused?: .failed("The server didn’t accept that token. Check it, or make a new one on your Mac.")
-        case let problem?: .failed(problem.message)
-        }
-        if case .failed(let why) = serverCheck { AccessibilityNotification.Announcement(why).post() }
-        else {
-            AccessibilityNotification.Announcement("Connected").post()
-            // What a link said about calls is kept only now: that Mac has taken the link's token. Both or neither.
-            if let link = linked, link.server == s, link.token == t, let key = link.callKey, let assistant = link.callAssistant { callKey = key; callAssistant = assistant }
-            linked = nil
+private struct CallsPart: View {
+    @Binding var key: String
+    @Binding var assistant: String
+    var body: some View {
+        Section {
+            Labeled("Vapi public key") {
+                TextField("Vapi public key", text: $key, prompt: Text(verbatim: "from your Vapi dashboard"))
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+            }
+            Labeled("Vapi assistant ID") {
+                TextField("Vapi assistant ID", text: $assistant, prompt: Text(verbatim: "the assistant that answers as Otto"))
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+            }
+        } header: { aside("Calls in the app") } footer: {
+            aside(key.isEmpty || assistant.isEmpty ? "With both filled in, the phone button calls Otto inside the app. Without them it dials the number above."
+                 : "The phone button calls Otto inside the app.")
         }
     }
-
 }
 
 /// Says once that the screen it's on is up, its opening over.
