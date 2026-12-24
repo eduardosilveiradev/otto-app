@@ -430,7 +430,7 @@ private struct PullsCard: View {
     let message: Message
     let press: (ActionButton) -> Void
     var body: some View {
-        CardHead(symbol: "arrow.triangle.pull", title: count == 1 ? "A pull request is waiting" : "\(count.formatted()) pull requests are waiting",
+        CardHead(symbol: "arrow.triangle.branch", title: count == 1 ? "A pull request is waiting" : "\(count.formatted()) pull requests are waiting",
                  line: count > items.count ? "Showing the oldest \(items.count)" : nil)
         FirstFew(items: items, title: "Pull requests") { p in
             VStack(alignment: .leading, spacing: 10) {
