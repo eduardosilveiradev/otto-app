@@ -865,6 +865,8 @@ struct Composer: View {
     @State private var showLibrary = false
     @State private var picked: [PhotosPickerItem] = []
     @State private var recorder = VoiceRecorder()
+    /// The finger holding a recording, and whether it's on the ✕.
+    @State private var finger = HeldFinger()
     /// Otto's helpers still at it after the reply: the capsule over the box.
     private var helpers: [Helper] { recorder.started == nil ? store.helpers : [] }
     /// Otto at work on a to-do list: its bubble has the helpers, so the capsule steps out of the composer, room and
@@ -887,7 +889,7 @@ struct Composer: View {
     /// A long press on the field while it's down (or VoiceOver's "Record voice note", with no finger on it): the voice
     /// button's own start, then the same bar with send and cancel (and its one haptic). The draft, a reply and photos wait
     /// under it. Not over a talk, a call or the keyboard's dictation: each has the microphone.
-    /// Letting go sends the note, as Send would, or drops one let go almost at once (record).
+    /// Letting go sends the note, as Send would, or drops it: on the ✕, or almost at once (record).
     private func holdToRecord(finger: Bool) -> (() -> Void)? {
         guard !TalkLauncher.shared.open, !TalkSession.active, !CallManager.active, !Dictation.active, !VoiceRecorder.active else { return nil }
         return record(held: finger)
@@ -899,7 +901,7 @@ struct Composer: View {
         guard let began = recorder.started else { return nil }
         return {
             guard recorder.started == began else { return }   // over already: another finger's Send or cancel, or the microphone failed
-            if recorder.seconds < VoiceRecorder.shortestHold { cancelVoice() } else { sendVoice() }
+            if finger.onX || recorder.seconds < VoiceRecorder.shortestHold { cancelVoice() } else { sendVoice() }
         }
     }
 
@@ -934,7 +936,7 @@ struct Composer: View {
             HStack(alignment: .bottom, spacing: 0) {
                 ZStack {
                     if recorder.started != nil {
-                        Button(action: cancelVoice) { PlusGlyph(turned: true) }
+                        Button(action: cancelVoice) { PlusGlyph(turned: true, armed: finger.onX) }
                             .accessibilityLabel("Cancel recording")
                             .transition(still ? .opacity : PlusGlyph.turn(-45))
                     } else {
@@ -949,12 +951,13 @@ struct Composer: View {
                     }
                 }
                 .tint(.primary)
+                .background { HeldFinger.Spot(finger: finger) }
                 let recording = recorder.started != nil
                 ZStack(alignment: .bottomLeading) {
                     // Under the recording it stays, unseen: a finger holding it is still on it, and letting go is what sends.
                     // Taken away, its press went with it. (Not quite 0, which SwiftUI needn't draw at all; UIKit gives no
                     // touch to a view this faint.)
-                    ComposerTextView(text: $draft, focused: $focused, placeholder: "Message", onHold: holdToRecord) { images in
+                    ComposerTextView(text: $draft, focused: $focused, placeholder: "Message", onHold: holdToRecord, finger: finger) { images in
                         withAnimation(.snappy) { attachments += images.map { Attachment(image: $0) } }
                     }
                     .opacity(recording ? 0.001 : 1)
@@ -966,12 +969,12 @@ struct Composer: View {
                     .frame(minHeight: ComposerUI.bar)
                     .frame(height: recording ? ComposerUI.bar : nil)
                     if recording {
-                        RecordingField(recorder: recorder, resized: ui.relayout, send: sendVoice)
+                        RecordingField(recorder: recorder, dropping: finger.onX, resized: ui.relayout, send: sendVoice)
                             .transition(Self.swap)
                     }
                 }
                 if !canSend {
-                    MicButton(recorder: recorder, backend: store.backend, hold: { record(held: true) }, cancel: cancelVoice)
+                    MicButton(recorder: recorder, backend: store.backend, finger: finger, hold: { record(held: true) }, cancel: cancelVoice)
                         // Under the recording it stays too, for the same finger: unseen, below the bar's own Send, and taking
                         // no room from it.
                         .scaleEffect(recording && !still ? 0.6 : 1).opacity(recording ? 0.001 : 1)
@@ -1215,6 +1218,7 @@ struct ComposerTextView: UIViewRepresentable {
     /// A long press while the field is down, or VoiceOver's action, with no `finger` to let go; nil where there
     /// are no voice notes. What it gives back runs when the finger lets go. Focused, a long press stays the system's.
     var onHold: ((_ finger: Bool) -> (() -> Void)?)? = nil
+    var finger: HeldFinger? = nil
     let onImages: ([UIImage]) -> Void
     private static let maxLines: CGFloat = 6
 
@@ -1276,9 +1280,12 @@ struct ComposerTextView: UIViewRepresentable {
         /// app): the note stays on, with its Send and cancel.
         @objc func held(_ g: UILongPressGestureRecognizer) {
             switch g.state {
-            case .began: letGo = (g.view as? PastingTextView)?.onHold?(true)
-            case .ended: letGo?(); letGo = nil
-            case .cancelled: letGo = nil
+            case .began:
+                parent.finger?.landed(at: g.location(in: nil))
+                letGo = (g.view as? PastingTextView)?.onHold?(true)
+            case .changed: if letGo != nil { parent.finger?.moved(to: g.location(in: nil)) }
+            case .ended: letGo?(); letGo = nil; parent.finger?.lifted()
+            case .cancelled: letGo = nil; parent.finger?.lifted()
             default: break
             }
         }

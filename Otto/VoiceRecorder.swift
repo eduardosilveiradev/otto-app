@@ -192,7 +192,7 @@ final class NoteMic: @unchecked Sendable {
     private var lastTry: UInt64 = 0
     /// The session as it was before the note took its own, to put back: left record-only, a clip played next would make
     /// no sound. nil on the one held ready.
-    private var prior: (category: AVAudioSession.Category, mode: AVAudioSession.Mode, options: AVAudioSession.CategoryOptions)?
+    private var prior: (category: AVAudioSession.Category, mode: AVAudioSession.Mode, options: AVAudioSession.CategoryOptions, haptics: Bool)?
 
     // Read from the main thread too.
     private let lock = NSLock()
@@ -244,8 +244,9 @@ final class NoteMic: @unchecked Sendable {
             }
         }
         let s = AVAudioSession.sharedInstance()
-        if prior == nil { prior = (s.category, s.mode, s.categoryOptions) }
+        if prior == nil { prior = (s.category, s.mode, s.categoryOptions, s.allowHapticsAndSystemSoundsDuringRecording) }
         try s.setCategory(.record, mode: .default)
+        try? s.setAllowHapticsAndSystemSoundsDuringRecording(true)   // the bump of a finger reaching the ✕ (HeldFinger)
         try s.setActive(true)
         let t1 = mach_absolute_time()
         unit = try MicUnit(onto: tape)
@@ -344,6 +345,7 @@ final class NoteMic: @unchecked Sendable {
             let s = AVAudioSession.sharedInstance()
             try? s.setActive(false, options: .notifyOthersOnDeactivation)
             try? s.setCategory(prior.category, mode: prior.mode, options: prior.options)
+            try? s.setAllowHapticsAndSystemSoundsDuringRecording(prior.haptics)
         }
         SessionHold.shared.done(stoppedMusic: prior != nil)
     }

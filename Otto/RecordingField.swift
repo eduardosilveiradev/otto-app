@@ -4,12 +4,14 @@ import SwiftUI
 /// from the first word on. The row is faint for the moment the microphone takes to open, and solid once it hears.
 struct RecordingField: View {
     let recorder: VoiceRecorder
+    /// The finger holding it is on the ✕: letting go won't send this.
+    let dropping: Bool
     let resized: () -> Void
     let send: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if let words = recorder.words { SpokenWordsView(words: words, resized: resized) }
+            if let words = recorder.words { SpokenWordsView(words: words, resized: resized).opacity(dropping ? 0.4 : 1) }
             HStack(spacing: 12) {
                 Group {
                     clock
@@ -24,9 +26,10 @@ struct RecordingField: View {
             }
             .padding(.leading, 4)
             .frame(minHeight: ComposerUI.bar)
-            .opacity(recorder.open ? 1 : 0.4)
+            .opacity(recorder.open && !dropping ? 1 : 0.4)
             .animation(.easeOut(duration: 0.15), value: recorder.open)
         }
+        .animation(.easeOut(duration: 0.15), value: dropping)
         .frame(maxWidth: .infinity, minHeight: ComposerUI.bar, alignment: .leading)
     }
 
@@ -93,9 +96,15 @@ struct SendArrow: View {
 struct PlusGlyph: View {
     static let width: CGFloat = 48
     var turned = false
+    /// The finger holding the recording is on it: filled, since letting go there drops the recording.
+    var armed = false
+    @Environment(\.accessibilityReduceMotion) private var still
     var body: some View {
-        Image(systemName: "plus").font(.system(size: 20, weight: .medium)).foregroundStyle(.primary)
+        Image(systemName: "plus").font(.system(size: 20, weight: .medium)).foregroundStyle(armed ? Color.white : Color.primary)
             .rotationEffect(.degrees(turned ? 45 : 0))
+            .background { Circle().fill(Color.hangUp).frame(width: 36, height: 36).opacity(armed ? 1 : 0).scaleEffect(armed || still ? 1 : 0.6) }
+            .scaleEffect(armed && !still ? 1.15 : 1)
+            .animation(.snappy(duration: 0.18), value: armed)
             .frame(width: Self.width, height: ComposerUI.bar).contentShape(.rect)
     }
 
@@ -115,6 +124,7 @@ struct PlusGlyph: View {
 struct MicButton: View {
     let recorder: VoiceRecorder
     let backend: any OttoBackend
+    let finger: HeldFinger
     /// Starts a note under the finger, and gives back what letting go of it does.
     let hold: () -> (() -> Void)?
     let cancel: () -> Void
@@ -143,17 +153,19 @@ struct MicButton: View {
             .accessibilityAction { recorder.start(backend) }
     }
 
-    private func touched(_ finger: FingerArea.Finger) {
-        switch finger {
-        case .down:
+    private func touched(_ touch: FingerArea.Touch) {
+        switch touch {
+        case .down(let at):
             guard recorder.started == nil else { return }
             landed = .now
+            finger.landed(at: at)
             recorder.press(backend)
             waiting = Task {
                 try? await Task.sleep(for: Self.shows)
                 // Where iOS still has to ask for the microphone, only once it lifts: asking takes the finger off, and this may be a tap.
                 if !Task.isCancelled, VoiceRecorder.allowed { letGo = hold() }
             }
+        case .moved(let to): if letGo != nil { finger.moved(to: to) }
         case .up(let inside):
             guard let landed else { return }
             if landed.duration(to: .now) >= Self.held { (letGo ?? hold())?() }
@@ -169,13 +181,48 @@ struct MicButton: View {
         }
     }
 
-    private func over() { waiting?.cancel(); waiting = nil; letGo = nil; landed = nil }
+    private func over() { waiting?.cancel(); waiting = nil; letGo = nil; landed = nil; finger.lifted() }
 }
 
-/// A finger on something, from the moment it lands. A SwiftUI button only says it was tapped, and only once it lifts.
+/// The finger holding a recording, as it moves: over the bar's ✕, letting go drops the recording instead of sending it. Off it
+/// again, it sends as ever. All in the window's points: the finger is on one view and the ✕ is another.
+@MainActor @Observable
+final class HeldFinger {
+    private(set) var onX = false
+    @ObservationIgnored private weak var x: UIView?
+    @ObservationIgnored private var start = CGPoint.zero
+    /// How far round it the ✕ takes a finger, which comes all along the bar and covers it.
+    private static let reach: CGFloat = 44
+    /// A little further before it's off it again, so it doesn't flutter at the edge.
+    private static let grip: CGFloat = 12
+
+    func landed(at p: CGPoint) { start = p; onX = false }
+    func lifted() { onX = false }
+
+    func moved(to p: CGPoint) {
+        guard let x, x.window != nil else { return }
+        let glyph = x.convert(x.bounds, to: nil), far = { (q: CGPoint) in hypot(q.x - glyph.midX, q.y - glyph.midY) }
+        let reach = Self.reach + (onX ? Self.grip : 0)
+        // A hold on the field can begin right beside it: the finger has to have come closer, not only be there.
+        let on = glyph.insetBy(dx: -reach, dy: -reach).contains(p) && far(p) < far(start) - 24
+        guard on != onX else { return }
+        onX = on
+        if on { UIImpactFeedbackGenerator(style: .rigid).impactOccurred() }
+    }
+
+    /// Behind the ✕: where it is.
+    struct Spot: UIViewRepresentable {
+        let finger: HeldFinger
+        func makeUIView(context: Context) -> UIView { let v = UIView(); v.isUserInteractionEnabled = false; finger.x = v; return v }
+        func updateUIView(_ v: UIView, context: Context) {}
+    }
+}
+
+/// A finger on something, from the moment it lands, wherever it goes. A SwiftUI button only says it was tapped, and only once
+/// it lifts. Places are in the window's points.
 struct FingerArea: UIViewRepresentable {
-    enum Finger { case down, up(inside: Bool), gone }
-    let on: (Finger) -> Void
+    enum Touch { case down(CGPoint), moved(CGPoint), up(inside: Bool), gone }
+    let on: (Touch) -> Void
 
     func makeUIView(context: Context) -> UIView {
         let v = UIView()
@@ -188,11 +235,12 @@ struct FingerArea: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(on: on) }
 
     final class Coordinator: NSObject {
-        var on: (Finger) -> Void
-        init(on: @escaping (Finger) -> Void) { self.on = on }
+        var on: (Touch) -> Void
+        init(on: @escaping (Touch) -> Void) { self.on = on }
         @objc func changed(_ g: UILongPressGestureRecognizer) {
             switch g.state {
-            case .began: on(.down)
+            case .began: on(.down(g.location(in: nil)))
+            case .changed: on(.moved(g.location(in: nil)))
             // A little past the edge is still on it, as for any button.
             case .ended: on(.up(inside: g.view.map { $0.bounds.insetBy(dx: -30, dy: -30).contains(g.location(in: $0)) } ?? false))
             case .cancelled: on(.gone)

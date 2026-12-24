@@ -20,7 +20,7 @@ count() { code "$F" | grep -c -- "$1" || true; }
 ! code "$F" | grep -q 'AVAudioEngine\|AVAudioRecorder\|prepareToRecord' || no "no engine or recorder: preparing one can start the microphone"
 # A finger on the button presses; a tap, a hold and the DEBUG launch arguments start; nothing else does.
 C=Otto/ChatView.swift; M=Otto/RecordingField.swift
-[ "$(cat Otto/*.swift | grep -c 'recorder.press(')" = 1 ] && awk '/case .down:/ {on=1} on {print} /case .up/ {exit}' $M | grep -q 'recorder.press(backend)' || no "press() is the finger landing on the mic"
+[ "$(cat Otto/*.swift | grep -c 'recorder.press(')" = 1 ] && awk '/case .down/ {on=1} on {print} /case .up/ {exit}' $M | grep -q 'recorder.press(backend)' || no "press() is the finger landing on the mic"
 [ "$(grep -c 'recorder.start(' $C)" = 2 ] && [ "$(grep -c 'recorder.start(' $M)" = 2 ] || no "a new caller of recorder.start(): it must be a tap or a hold"
 # The microphone held: the note is on under the finger (the bar and the words with it), and lifting it is letting go only after
 # a hold. Sooner it's a tap, which stays until Send. The button stays under the recording, as the field does.
@@ -31,6 +31,7 @@ grep -q 'hold: { record(held: true) }, cancel: cancelVoice)' $C && [ "$(grep -c 
 # the microphone takes the finger off, so the answer starts nothing.
 hold=$(awk '/private func record\(held/ {on=1} on {print} on && /^    }$/ {exit}' $C)
 grep -q 'return record(held: finger)' $C || no "the field and the microphone let go by one rule"
+grep -q 'if finger.onX || recorder.seconds' <<< "$hold" && [ "$(cat $C $M | grep -cE 'if letGo != nil \{ (parent\.finger\?|finger)\.moved\(to:')" = 2 ] || no "let go on the ✕, a held note is dropped, from the field and from the microphone"
 grep -q 'guard recorder.started == began' <<< "$hold" && grep -q 'recorder.seconds < VoiceRecorder.shortestHold { cancelVoice() } else { sendVoice() }' <<< "$hold" || no "letting go of the field sends the note it began, or drops a slip"
 grep -q 'case .ended: letGo?()' $C && grep -q '.opacity(recording ? 0.001 : 1)' $C || no "the field stays under the recording, and only letting go ends the note"
 body VoiceRecorder start | grep -q 'else if !held { begin(backend) }' || no "a hold doesn't start by itself after iOS has asked for the microphone"
