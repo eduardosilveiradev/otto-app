@@ -790,13 +790,9 @@ private struct QuietCard: View {
             }
             .frame(height: 29)
             .background(Color.raised, in: .rect(cornerRadius: 9, style: .continuous))
-            HStack(spacing: 0) {
-                ForEach([12, 18, 0, 6, 12].indices, id: \.self) { i in
-                    if i > 0 { Spacer(minLength: 0) }
-                    Text(Component.Span.clock([12, 18, 0, 6, 12][i] * 60)).lineLimit(1).fixedSize()
-                }
-            }
-            .font(size: 11, relativeTo: .caption2).monospacedDigit().foregroundStyle(Color.quietInk).dynamicTypeSize(...DynamicTypeSize.xxLarge)
+            // Three where five would touch: larger text on a 12-hour clock.
+            ViewThatFits(in: .horizontal) { hours([12, 18, 0, 6, 12]); hours([12, 0, 12]) }
+                .font(size: 11, relativeTo: .caption2).monospacedDigit().foregroundStyle(Color.quietInk).dynamicTypeSize(...DynamicTypeSize.xxLarge)
         }
         .accessibilityHidden(true)
         VStack(alignment: .leading, spacing: 4) {
@@ -804,6 +800,15 @@ private struct QuietCard: View {
             key("Quiet hours now", now, .faintInk)
         }
     }
+    private func hours(_ marks: [Int]) -> some View {
+        HStack(spacing: 0) {
+            ForEach(marks.indices, id: \.self) { i in
+                if i > 0 { Spacer(minLength: 8) }
+                Text(Component.Span.clock(marks[i] * 60)).lineLimit(1).fixedSize()
+            }
+        }
+    }
+
     private func key(_ name: String, _ s: Component.Span, _ ink: Color) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Capsule().fill(ink).frame(width: 14, height: 6).offset(y: -3).accessibilityHidden(true)
