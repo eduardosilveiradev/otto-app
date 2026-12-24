@@ -220,8 +220,8 @@ final class HeldFinger {
 }
 
 /// A finger resting on the field: `down` once it has for a moment, then wherever it goes. It keeps its own time and acts on the
-/// touches themselves. On a text view UIKit's long press waits for the view's other gestures to give up, and under a finger that
-/// rests they don't until it lifts: the recording came on as it was let go.
+/// touches themselves. On a text view UIKit's long press is made to wait for the view's own drag and menu gestures, and it could
+/// come on only as the finger lifted: the recording started as it was let go.
 final class RestingPress: UIGestureRecognizer {
     private let on: (FingerArea.Touch) -> Void
     private var finger: UITouch?

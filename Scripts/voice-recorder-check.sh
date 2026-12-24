@@ -32,7 +32,7 @@ grep -q 'hold: { record(held: true) }, cancel: cancelVoice)' $C && [ "$(grep -c 
 hold=$(awk '/private func record\(held/ {on=1} on {print} on && /^    }$/ {exit}' $C)
 grep -q 'return record(held: finger)' $C || no "the field and the microphone let go by one rule"
 grep -q 'if finger.onX || recorder.seconds' <<< "$hold" && [ "$(cat $C $M | grep -cE 'if letGo != nil \{ (parent\.finger\?|finger)\.moved\(to:')" = 2 ] || no "let go on the ✕, a held note is dropped, from the field and from the microphone"
-# UIKit's long press only comes on as the finger lifts there: the field's hold keeps its own time.
+# UIKit's long press can come on only as the finger lifts there: the field's hold keeps its own time.
 # Moved off or lifted first, it starts nothing: the wait ends there and then.
 rest=$(awk '/^final class RestingPress/ {on=1} on {print} on && /^}/ {exit}' $M)
 grep -q 'hold = RestingPress' $C && ! grep -q 'UILongPressGestureRecognizer' $C && grep -q 'Task.sleep(for: Self.step)' <<< "$rest" || no "the field's note is on while the finger still rests on it"
