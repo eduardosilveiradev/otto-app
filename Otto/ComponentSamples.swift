@@ -3,7 +3,7 @@ import Foundation
 
 // `-components <name>`: the thread ending in one component, from the JSON the server would send, so a picture of it
 // checks the reading too. All of it is made up. Every kind has a normal case and a `-worst` one (long names, nothing optional, fifty rows);
-// beside them `notes`, `held`, `why` and `unknown`. `-componentOpen <title>` opens the sheet behind a press.
+// beside them `note-tones`, `note-long`, `notes`, `held`, `why` and `unknown`. `-componentOpen <title>` opens the sheet behind a press.
 
 extension Component {
     @MainActor static func demoThread(_ name: String) -> [Message] {
@@ -81,6 +81,17 @@ extension Component {
                               [b("approve read-only", "pair ok 9f3d"), b("approve read + control", "pair ok 9f3e"), b("deny", "pair no 9f3d")])
         case "done": m("kept as it is", #"{"kind":"done","what":"kept Train prices to Vienna as it is"}"#)
         case "done-worst": m("done", #"{"kind":"done","what":"\#(long)"}"#)
+        case "note": m("ok", #"{"kind":"note","about":"Otto","topic":"otto","tone":"info","text":"ok"}"#)
+            + m("your flight leaves from gate 12 now, not gate 4. boarding starts at 17:05.", #"{"kind":"note","about":"Your flight","topic":"travel","tone":"info","text":"your flight leaves from gate 12 now, not gate 4. boarding starts at 17:05."}"#,
+                [b("got it", "gate ok"), b("tell Luca", "gate tell"), b("find a taxi", "gate taxi"), b("stop these", "gate stop")])
+        case "note-tones": m("the library writes at https://example.com/hours that it opens at ten.", #"{"kind":"note","about":"Newsletters","topic":"mail","tone":"info","text":"the library writes at https://example.com/hours that it opens at ten."}"#)
+            + m("both copies of the ticket are printed.", #"{"kind":"note","about":"Printing","topic":"print","tone":"good","text":"both copies of the ticket are printed."}"#)
+            + m("i couldn’t save what you just sent, so i haven’t read it.", #"{"kind":"note","about":"Your message","topic":"otto","tone":"bad","text":"i couldn’t save what you just sent, so i haven’t read it."}"#)
+            + m("the tomatoes want water today.", #"{"kind":"note","about":"Garden","topic":"a topic from a newer server","tone":"info","text":"the tomatoes want water today."}"#)
+        case "note-long": m("bread to try", #"{"kind":"note","about":"Bread to try","topic":"saved","tone":"good","text":"nine you saved and haven’t baked yet:\#(many(1...9, "") { "\\n\($0). a loaf with a long name https://example.com/bread/\($0)" })"}"#, [b("show older", "bread older")])
+        // As long as the server lets a string be, near enough.
+        case "note-worst": m("all of it", #"{"kind":"note","about":"\#(long)","topic":"parcel","tone":"bad","text":"\#(endless) \#(many(1...45, "\\n\\n") { "\($0). \(long), https://example.com/\($0)" })"}"#,
+                             [b("send it back to the shop it came from", "parcel back"), b("keep it", "parcel keep"), b("ask \(endless) about it", "parcel ask"), b("delete: Parcels go to the neighbour", "delete rule 00aa11bb")])
         // A kind from a newer server, and one whose fields don't read: the text, the card and the buttons, as before.
         case "unknown": m("your parcel is two stops away.", #"{"kind":"parcel-map","stops":2}"#, [b("where is it", "parcel where")])
             + m("35% of the weekly limit left. resets tomorrow at 09:00.", #"{"kind":"limit","left":"a fifth"}"#)

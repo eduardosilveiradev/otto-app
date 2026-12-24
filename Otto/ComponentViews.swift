@@ -25,7 +25,7 @@ struct ComponentView: View {
         case let .down(why, resets, kept, detail): DownCard(why: why, resets: resets, kept: kept, detail: detail)
         case let .back(from, to, late): BackCard(from: from, to: to, late: late)
         case let .tidy(merged, rewritten, removed, _): TidyCard(merged: merged, rewritten: rewritten, removed: removed, see: buttons.first, press: press)
-        case let .rules(total, unused): RulesCard(total: total, rules: unused, others: loose(buttons).filter(\.deletes), message: message, press: press)
+        case let .rules(total, unused): RulesCard(total: total, rules: unused, others: rowless(buttons).filter(\.deletes), message: message, press: press)
         case let .prs(count, items): PullsCard(count: count, items: items, message: message, press: press)
         case let .restart(steps): RestartCard(steps: steps)
         case let .update(why): UpdateCard(why: why)
@@ -40,9 +40,10 @@ struct ComponentView: View {
         case let .quiet(now, suggested): QuietCard(now: now, suggested: suggested)
         case let .pair(code, app, access, expires): PairCard(code: code, app: app, access: access, expires: expires, buttons: buttons, press: press)
         case let .done(what): Text(what)   // drawn as a line of the thread (DoneLine)
+        case let .note(about, topic, tone, text): NoteCard(about: about, topic: topic, tone: tone, text: text)
         }
         // Whatever the rows or the card above didn't place: the first commits, the rest stand back.
-        let left = loose(buttons).filter { !$0.deletes }
+        let left = loose(buttons)
         if !left.isEmpty { Choices(buttons: left, press: press) }
     }
 
@@ -50,10 +51,13 @@ struct ComponentView: View {
     private func loose(_ all: [ActionButton]) -> [ActionButton] {
         switch kind {
         case .tidy, .pair, .charges: []
-        case .rules, .prs: all.filter { message.component?.row(of: $0.data ?? "") == nil }
+        case .rules: rowless(all).filter { !$0.deletes }   // on the card's own sheet
+        case .prs: rowless(all)
         default: all
         }
     }
+    /// The ones about no row of it.
+    private func rowless(_ all: [ActionButton]) -> [ActionButton] { all.filter { message.component?.row(of: $0.data ?? "") == nil } }
 }
 
 /// Something settled, as a quiet line down the middle of the thread: "Kept as it is".
@@ -131,7 +135,7 @@ private struct Choices: View {
     @ViewBuilder private func one(_ b: ActionButton, main: Bool = false) -> some View {
         let button = Button { press(b) } label: { Text(b.words).frame(maxWidth: .infinity) }
             .font(size: 16, weight: .semibold, relativeTo: .callout).controlSize(.large).accessibilityHint(b.tapHint)
-        if b.refuses { button.quietButton(ink: .redInk) } else if main, !plain { button.mainButton() } else { button.quietButton() }
+        if b.refuses || b.deletes { button.quietButton(ink: .redInk) } else if main, !plain { button.mainButton() } else { button.quietButton() }
     }
 }
 
@@ -216,10 +220,12 @@ private struct Behind<Content: View>: View {
 
 /// Words behind a press, as they came.
 private struct Paragraph: View {
-    let text: String
-    init(_ text: String) { self.text = text }
+    let text: AttributedString
+    init(_ text: String) { self.text = AttributedString(text.capitalizedFirst) }
+    /// With its links marked.
+    init(linked text: AttributedString) { self.text = text }
     var body: some View {
-        Text(text.capitalizedFirst).font(size: 17, relativeTo: .body).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+        Text(text).font(size: 17, relativeTo: .body).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -877,6 +883,37 @@ private struct PairCard: View {
             if let deny = buttons.first(where: \.refuses) { Button(deny.words, role: .destructive) { press(deny) } }
             Button("Cancel", role: .cancel) {}
         } message: { _ in Text("If you didn’t start this, deny it.") }
+    }
+}
+
+/// Any line the server says by itself that has no kind of its own: what it's about, and its words. They're the whole
+/// message, so a long one shows its start and the rest is a press away, never cut.
+private struct NoteCard: View {
+    let about: String, topic: String, tone: Component.Tone, text: String
+    @Environment(\.dynamicTypeSize) private var type
+    var body: some View {
+        let title = about.capitalizedFirst
+        let long = Component.folds(text, perLine: type.isAccessibilitySize ? 14 : 36)
+        CardHead(symbol: Component.symbol(topic), title: title)
+        marked.font(size: 16, relativeTo: .callout).tint(.actionInk).lineLimit(long ? 5 : nil).fixedSize(horizontal: false, vertical: true)
+        if long { Behind(label: "Show all", title: title) { Paragraph(linked: words).tint(.actionInk) } }
+    }
+    /// How it went, as a mark before the words that say it: the tile is gone at the largest text sizes, and colour alone isn't enough.
+    private var marked: Text {
+        switch tone {
+        case .info: Text(words)
+        case .good: Text("\(mark("checkmark.circle", .greenInk, "Went well"))\u{00A0}\(Text(words))")
+        case .bad: Text("\(mark("exclamationmark.triangle", .redInk, "Problem"))\u{00A0}\(Text(words))")
+        }
+    }
+    private func mark(_ symbol: String, _ ink: Color, _ says: String) -> Text {
+        Text(Image(systemName: symbol)).accessibilityLabel(Text(says)).fontWeight(.semibold).foregroundStyle(ink)
+    }
+    /// The links a bubble would have, less any that isn't a web page.
+    private var words: AttributedString {
+        var a = Pin.linked(text.capitalizedFirst)
+        for run in a.runs { if let url = run.link, Component.safe(url.absoluteString) == nil { a[run.range].setAttributes(AttributeContainer()) } }
+        return a
     }
 }
 
