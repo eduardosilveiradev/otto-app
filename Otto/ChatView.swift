@@ -21,6 +21,8 @@ extension OttoStore {
 struct ChatView: View {
     @Environment(OttoStore.self) private var store
     @State private var showDetails = ProcessInfo.processInfo.arguments.contains("-details")
+    /// What a round button on the contact card asked for, until the card has gone.
+    @State private var afterCard: CardAction?
     /// The contact card is coming up or up: the header's face is in it (CardZoom).
     @State private var cardUp = false
     /// The live browser tile, opened full screen.
@@ -670,12 +672,22 @@ struct ChatView: View {
 
     /// The contact card, zoomed out of the face it sits behind, wearing the face the header shows.
     private var cardZoom: CardZoom {
-        CardZoom(open: showDetails, look: ottoLook, store: store) { on in
+        CardZoom(open: showDetails, look: ottoLook, store: store, act: { afterCard = $0; showDetails = false }) { on in
             // Out quickly as the card's face comes in over it; back in under the closing card, arriving as its face lands.
             withAnimation(on ? .easeIn(duration: 0.3) : .easeOut(duration: 0.12)) { cardUp = !on }
         } closed: {
             cardUp = false
             showDetails = false
+            guard let next = afterCard else { return }
+            afterCard = nil
+            // The card is still on its way out of UIKit's hands in here, and nothing could come up yet.
+            DispatchQueue.main.async {
+                switch next {
+                case .call: CallLauncher.shared.start()
+                case .talk: TalkLauncher.shared.open = true
+                case .search: openSearch()
+                }
+            }
         }
     }
 
