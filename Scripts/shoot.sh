@@ -58,7 +58,7 @@ for rt in sorted((k for k in d if ".iOS-" in k), key=lambda k: [int(x) for x in 
   fi
   # A phone's main thread has 1 MB of stack, a simulator's 8. The project builds the simulator's app with the phone's, so a
   # screen too deep for a phone crashes here too: the contact card looked fine in every film and crashed on the phone (#116).
-  otool -l "$APP/Otto" | grep -q 'stacksize 1048576' || { echo "$APP isn't built with a phone's stack (stack_size in the project)" >&2; exit 1; }
+  otool -l "$APP/Otto" | grep 'stacksize 1048576' >/dev/null || { echo "$APP isn't built with a phone's stack (stack_size in the project)" >&2; exit 1; }
   CRASHED=0
   # A fresh install is slow to open the first time: warm it up so the first shot is the app, not the home screen.
   xcrun simctl uninstall "$DEV" $ID >/dev/null 2>&1; xcrun simctl install "$DEV" "$APP"
@@ -93,8 +93,8 @@ shot() {
     xcrun simctl io "$DEV" screenshot "$OUT/$f" >/dev/null 2>&1
     # A launch that hadn't drawn yet is a black frame of about 72 KB (the sparest real screen is 100): wait as long again and retake it.
     [ "$(stat -f%z "$OUT/$f" 2>/dev/null || echo 0)" -lt 85000 ] && { sleep "$wait"; xcrun simctl io "$DEV" screenshot "$OUT/$f" >/dev/null 2>&1; }
-    # Crashed, it leaves the home screen in the picture.
-    xcrun simctl spawn "$DEV" launchctl list 2>/dev/null | grep -q "UIKitApplication:$ID\[" || { echo "CRASHED: $screen-$state ($theme)" >&2; CRASHED=$((CRASHED + 1)); rm -f "$OUT/$f"; continue; }
+    # Crashed, it leaves the home screen in the picture. (Not grep -q: it stops reading, and pipefail takes that for a failure.)
+    xcrun simctl spawn "$DEV" launchctl list 2>/dev/null | grep "UIKitApplication:$ID\[" >/dev/null || { echo "CRASHED: $screen-$state ($theme)" >&2; CRASHED=$((CRASHED + 1)); rm -f "$OUT/$f"; continue; }
     [ -f "$OUT/$f" ] && printf '%s\t%s\t%s\t%s\t%s\n' "$f" "$screen" "$state" "$theme" "$note" >> "$TSV.new"
     echo "$f"
   done
