@@ -32,13 +32,14 @@ enum JSON: Codable, Hashable {
     }
 
     /// Words, trimmed and never empty. A number counts too: `n` and a figure's value come as either.
-    var text: String? {
+    var text: String? { words(2000) }
+    func words(_ most: Int) -> String? {
         switch self {
         case .string(let s):
             // Somebody else's words: the marks that turn text round could make a name or a code read as another.
             let t = String(String.UnicodeScalarView(s.unicodeScalars.filter { !(0x202A...0x202E).contains($0.value) && !(0x2066...0x2069).contains($0.value) }))
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            return t.isEmpty ? nil : String(t.prefix(2000))
+            return t.isEmpty ? nil : String(t.prefix(most))
         case .number(let n): return n == n.rounded() && abs(n) < 1e15 ? String(Int(n)) : n.formatted(.number.precision(.fractionLength(0...2)))
         default: return nil
         }
@@ -77,6 +78,8 @@ struct Component: Codable, Equatable {
     static func safe(_ s: String) -> URL? { URL(string: s).flatMap { ["http", "https"].contains($0.scheme?.lowercased()) && $0.host() != nil ? $0 : nil } }
 
     enum Down { case limit, error, offline }
+    /// How the thing a note tells of went.
+    enum Tone { case info, good, bad }
     struct Rule: Equatable, Identifiable { let id: String; let title: String; let scope: String?; let lastUsed: Date? }
     struct Pull: Equatable, Identifiable {
         let repo: String; let n: Int; let title: String; let days: Int?; let state: String?
@@ -134,6 +137,7 @@ struct Component: Codable, Equatable {
         case quiet(now: Span, suggested: Span)
         case pair(code: String, app: String?, access: String?, expires: Date?)
         case done(String)
+        case note(about: String, topic: String, tone: Tone, text: String)
     }
 
     private static func read(_ r: [String: JSON]) -> Kind? {
@@ -214,12 +218,42 @@ struct Component: Codable, Equatable {
             guard let code = r.text("code"), code.count <= 24 else { return nil }
             return .pair(code: code, app: r.text("app"), access: r.text("access"), expires: r.date("expiresAt"))
         case "done": return r.text("what").map { .done($0) }
+        case "note":
+            let tone: Tone? = switch r.text("tone") { case "info": .info; case "good": .good; case "bad": .bad; default: nil }
+            guard let about = r.text("about"), let topic = r.text("topic"), let tone else { return nil }
+            // The whole message, which nothing else shows: as long as the server lets it be.
+            guard let text = r["text"]?.words(10_000) else { return nil }
+            return .note(about: about, topic: topic, tone: tone, text: text)
         default: return nil
         }
     }
 }
 
 extension Component {
+    /// What a note is about, as a symbol. A topic this build doesn't know gets the plain one.
+    static func symbol(_ topic: String) -> String {
+        switch topic {
+        case "otto": "face.smiling"
+        case "calendar": "calendar"
+        case "travel": "airplane"
+        case "people": "person.2"
+        case "money": "creditcard"
+        case "mail": "envelope"
+        case "parcel": "shippingbox"
+        case "print": "printer"
+        case "memory": "brain"
+        case "saved": "bookmark"
+        case "computer": "macbook"
+        case "app": "iphone"
+        default: "text.bubble"
+        }
+    }
+    /// Whether words are long enough to fold: past eight lines of about `perLine` letters. Counted, not measured, so a row
+    /// has its height the first time it's drawn.
+    static func folds(_ text: String, perLine: Int) -> Bool {
+        text.split(separator: "\n", omittingEmptySubsequences: false).reduce(0) { $0 + max(1, ($1.count + perLine - 1) / perLine) } > 8
+    }
+
     /// The row a button belongs to, when it's one row's (a rule, a pull request): using it leaves the other rows theirs.
     func row(of data: String) -> String? { rows.first { ActionButton.names($0, in: data) } }
     /// The row the server means by "rule:<id>" or "pr:<repo>#<n>", its name for a row in a tap and in history.
