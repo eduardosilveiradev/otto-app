@@ -181,7 +181,7 @@ private struct SearchHit: View {
         var a = AttributedString(shown)
         for r in ThreadSearch.ranges(of: query, in: shown) {
             guard let lit = Range(r, in: a) else { continue }
-            // Your bubble's orange with its own ink, in both appearances; bold keeps it from resting on colour alone.
+            // Your bubble's grey with its own ink, in both appearances; bold keeps it from resting on the fill alone.
             a[lit].backgroundColor = .mine
             a[lit].foregroundColor = .onMine
             a[lit].inlinePresentationIntent = .stronglyEmphasized
