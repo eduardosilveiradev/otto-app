@@ -109,6 +109,8 @@ private func clock(_ d: Date) -> String { Calendar.current.isDateInToday(d) ? d.
 /// first with the second, so the filled one is never squeezed.
 private struct Choices: View {
     let buttons: [ActionButton]
+    /// None of them filled, where saying yes shouldn't be the easy tap (PairCard).
+    var plain = false
     let press: (ActionButton) -> Void
     var body: some View {
         VStack(spacing: 8) {
@@ -135,7 +137,7 @@ private struct Choices: View {
     @ViewBuilder private func one(_ b: ActionButton, main: Bool = false) -> some View {
         let button = Button { press(b) } label: { Text(b.words).frame(maxWidth: .infinity) }
             .font(size: 16, weight: .semibold, relativeTo: .callout).controlSize(.large).accessibilityHint(b.tapHint)
-        if b.refuses { button.quietButton(ink: .redInk) } else if main { button.mainButton() } else { button.quietButton() }
+        if b.refuses { button.quietButton(ink: .redInk) } else if main, !plain { button.mainButton() } else { button.quietButton() }
     }
 }
 
@@ -827,7 +829,8 @@ private struct QuietCard: View {
 }
 
 /// An app asking to be let in. What it calls itself is only its claim and is said as one, all that it would get is
-/// spelled out, and every way of saying yes keeps its own words. Approving asks once more.
+/// spelled out, and every way of saying yes keeps its own words. No button is filled, as on the Mac, and approving asks once
+/// more.
 private struct PairCard: View {
     let code: String, app: String?, access: String?, expires: Date?
     let buttons: [ActionButton]
@@ -870,7 +873,7 @@ private struct PairCard: View {
                 }
                 if !over, !buttons.isEmpty {
                     Text(terms.warning).font(size: 16, relativeTo: .callout).fixedSize(horizontal: false, vertical: true)
-                    Choices(buttons: buttons.filter { !$0.refuses } + buttons.filter(\.refuses)) { b in if b.refuses { press(b) } else { asking = b } }
+                    Choices(buttons: buttons.filter { !$0.refuses } + buttons.filter(\.refuses), plain: true) { b in if b.refuses { press(b) } else { asking = b } }
                 }
             }
         }
