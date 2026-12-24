@@ -60,8 +60,8 @@ for bad in [#"{"kind":"parcel-map"}"#, #"{"kind":"limit","left":"a fifth"}"#, #"
             #"{"kind":"quiet","now":"soon","suggested":"01:00-02:00"}"#, #"{"kind":"back","from":"x","to":"y"}"#, #"{"kind":"service","name":"n","state":"maybe"}"#,
             #"{"kind":7}"#, "{}", "[]", "\"text\"", "3"] { assert(read(bad).kind == nil, bad) }
 struct Row: Decodable { let text: String; let component: Component? }
-assert(try JSONDecoder().decode(Row.self, from: Data(#"{"text":"old server"}"#.utf8)).component == nil)
-assert(try JSONDecoder().decode(Row.self, from: Data(#"{"text":"t","component":"garbage"}"#.utf8)).component?.kind == nil)
+assert(try! JSONDecoder().decode(Row.self, from: Data(#"{"text":"old server"}"#.utf8)).component == nil)
+assert(try! JSONDecoder().decode(Row.self, from: Data(#"{"text":"t","component":"garbage"}"#.utf8)).component?.kind == nil)
 // Somebody else's words: only web links, and no marks that turn text round.
 if case .advisory(let a)? = read(#"{"kind":"advisory","items":[{"package":"p","severity":"low","url":"javascript:alert(1)"}]}"#).kind { assert(a[0].url == nil) } else { fatalError() }
 if case .pair(_, let app, _, _)? = read("{\"kind\":\"pair\",\"code\":\"A\",\"app\":\"\u{202E}ottO\"}").kind { assert(app == "ottO") } else { fatalError() }
