@@ -8,6 +8,11 @@
 	<array>
 		<string>dev.otto.app.refresh</string>
 	</array>
+	<!-- Handoff to the Mac app (OttoApp). -->
+	<key>NSUserActivityTypes</key>
+	<array>
+		<string>dev.otto.chat</string>
+	</array>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>

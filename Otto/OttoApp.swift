@@ -82,6 +82,12 @@ struct OttoApp: App {
             .onContinueUserActivity(CSSearchableItemActionType) { a in
                 if let name = a.userInfo?[CSSearchableItemActivityIdentifier] as? String { Doors.open("person", person: name) }
             }
+            // Handoff: while Otto is open here, his icon shows in the Mac's Dock and app switcher, and opens the Mac app.
+            .userActivity("dev.otto.chat") { a in
+                a.title = "Otto"
+                a.isEligibleForHandoff = true
+                a.isEligibleForSearch = false
+            }
             .modifier(DictationCover())
             .onChange(of: onboarded) { _, on in UserDefaults.standard.set(on, forKey: "onboarded") }
             // The Mac refused the token (LiveBackend): back to setup.
