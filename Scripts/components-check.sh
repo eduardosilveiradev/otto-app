@@ -9,6 +9,7 @@ T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 {
   echo 'import Foundation'
+  echo '#if canImport(AppKit)'; echo 'import AppKit'; echo '#endif'
   sed -n '/^enum Sender:/,/^struct CalEvent:/p' Otto/Backend.swift | sed '$d'
   sed -n '/^struct Card: Codable/,/MARK: - Views/p' Otto/Cards.swift
   sed -n '/^struct RecordedCard/,/^}/p' Otto/Recorded.swift
@@ -46,8 +47,9 @@ let good = [
     #"{"kind":"quiet","now":"00:00–07:00","suggested":{"from":"01:00","to":"10:30"}}"#,
     #"{"kind":"pair","code":"ABCD-EFGH","app":"An app","access":"full","expiresAt":"\#(when)"}"#,
     #"{"kind":"done","what":"Kept as it is"}"#,
+    #"{"kind":"note","about":"Your flight","topic":"travel","tone":"info","text":"it leaves from gate 12"}"#,
 ]
-assert(good.count == 20)
+assert(good.count == 21)
 for g in good {
     let c = read(g)
     assert(c.kind != nil, g)
@@ -58,6 +60,9 @@ for g in good {
 // Unknown, or a field that doesn't read: nothing to draw, never a throw.
 for bad in [#"{"kind":"parcel-map"}"#, #"{"kind":"limit","left":"a fifth"}"#, #"{"kind":"limit","left":7}"#, #"{"kind":"code"}"#, #"{"kind":"rules","unused":[]}"#,
             #"{"kind":"quiet","now":"soon","suggested":"01:00-02:00"}"#, #"{"kind":"back","from":"x","to":"y"}"#, #"{"kind":"service","name":"n","state":"maybe"}"#,
+            #"{"kind":"note","about":"a","topic":"otto","tone":"info"}"#, #"{"kind":"note","about":"a","topic":"otto","tone":"info","text":" "}"#,
+            #"{"kind":"note","topic":"otto","tone":"info","text":"t"}"#, #"{"kind":"note","about":"a","tone":"info","text":"t"}"#,
+            #"{"kind":"note","about":"a","topic":"otto","tone":"loud","text":"t"}"#, #"{"kind":"note","about":"a","topic":"otto","text":"t"}"#,
             #"{"kind":7}"#, "{}", "[]", "\"text\"", "3"] { assert(read(bad).kind == nil, bad) }
 struct Row: Decodable { let text: String; let component: Component? }
 assert(try! JSONDecoder().decode(Row.self, from: Data(#"{"text":"old server"}"#.utf8)).component == nil)
@@ -101,6 +106,25 @@ m.rewrite(Rewrite(id: "", text: "the code ran out"))
 assert(m.component == nil && m.text == "the code ran out" && m.buttons.count == 1)
 m.rewrite(Rewrite(id: "", text: "back", component: read(good[10]), buttons: []))
 assert(m.component?.kind != nil && m.buttons.isEmpty)
+
+// A note: every topic of the contract has a symbol of its own, one from a newer server a plain one, and all of them exist.
+let topics = ["otto", "calendar", "travel", "people", "money", "mail", "parcel", "print", "memory", "saved", "computer", "app"]
+let plain = Component.symbol("a topic from next year")
+assert(Set(topics.map(Component.symbol)).union([plain]).count == 13)
+#if canImport(AppKit)
+for s in topics.map(Component.symbol) + [plain] { assert(NSImage(systemSymbolName: s, accessibilityDescription: nil) != nil, s) }
+#endif
+if case .note(_, let topic, _, _)? = read(#"{"kind":"note","about":"a","topic":"a topic from next year","tone":"bad","text":"t"}"#).kind { assert(Component.symbol(topic) == plain) } else { fatalError() }
+// All of its words, as long as the contract lets them be (10,000), less the marks that turn text round.
+let longest = String(repeating: "all of it ", count: 1000)
+if case .note(_, _, .good, let text)? = read("{\"kind\":\"note\",\"about\":\"a\",\"topic\":\"otto\",\"tone\":\"good\",\"text\":\"\u{202E}\(longest)\"}").kind { assert(text == longest.trimmingCharacters(in: .whitespaces)) } else { fatalError() }
+// What folds is what runs past eight lines, by its length or by its own lines.
+assert(!Component.folds("ok", perLine: 36) && !Component.folds(String(repeating: "a", count: 288), perLine: 36) && Component.folds(String(repeating: "a", count: 289), perLine: 36))
+assert(Component.folds(String(repeating: "a\n", count: 8), perLine: 36) && Component.folds(String(repeating: "a", count: 113), perLine: 14))
+// A tap uses its buttons as a set, "delete rule" too: it has no rows.
+m = Message(from: .otto, text: "t", buttons: [b("delete: A", "delete rule r1"), b("keep: A", "keep rule r1")], component: read(good[20]))
+m.use("delete rule r1", label: "delete: A")
+assert(m.buttons.isEmpty && m.used == nil)
 
 // Held: a flag with its reason beside it, or a reason on its own; the text loses only what the label says.
 assert(Held(.bool(true), reason: "talking")?.words == "Held while we talked" && Held(.string("away"), reason: nil)?.reason == "away")
