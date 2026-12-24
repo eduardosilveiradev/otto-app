@@ -419,9 +419,10 @@ struct ApprovalSheet: View {
             .navigationTitle(paid ? "Approved" : "")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if !paid && !done {
+                if !paid {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("Later") { store.hideApproval(request.id) }
+                        // Answered: off but still there. An empty bar closes up, and the page jumped under the check.
+                        Button("Later") { store.hideApproval(request.id) }.disabled(done)
                     }
                 }
             }
