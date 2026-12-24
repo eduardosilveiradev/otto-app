@@ -839,6 +839,7 @@ struct Composer: View {
     let ui: ComposerUI
     @State private var draft = ""
     @State private var focused = false
+    private var raised: Bool { focused || ui.cardField }
     @State private var attachments: [Attachment] = []
     static let draftKey = "otto.draft.app"
     @State private var showCamera = false
@@ -968,16 +969,16 @@ struct Composer: View {
         .animation(still ? nil : .snappy(duration: 0.22), value: atWork)
         }
         // Nearer the edges while the keyboard is up; a little further in under it, clear of the display's own corners.
-        .padding(.horizontal, focused ? 12 : 20)
+        .padding(.horizontal, raised ? 12 : 20)
         // Measured off Messages: 16pt from the field to the keyboard, 28pt to the screen edge without it.
         // The dock stops at the home indicator (34pt), so without the keyboard the bar sinks 10pt past it: 22 down
         // from its 12 above the keyboard. The 12 stays either way, so the composer is as tall with the keyboard as
         // without: a height that changed with it was re-measured over 0.2 s while this moved on the keyboard's
         // curve, and the hosting controller, centring its root, drew the bar 6pt lower meanwhile.
         .padding(.bottom, 12)
-        .offset(y: focused ? 0 : 22)
+        .offset(y: raised ? 0 : 22)
         // On the keyboard's own curve: it moves with the keyboard, and .snappy's bounce beside it showed.
-        .animation(ComposerUI.keyboard, value: focused)
+        .animation(ComposerUI.keyboard, value: raised)
         .padding(.top, 6)   // this 6 and the offset's 22: the empty strip KeyboardDock.loadView passes to the thread (keyboard down)
         .padding(.bottom, 4)
         // Folded away, not removed, while the thread is searched: a draft stays as it was. Not clipped:
@@ -989,6 +990,7 @@ struct Composer: View {
         .onChange(of: ui.searching) { ui.relayout() }
         // Re-measured: the bar's bottom padding changes with focus, and a stale height left the thread resting 12pt high.
         .onChange(of: focused) { ui.focused = focused; ui.relayout() }
+        .onChange(of: ui.cardField) { ui.relayout() }
         .task(id: working) {
             if working { atWork = true; return }
             if store.typing { try? await Task.sleep(for: Self.grace) }
@@ -3583,6 +3585,10 @@ enum Thumbs {
 /// What the thread needs to know about the composer, across the two hosting controllers.
 @Observable final class ComposerUI {
     var focused = false
+    /// A field in one of the thread's own cards has the keyboard (ChaptersCard).
+    var cardField = false
+    /// The keyboard is up, whoever has it: the bar stands on it instead of sinking to the screen's edge.
+    var raised: Bool { focused || cardField }
     /// How much of the thread's bottom the composer covers.
     var bottomInset: CGFloat = 0
     /// The text field's width, for a sent bubble starting out as wide as it.
@@ -3679,7 +3685,7 @@ final class KeyboardDock: UIViewController {
         let scroller = ThreadScroller()
         self.scroller = scroller
         // No blue: what can be pressed is told apart by its shape and its weight, in the text colour.
-        thread = UIHostingController(rootView: AnyView(ChatView(ui: ui, scroller: scroller).tint(.primary).environment(store)))
+        thread = UIHostingController(rootView: AnyView(ChatView(ui: ui, scroller: scroller).tint(.primary).environment(store).environment(ui)))
         composer = UIHostingController(rootView: AnyView(StandsOnBottom {
             // Another height for whatever reason (an approval waiting, a line more): the thread makes room for it.
             Composer(ui: ui).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _ in ui.relayout() }
@@ -3695,7 +3701,7 @@ final class KeyboardDock: UIViewController {
         dock.composer = composer.view
         // Composer's .padding(.top, 6) plus its .offset(y: 22), while the keyboard is down. Not while
         // typing: a tap just above the field would land on the thread and close the keyboard.
-        dock.emptyTop = { [ui] in ui.focused ? 0 : 28 }
+        dock.emptyTop = { [ui] in ui.raised ? 0 : 28 }
         dock.composerTop = { [weak self] in self?.composerTop ?? 0 }
         view = dock
     }
@@ -3762,7 +3768,7 @@ final class KeyboardDock: UIViewController {
             if abs(glowBottom.constant - gap) > 0.5 { glowBottom.constant = gap }
         }
         // Less the 12 the bar has sunk below its frame with the keyboard down (Composer's offset).
-        let sink: CGFloat = ui.focused ? 0 : 12
+        let sink: CGFloat = ui.raised ? 0 : 12
         let covered = max(0, view.bounds.maxY - composerTop - view.safeAreaInsets.bottom - sink)
         // Inside the keyboard's (or the composer's) animation block when they animate: the thread's offset change
         // is then part of the same animation, curve and all, so the newest line rides the composer exactly. The sink

@@ -729,6 +729,7 @@ private struct ChaptersCard: View {
     let message: Message
     @Environment(OttoStore.self) private var store
     @Environment(\.threadScroller) private var scroller
+    @Environment(ComposerUI.self) private var ui: ComposerUI?
     @State private var text = ""
     @FocusState private var typing: Bool
     private var ready: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -751,7 +752,11 @@ private struct ChaptersCard: View {
             .animation(.snappy(duration: 0.2), value: ready)
             .contentShape(.rect).onTapGesture { typing = true }
             // The keyboard comes up over the thread: the card is brought clear of it.
-            .onChange(of: typing) { _, on in if on { scroller?.jump(to: message.id.uuidString) } }
+            .onChange(of: typing) { _, on in
+                ui?.cardField = on
+                if on { scroller?.jump(to: message.id.uuidString) }
+            }
+            .onDisappear { ui?.cardField = false }
             #if DEBUG
             .onAppear { if ProcessInfo.processInfo.arguments.contains("-componentType") { typing = true } }
             #endif
@@ -782,7 +787,9 @@ private struct QuietCard: View {
                 for (i, s) in [now, suggested].enumerated() {
                     let y = 3 + CGFloat(i) * (lane + 3)
                     for (a, b) in Self.pieces(s) {
-                        let r = CGRect(x: 3 + a * (box.width - 6), y: y, width: max((b - a) * (box.width - 6), lane), height: lane)
+                        // Never shorter than it's high, and never past the bar's end for it.
+                        let long = max((b - a) * (box.width - 6), lane)
+                        let r = CGRect(x: min(3 + a * (box.width - 6), box.width - 3 - long), y: y, width: long, height: lane)
                         ctx.fill(Path(roundedRect: r, cornerRadius: lane / 2, style: .continuous), with: .color(i == 0 ? .faintInk : .primary))
                     }
                 }
