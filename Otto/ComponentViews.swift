@@ -102,6 +102,9 @@ private func said(_ d: Date, timed: Bool = true) -> String {
     return ["Today", "Tomorrow", "Yesterday"].contains { m.hasPrefix($0) } ? m.prefix(1).lowercased() + m.dropFirst() : m
 }
 
+/// "14:02" for a time today, the day with it for any other: "since 14:02", "from yesterday at 23:10".
+private func clock(_ d: Date) -> String { Calendar.current.isDateInToday(d) ? d.formatted(date: .omitted, time: .shortened) : said(d) }
+
 /// A component's buttons: the one that commits filled, the rest quiet beside it while they fit. A third goes under the
 /// first with the second, so the filled one is never squeezed.
 private struct Choices: View {
@@ -352,7 +355,7 @@ private struct BackCard: View {
         let long = Duration.seconds(to.timeIntervalSince(from)).formatted(.units(allowed: [.days, .hours, .minutes], width: .abbreviated, maximumUnitCount: 2))
         let sameDay = Calendar.current.isDate(from, inSameDayAs: to)
         CardHead(symbol: "checkmark.circle", title: "Otto is back after \(long)",
-                 line: "Offline from \(said(from)) to \(sameDay ? to.formatted(date: .omitted, time: .shortened) : said(to))")
+                 line: "Offline from \(clock(from)) to \(sameDay ? to.formatted(date: .omitted, time: .shortened) : said(to))")
         if !late.isEmpty {
             Behind(label: plural(late.count, "delayed item", "delayed items"), title: "Delayed items") {
                 ForEach(Array(late.enumerated()), id: \.offset) { Paragraph($0.element) }
@@ -569,7 +572,7 @@ private struct ServiceCard: View {
                 .contentTransition(still ? .opacity : .symbolEffect(.replace))
             VStack(alignment: .leading, spacing: 2) {
                 Text(name.capitalizedFirst).font(size: 16, weight: .semibold, relativeTo: .callout).lineLimit(3)
-                Text(since.map { "\(state) since \(said($0))" } ?? state).font(size: 14, relativeTo: .subheadline).foregroundStyle(Color.quietInk)
+                Text(since.map { "\(state) since \(clock($0))" } ?? state).font(size: 14, relativeTo: .subheadline).foregroundStyle(Color.quietInk)
             }
             .contentTransition(.opacity)
             .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
@@ -618,7 +621,7 @@ private struct ChargesCard: View {
             else if !message.buttons.isEmpty || !categories.isEmpty { foot }
         }
         if !filed.isEmpty {
-            Behind(label: "Automatically sorted charges from \(plural(filed.count, "place", "places"))", title: "Sorted automatically") {
+            Behind(label: "\(plural(filed.count, "place", "places")) sorted automatically", title: "Sorted automatically") {
                 ForEach(filed) { m in
                     row(m.name.capitalizedFirst, m.count > 1 ? "\(m.count.formatted()) charges" : nil) { Text(m.category?.capitalizedFirst ?? "").foregroundStyle(Color.quietInk) }
                 }
@@ -691,7 +694,7 @@ private struct WeekCard: View {
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(i.title).font(size: 16, relativeTo: .callout).lineLimit(3)
-                        if let d = i.detail { Text(d.commas).font(size: 14, relativeTo: .subheadline).foregroundStyle(Color.quietInk).lineLimit(2) }
+                        if let d = i.detail { Text(d.commas.capitalizedFirst).font(size: 14, relativeTo: .subheadline).foregroundStyle(Color.quietInk).lineLimit(2) }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     if let v = i.value { Text(v).font(size: 16, weight: .semibold, relativeTo: .callout).monospacedDigit().fixedSize() }
