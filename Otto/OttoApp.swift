@@ -1301,6 +1301,8 @@ final class OttoStore {
                 if let otp = m.otp, messages[i].otp == nil { messages[i].otp = otp; otpDrawer = messages[i]; offerToKeyboard(otp, sent: m.date) }
                 // The same message again with a component that has moved on (a service that's back): the row changes where it is.
                 if let c = m.component, messages[i].component != c { messages[i].text = m.text; messages[i].component = c }
+                // History never has a sign-in link's button: only the live copy does.
+                if case .login? = m.component?.kind, messages[i].buttons.isEmpty { messages[i].buttons = m.buttons }
                 continue
             }
             add(m)
@@ -1574,12 +1576,14 @@ final class OttoStore {
                 if messages[i].component != h.component {
                     if messages[i].component != nil { messages[i].buttons = h.buttons }
                     // A code that ran out while the phone was away goes everywhere it was.
-                    if h.component == nil, let o = messages[i].otp { KeyboardCode.clear(o.code); messages[i].otp = nil }
+                    if h.component?.raw["kind"] != .string("code"), let o = messages[i].otp { KeyboardCode.clear(o.code); messages[i].otp = nil }
                     messages[i].component = h.component
                 }
                 for (row, label) in h.used ?? [:] { messages[i].spend(row, label) }
             }
         }
+        // The drawer goes with its code.
+        if let d = otpDrawer, messages.first(where: { $0.wireID == d.wireID })?.otp == nil { otpDrawer = nil }
         drop(gone)
         guard !fresh.isEmpty else { reconcileDesktop(); return }
         if !serverTyping && fresh.contains(where: { $0.from == .otto }) { ottoTyping = false }
