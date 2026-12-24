@@ -636,13 +636,18 @@ private struct ChargesCard: View {
                 choice(same.count == 1 ? (same.first ?? nil) ?? "Choose" : "Mixed") { c in for m in open { picks[m.id] = c } }.accessibilityLabel("All of them")
             }
         }
-        HStack(spacing: 8) {
-            if !categories.isEmpty {
-                Button(action: file) { Text(picks.isEmpty ? "Save" : "Save \(picks.count)").frame(maxWidth: .infinity) }.mainButton().disabled(picks.isEmpty)
-            }
-            ForEach(others) { b in Button { press(b) } label: { Text(b.words).frame(maxWidth: .infinity) }.quietButton() }
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { commit }
+            VStack(spacing: 8) { commit }
         }
         .font(size: 16, weight: .semibold, relativeTo: .callout).controlSize(.large)
+    }
+
+    @ViewBuilder private var commit: some View {
+        if !categories.isEmpty {
+            Button(action: file) { Text(picks.isEmpty ? "Save" : "Save \(picks.count)").frame(maxWidth: .infinity) }.mainButton().disabled(picks.isEmpty)
+        }
+        ForEach(others) { b in Button { press(b) } label: { Text(b.words).frame(maxWidth: .infinity) }.quietButton() }
     }
 
     private func row(_ name: String, _ line: String?, bold: Bool = false, @ViewBuilder trailing: () -> some View) -> some View {
@@ -677,7 +682,8 @@ private struct WeekCard: View {
             Calendar.current.date(byAdding: .day, value: 6, to: f).map { (f..<$0).formatted(.interval.day().month(.wide)) }
         })
         if !stats.isEmpty {
-            let across = type.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
+            // One under the other when a figure needs the room: an amount is never cut.
+            let across = type.isAccessibilitySize || stats.contains { $0.value.count > 8 } ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
             across {
                 ForEach(stats.prefix(3)) { s in
                     VStack(alignment: .leading, spacing: 2) {
