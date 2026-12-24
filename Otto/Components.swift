@@ -67,7 +67,7 @@ struct Component: Codable, Equatable {
     init(_ raw: [String: JSON]) { self.raw = raw; kind = Self.read(raw) }
     /// Never throws: one that can't be read costs itself, not the message.
     init(from decoder: Decoder) throws { self.init((try? decoder.singleValueContainer().decode([String: JSON].self)) ?? [:]) }
-    /// A login code is never written down: after a restart the message is its words again, until history says the code is still good.
+    /// A login code is never written down: after a restart the message is its words again, until history says whether the code is still good.
     func encode(to encoder: Encoder) throws {
         var c = encoder.singleValueContainer()
         if raw["kind"] == .string("code") { try c.encode([String: JSON]()) } else { try c.encode(raw) }
@@ -118,6 +118,8 @@ struct Component: Codable, Equatable {
 
     enum Kind: Equatable {
         case code(from: String?, code: String, expires: Date?)
+        case login(from: String?, opens: String, expires: Date)
+        case masked(from: String?)
         case limit(provider: String?, window: String?, left: Double, resets: Date?)
         case down(Down, resets: Date?, kept: Bool, detail: String?)
         case back(from: Date, to: Date, late: [String])
@@ -149,6 +151,10 @@ struct Component: Codable, Equatable {
         case "code":
             guard let code = r.text("code"), code.count <= 24 else { return nil }
             return .code(from: r.text("from"), code: code, expires: r.date("expiresAt"))
+        case "login":
+            guard let opens = r.text("opens"), let ends = r.date("expiresAt") else { return nil }
+            return .login(from: r.text("from"), opens: opens, expires: ends)
+        case "masked": return .masked(from: r.text("from"))
         case "limit":
             guard let left = r["left"]?.number, (0...1).contains(left) else { return nil }
             return .limit(provider: r.text("provider"), window: r.text("window"), left: left, resets: r.date("resetsAt"))

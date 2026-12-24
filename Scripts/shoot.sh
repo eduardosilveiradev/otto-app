@@ -144,7 +144,7 @@ for c in long memory done; do
   shot chat "recorded-sheet-$c" 6 "A recorded card's sheet: $c" $B -recordedThread -openRecorded $c
 done
 # What the server writes by itself (ComponentSamples.swift): every kind as it usually is, and at its worst
-for c in code limit down back tidy rules prs restart update advisory service browsers charges week due chapters slower quiet pair done note; do
+for c in code login masked limit down back tidy rules prs restart update advisory service browsers charges week due chapters slower quiet pair done note; do
   shot chat "component-$c" 6 "Component: $c" $B -components $c
   shot chat "component-$c-worst" 6 "Component, worst case: $c" $B -components $c-worst
 done
