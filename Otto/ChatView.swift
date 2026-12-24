@@ -3392,6 +3392,8 @@ struct TodoPill: View {
             // The bar caps its text size; the list, in a popover of its own, takes the reader's.
             .dynamicTypeSize(DynamicTypeSize(UIApplication.shared.preferredContentSizeCategory) ?? .large)
             .presentationCompactAdaptation(.popover)
+            // Thicker than the popover's own glass, which let your orange bubbles through behind grey words.
+            .presentationBackground(.thickMaterial)
         }
     }
 }
