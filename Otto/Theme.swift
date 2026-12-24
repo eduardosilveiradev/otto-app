@@ -180,6 +180,50 @@ extension View {
     func quietButton(ink: Color = .primary) -> some View { modifier(QuietButton(ink: ink)) }
 }
 
+/// Buttons side by side while the words of each fit on one line: equal widths if they can be, else each as wide as it
+/// needs. Under each other when they don't fit. (A plain row halves its width whatever is in it, so "Tomorrow" broke in
+/// two beside "Drop it" at the larger text sizes.)
+struct ButtonRow: Layout {
+    private static let gap: CGFloat = 8
+
+    private func gaps(_ views: Subviews) -> CGFloat { Self.gap * CGFloat(max(0, views.count - 1)) }
+
+    /// How wide each one is in a row this wide, or nil if they don't fit in one.
+    private func widths(_ total: CGFloat?, _ views: Subviews) -> [CGFloat]? {
+        let need = views.map { $0.sizeThatFits(.unspecified).width.rounded(.up) }
+        guard let total, !need.isEmpty else { return need }
+        let room = total - gaps(views), sum = need.reduce(0, +), share = room / CGFloat(need.count)
+        if need.allSatisfy({ $0 <= share }) { return need.map { _ in share } }
+        return sum <= room ? need.map { $0 + (room - sum) / CGFloat(need.count) } : nil
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        if let row = widths(proposal.width, subviews) {
+            let heights = zip(subviews, row).map { $0.sizeThatFits(ProposedViewSize(width: $1, height: nil)).height }
+            return CGSize(width: row.reduce(0, +) + gaps(subviews), height: heights.max() ?? 0)
+        }
+        let sizes = subviews.map { $0.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil)) }
+        return CGSize(width: sizes.map(\.width).max() ?? 0, height: sizes.map(\.height).reduce(0, +) + gaps(subviews))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        if let row = widths(bounds.width, subviews) {
+            var x = bounds.minX
+            for (view, width) in zip(subviews, row) {
+                view.place(at: CGPoint(x: x, y: bounds.midY), anchor: .leading, proposal: ProposedViewSize(width: width, height: bounds.height))
+                x += width + Self.gap
+            }
+        } else {
+            var y = bounds.minY
+            for view in subviews {
+                let size = ProposedViewSize(width: bounds.width, height: nil)
+                view.place(at: CGPoint(x: bounds.minX, y: y), proposal: size)
+                y += view.sizeThatFits(size).height + Self.gap
+            }
+        }
+    }
+}
+
 /// The ink is set by hand on both: a prominent button writes in white whatever its fill, and white on white said nothing.
 /// So it fades by hand too when the button is off.
 private struct MainButton: ViewModifier {

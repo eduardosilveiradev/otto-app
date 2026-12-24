@@ -355,12 +355,7 @@ struct JobSheet: View {
             }
             let url = pr.url.flatMap(URL.init(string:))
             if job.canMerge || job.conflicts || url != nil {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) { actions(job, url) }
-                    VStack(spacing: 8) { actions(job, url) }
-                }
-                .controlSize(.large)
-                .disabled(busy != nil)
+                ButtonRow { actions(job, url) }.controlSize(.large).disabled(busy != nil)
             }
         }
         .panelBox()

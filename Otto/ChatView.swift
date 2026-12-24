@@ -1549,11 +1549,7 @@ private struct Row: View {
                         .font(size: 16, weight: .semibold, relativeTo: .callout).controlSize(.large)
                         if i == 0 && !unnamed { button.mainButton() } else { button.quietButton() }
                     }
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 8) { buttons }
-                        VStack(alignment: .leading, spacing: 8) { buttons }
-                    }
-                    .padding(.top, 16)
+                    ButtonRow { buttons }.padding(.top, 16)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

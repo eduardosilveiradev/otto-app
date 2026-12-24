@@ -115,18 +115,12 @@ private struct Choices: View {
     var body: some View {
         VStack(spacing: 8) {
             if buttons.count == 2 {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) { one(buttons[0], main: true); one(buttons[1]) }
-                    VStack(spacing: 8) { one(buttons[0], main: true); one(buttons[1]) }
-                }
+                ButtonRow { one(buttons[0], main: true); one(buttons[1]) }
             } else {
                 if let first = buttons.first { one(first, main: true) }
                 let rest = Array(buttons.dropFirst())
                 if rest.count == 2 {
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 8) { one(rest[0]); one(rest[1]) }
-                        VStack(spacing: 8) { one(rest[0]); one(rest[1]) }
-                    }
+                    ButtonRow { one(rest[0]); one(rest[1]) }
                 } else {
                     ForEach(rest) { one($0) }
                 }
@@ -640,11 +634,7 @@ private struct ChargesCard: View {
                 choice(same.count == 1 ? (same.first ?? nil) ?? "Choose" : "Mixed") { c in for m in open { picks[m.id] = c } }.accessibilityLabel("All of them")
             }
         }
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) { commit }
-            VStack(spacing: 8) { commit }
-        }
-        .font(size: 16, weight: .semibold, relativeTo: .callout).controlSize(.large)
+        ButtonRow { commit }.font(size: 16, weight: .semibold, relativeTo: .callout).controlSize(.large)
     }
 
     @ViewBuilder private var commit: some View {
