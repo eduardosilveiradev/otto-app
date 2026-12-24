@@ -155,7 +155,7 @@ private struct SmallButton: View {
                 if let symbol { Image(systemName: symbol).font(size: 12, weight: .semibold, relativeTo: .caption).contentTransition(.symbolEffect(.replace)) }
             }
             .font(size: 15, weight: .medium, relativeTo: .subheadline).foregroundStyle(ink)
-            .padding(.horizontal, 14).frame(minHeight: 36).background(Color.raised, in: .capsule)
+            .multilineTextAlignment(.leading).padding(.horizontal, 14).padding(.vertical, 7).frame(minHeight: 36).background(Color.raised, in: .capsule)
             .padding(.vertical, 4).contentShape(.rect).padding(.vertical, -4)
         }
         .buttonStyle(.press)
@@ -541,7 +541,7 @@ private struct AdvisoryCard: View {
                     grade(a).font(size: 14, relativeTo: .subheadline).lineLimit(3).fixedSize(horizontal: false, vertical: true)
                 }
                 if let url = a.url {
-                    SmallButton(text: "Read the notice on \(url.host() ?? "the web")", symbol: "arrow.up.forward") { press(ActionButton(label: "Read about it", data: nil, url: url.absoluteString)) }
+                    SmallButton(text: "Read more on \(url.host() ?? "the web")", symbol: "arrow.up.forward") { press(ActionButton(label: "Read about it", data: nil, url: url.absoluteString)) }
                         .accessibilityLabel("Read the notice about \(a.package)").accessibilityHint("Opens in your browser")
                 }
             }
