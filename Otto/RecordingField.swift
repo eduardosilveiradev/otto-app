@@ -204,8 +204,9 @@ final class HeldFinger {
         guard let x, x.window != nil else { return }
         let glyph = x.convert(x.bounds, to: nil), far = { (q: CGPoint) in hypot(q.x - glyph.midX, q.y - glyph.midY) }
         let reach = Self.reach + (onX ? Self.grip : 0)
-        // A hold on the field can begin right beside it: the finger has to have come closer, not only be there.
-        let on = glyph.insetBy(dx: -reach, dy: -reach).contains(p) && far(p) < far(start) - 24
+        // A hold on the field can begin right beside it: the finger has to have come closer, not only be there. Less so once it's
+        // on the ✕ itself, which the field's left end leaves little room to come closer to.
+        let on = glyph.insetBy(dx: -reach, dy: -reach).contains(p) && far(p) < far(start) - (glyph.contains(p) ? 10 : 24)
         guard on != onX else { return }
         onX = on
         if on { UIImpactFeedbackGenerator(style: .rigid).impactOccurred() }
