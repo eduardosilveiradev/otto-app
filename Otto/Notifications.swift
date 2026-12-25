@@ -141,8 +141,9 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     /// simulator: the main thread parked in removePendingNotificationRequests for good, the thread frozen with it.)
     private static let removals = DispatchQueue(label: "otto.notifications.removals")
 
-    static func clear(_ ids: [String]) {
-        guard !ids.isEmpty else { return }
+    /// `recount`: with none to clear, still count what's left for the icon. Some may have been swiped away.
+    static func clear(_ ids: [String], recount: Bool = false) {
+        guard !ids.isEmpty || recount else { return }
         removals.async {
             let center = UNUserNotificationCenter.current()
             center.removeDeliveredNotifications(withIdentifiers: ids)

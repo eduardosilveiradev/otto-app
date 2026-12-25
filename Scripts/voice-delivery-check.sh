@@ -29,7 +29,8 @@ enum ImageStore { static func data(_ id: UUID) -> Data? { nil }; static func sav
 enum VoiceStore { static var audio: Data? = Data([1]); static func data(_ id: UUID) -> Data? { audio } }
 enum Notifier {
     static let shared = NotifierStub()
-    static func clear(_ ids: [String]) {}
+    nonisolated(unsafe) static var cleared: [[String]] = []
+    static func clear(_ ids: [String], recount: Bool = false) { cleared.append(ids) }
 }
 struct NotifierStub { nonisolated(unsafe) static var posted: [String] = []; func post(_ message: Message) { Self.posted.append(message.wireID) } }
 @MainActor class FakeBackend {
@@ -90,10 +91,13 @@ struct NotifierStub { nonisolated(unsafe) static var posted: [String] = []; func
     var otpDrawer: Message?
     var replyingTo: Message.ID?
     init(_ backend: FakeBackend) { self.backend = backend }
-    func save() {}
+    /// Asked for with nothing changed in the thread: only the sync point moved.
+    var saves = 0
+    func save() { saves += 1 }
+    var cleared: Set<String> = []
     func armTypingTimeout() {}
 ''']
-for name in ['deliver', 'deliverVoice', 'retry', 'resendPending', 'markUndelivered', 'catchUp', 'drop', 'reconcileDesktop', 'heardTyping', 'owe', 'loadOlder', 'dropLooseTaps']:
+for name in ['deliver', 'deliverVoice', 'retry', 'resendPending', 'markUndelivered', 'catchUp', 'drop', 'takeOut', 'reconcileDesktop', 'applyDesktop', 'heardTyping', 'owe', 'loadOlder', 'dropLooseTaps']:
     parts.append(method(store, name))
 # The tick's own line for a catch-up that's due.
 parts.append('func tick(live: Bool) {\n' + re.search(r'^            if live, animated, let due = catchUpDue.*$', store, re.M).group(0) + '\n}')
@@ -402,6 +406,7 @@ cat >> "$T/check.swift" <<'SWIFT'
         await catchUps()
         await rowByRow()
         await scrolledUp()
+        await once()
         print("voice delivery checks passed")
     }
 
@@ -457,6 +462,55 @@ cat >> "$T/check.swift" <<'SWIFT'
         new.backend.rows = rows(100...121)
         await new.catchUp(notify: true)
         assert(new.messages.count == 121 && NotifierStub.posted == ["r121"])
+    }
+
+    /// Whatever an update brings, the thread changes once, and not at all when it brings nothing new.
+    @MainActor static func once() async {
+        let backend = FakeBackend()
+        let store = Store(backend)
+        let key = "voice-delivery-check-" + UUID().uuidString
+        defer { UserDefaults.standard.removeObject(forKey: key) }
+        let sync = DesktopSync(key: key)
+        backend.desktopSync = sync
+        var thread = rows(1...6)
+        thread[1].buttons = [ActionButton(label: "OK", data: "ok")]
+        store.messages = thread
+        store.syncCursor = thread[5].date
+        // Edits to three rows, a deletion, two new messages and a button used on the Mac.
+        _ = sync.receive(Data(#"{"type":"button_tapped","id":"r2","op":"tap-2","data":"ok","label":"OK","ts":"2027-01-15T08:00:02Z"}"#.utf8))
+        _ = sync.receive(Data(#"{"type":"notifications_read","ids":["r1","r2"]}"#.utf8))
+        var page = rows(1...8)
+        for i in [2, 3, 4] { page[i].text = "row \(i + 1), edited" }
+        page[5].patch = "delete"
+        backend.rows = page
+        Notifier.cleared = []
+        store.changes = 0; store.saves = 0
+        await store.catchUp(notify: false)
+        assert(store.changes == 1 && store.saves == 0, "\(store.changes) changes for one catch-up")
+        assert(store.messages.map(\.wireID) == ["r1", "r2", "tap-2", "r3", "r4", "r5", "r7", "r8"], "\(store.messages.map(\.wireID))")
+        assert(store.messages[1].buttons.isEmpty && store.messages[3...5].allSatisfy { $0.text.hasSuffix("edited") } && store.syncCursor == page[7].date)
+        assert(Set(Notifier.cleared.joined()).isSuperset(of: ["r1", "r2"]))
+        // The same again: nothing to change, to save or to ask iOS for.
+        Notifier.cleared = []
+        await store.catchUp(notify: false)
+        store.reconcileDesktop()
+        assert(store.changes == 1 && store.saves == 0 && Notifier.cleared.allSatisfy(\.isEmpty))
+        // One read since then is the only one asked for.
+        _ = sync.receive(Data(#"{"type":"notifications_read","ids":["r9"]}"#.utf8))
+        store.reconcileDesktop()
+        assert(store.changes == 1 && Notifier.cleared.joined().elementsEqual(["r9"]))
+        // A message that came in live is in history with a later time than the sync point: only that is saved.
+        store.messages.append(rows(9...9)[0])
+        store.changes = 0
+        backend.rows = rows(7...9)
+        await store.catchUp(notify: false)
+        assert(store.changes == 0 && store.saves == 1 && store.syncCursor == rows(9...9)[0].date)
+        // An older page, with a button in it that was used long ago.
+        store.messages = rows(3...4)
+        backend.older = thread
+        store.changes = 0
+        let went = await store.loadOlder()
+        assert(went == true && store.changes == 1 && store.messages.map(\.wireID) == ["r1", "r2", "tap-2", "r3", "r4"])
     }
 
     /// One row that doesn't read costs only itself, and an attachment that doesn't, only the attachment.

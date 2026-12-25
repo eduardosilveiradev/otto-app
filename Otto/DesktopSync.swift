@@ -25,25 +25,32 @@ final class DesktopSync: @unchecked Sendable {
             Array(read.union(messages.filter { read.contains($0.wireID) }.map { $0.id.uuidString }))
         }
 
-        func apply(to messages: inout [Message]) {
+        /// False when the thread already had all of it, and then it isn't written to: that alone would copy the whole of it.
+        /// One pass over the thread however many taps there are: they are never let go of, and this runs for each new message.
+        @discardableResult func apply(to messages: inout [Message]) -> Bool {
+            guard !taps.isEmpty else { return false }
             let byMessage = Dictionary(grouping: taps.values, by: \.id)
+            var changed = false
+            // Which of the messages tapped, and of the taps' own bubbles, the thread has.
+            var here = Set<String>()
             for i in messages.indices {
-                for tap in byMessage[messages[i].wireID] ?? [] { messages[i].use(tap.data, label: tap.label, card: tap.card) }
+                let id = messages[i].wireID, used = byMessage[id], own = taps[id]
+                guard used != nil || own != nil else { continue }
+                let first = here.insert(id).inserted
+                var m = messages[i]
+                for tap in used ?? [] { m.use(tap.data, label: tap.label, card: tap.card) }
+                if first, let own, own.dismissed != true { m.text = own.label; m.pending = nil; m.failed = nil }
+                if m != messages[i] { messages[i] = m; changed = true }
             }
             // The Mac replays every tap ever made to a new phone: one on a message that isn't in the thread would be a
             // bubble with nothing around it.
-            let here = Set(messages.map(\.wireID))
-            for tap in taps.values where tap.dismissed != true {
-                if let i = messages.firstIndex(where: { $0.wireID == tap.op }) {
-                    messages[i].text = tap.label
-                    messages[i].pending = nil
-                    messages[i].failed = nil
-                } else if here.contains(tap.id) {
-                    let m = Message(id: UUID(uuidString: tap.op) ?? UUID(), from: .me, text: tap.label,
-                                    date: LiveBackend.date(tap.ts) ?? .distantPast, serverID: tap.op)
-                    messages.insert(m, at: messages.lastIndex { $0.date <= m.date }.map { $0 + 1 } ?? 0)
-                }
+            for tap in taps.values where tap.dismissed != true && here.contains(tap.id) && !here.contains(tap.op) {
+                let m = Message(id: UUID(uuidString: tap.op) ?? UUID(), from: .me, text: tap.label,
+                                date: LiveBackend.date(tap.ts) ?? .distantPast, serverID: tap.op)
+                messages.insert(m, at: messages.lastIndex { $0.date <= m.date }.map { $0 + 1 } ?? 0)
+                changed = true
             }
+            return changed
         }
     }
 
