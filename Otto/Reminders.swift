@@ -57,7 +57,8 @@ enum Reminders {
             content.threadIdentifier = "reminder"
             content.relevanceScore = 1                        // a reminder they set: top of the summary
             content.userInfo["reminder"] = r.id
-            let parts = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: r.date)
+            var parts = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: r.date)
+            parts.timeZone = Calendar.current.timeZone   // the moment, not whatever the clock says where you've flown to
             try? await center.add(UNNotificationRequest(identifier: r.id, content: content,
                                                         trigger: UNCalendarNotificationTrigger(dateMatching: parts, repeats: false)))
         }

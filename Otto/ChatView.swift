@@ -518,6 +518,7 @@ struct ChatView: View {
             scroller.onRest = { trim(over: 20) }
             scroller.onNearTop = pageUp
             scroller.onPullDown = openSearch
+            scroller.keyboardUp = { [ui] in ui.raised }
             scroller.onLanded = { id in if let m = UUID(uuidString: id), m == lightUp { lightUp = nil; flash(m) } }
         }
         // They hold this view (and so the scroller itself): let go when the thread closes.
@@ -765,16 +766,7 @@ struct ChatView: View {
                 .tint(.primary)
                 .accessibilityLabel("Search messages")
                 if let u = store.update, let link = Self.sideStoreInstall(u.ipa) {
-                    // SideStore downloads, re-signs and installs; it asks before replacing the app.
-                    // A glass circle like the bar's others, so it never crowds the face.
-                    Button { openURL(link) } label: {
-                        // An app with an arrow into it, not the bare arrow that means "jump to the newest message".
-                        Image(systemName: "arrow.down.app").font(.system(size: 18, weight: .semibold))
-                            .foregroundStyle(Color.onMain)
-                            .frame(width: 44, height: 44)
-                            .glassEffect(.regular.tint(Color.main).interactive(), in: .circle)
-                    }
-                    .accessibilityLabel("Update Otto")
+                    UpdateButton(link: link)
                 }
                 Spacer()
                 // In the bar, which is always there: the pill coming, going, counting or opening moves nothing.
@@ -3591,6 +3583,27 @@ struct TodoPill: View {
             .presentationCompactAdaptation(.popover)
             // Thicker than the popover's own glass, which let the bubbles through behind grey words.
             .presentationBackground(.thickMaterial)
+        }
+    }
+}
+
+/// SideStore downloads the new build, re-signs and installs it; it asks before replacing the app.
+/// A glass circle like the bar's others, so it never crowds the face.
+private struct UpdateButton: View {
+    let link: URL
+    @Environment(\.openURL) private var openURL
+    @State private var noStore = false
+    var body: some View {
+        Button { openURL(link) { if !$0 { noStore = true } } } label: {
+            // An app with an arrow into it, not the bare arrow that means "jump to the newest message".
+            Image(systemName: "arrow.down.app").font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(Color.onMain)
+                .frame(width: 44, height: 44)
+                .glassEffect(.regular.tint(Color.main).interactive(), in: .circle)
+        }
+        .accessibilityLabel("Update Otto")
+        .alert("SideStore isn’t on this phone", isPresented: $noStore) { Button("OK") {} } message: {
+            Text("There’s a newer Otto, and this button installs it with SideStore. Without it, it goes on the phone the way this one did.")
         }
     }
 }

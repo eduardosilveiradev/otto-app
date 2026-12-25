@@ -98,6 +98,7 @@ import Foundation
 ///   POST <server>/app/photo?snap=1&id=<uuid>  JPEG body -> the same answer, for the Snap intent
 ///   GET  <server>/app/history/search?q=  {"matches":[rows as above]}, from the whole thread, newest first, 20 at most; 404 on an older server
 ///   POST <server>/app/health  JSON {notifications, backgroundRefresh, keepAwake, shareConfigured, lastRefresh?, build, version, ios, reason} -> 204
+///   POST <server>/app/crash  JSON {app: "ios", version, build, screen, reason, stack} -> 204: a crash iOS reported (Crashes.swift)
 ///   GET  <server>/app/pins      {"pins":[…]} as the frame; POST /app/pins {"id"} pins a message (404: history has no such id),
 ///                   POST /app/pins/unpin {"id"} unpins it; both answer {"pins"} and send every app the frame
 ///   GET  <server>/app/tasks, /app/made   what's on the go and what Otto made, for their pages (TasksViews.swift); 404 on an older server
@@ -835,6 +836,12 @@ final class LiveBackend: OttoBackend {
     func postHealth(_ fields: [String: Any]) async {
         guard let body = try? JSONSerialization.data(withJSONObject: fields) else { return }
         _ = await post("app/health", body)
+    }
+
+    /// True once the Mac has it.
+    func postCrash(_ report: [String: String]) async -> Bool {
+        guard let body = try? JSONSerialization.data(withJSONObject: report) else { return false }
+        return await post("app/crash", body, contentType: "application/json") != nil
     }
 
     @MainActor private var lastSeenSent: Int64 = 0
