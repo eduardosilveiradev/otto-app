@@ -1360,7 +1360,7 @@ final class OttoStore {
     private func add(_ m: Message) {
         // VoiceOver: a reply that lands while the app is in front is read out, as Messages reads a new message.
         if foreground, animated, m.from == .otto, !m.text.isEmpty, UIAccessibility.isVoiceOverRunning {
-            AccessibilityNotification.Announcement("Otto: \(m.words.prefix(300))").post()
+            AccessibilityNotification.Announcement("Otto: \(m.heard.prefix(300))").post()
         }
         messages.append(m)
         // The reply is in: the to-do bubble goes with the dots (the server sends the list again if it changes).

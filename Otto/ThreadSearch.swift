@@ -208,7 +208,7 @@ private struct SearchHit: View {
         .buttonStyle(.press)
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isButton)
-        .accessibilityLabel("\(who), \(message.date.formatted(date: .long, time: .shortened)): \(message.draft?.body ?? message.words)")
+        .accessibilityLabel("\(who), \(message.date.formatted(date: .long, time: .shortened)): \(message.draft?.body ?? message.heard)")
         .accessibilityHint("Shows it in the conversation")
         .accessibilityAction(.default, open)
     }

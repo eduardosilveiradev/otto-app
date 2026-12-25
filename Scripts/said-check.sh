@@ -104,6 +104,10 @@ for t in ["+ 20 € delivery", "> 30 € is a lot", ">30 people", "- 20 € disc
     if !t.contains("~") { eq(draw(t), t) }
 }
 eq(Said.plain("~~**€30** each~~ and ~~gone~~"), "~~€30 each~~ and gone")
+// A voice leaves the old price out, and VoiceOver says what it is.
+eq(Said.plain("Now ~~€30~~ €20, was ~~**€40** each~~", struck: .dropped), "Now €20, was ")
+eq(Said.plain("~~€30~~ €20", struck: .dropped), "€20")
+eq(Said.plain("~~€30~~ €20, ~~gone~~", struck: .told), "(crossed out: €30) €20, gone")
 eq(Said.plain("> ```\n> 30\n> ```"), "30")
 eq(draw("- rent\n- 20 € fee\n- 3 eggs"), "<l>{• rent}{• 20 € fee}{• 3 eggs}</l>")
 eq(draw("+ milk\n+ 2 eggs"), "<l>{• milk}{• 2 eggs}</l>")

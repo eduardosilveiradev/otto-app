@@ -208,8 +208,10 @@ private struct SaidTable: View {
 extension Message {
     /// Otto's own words, which are read as markdown. Yours stay as you typed them, and a draft as it would go out.
     var isSaid: Bool { from == .otto && draft == nil }
-    /// A message as it's read, without marks: for quotes, pins, search, alerts, VoiceOver and the phone's voice.
+    /// A message as it's read, without marks: for quotes, pins, search and alerts.
     var words: String { isSaid ? Said.kept(text) : text }
+    /// The same as VoiceOver says it.
+    var heard: String { isSaid ? Said.kept(text, .told) : text }
     /// The same to paste elsewhere: lists keep their bullets, and a link its address.
     var copied: String { isSaid ? Said.plain(text, copy: true) : text }
 }
@@ -217,10 +219,11 @@ extension Message {
 extension Said {
     private static let plains: NSCache<NSString, NSString> = { let c = NSCache<NSString, NSString>(); c.countLimit = 2000; return c }()
     /// `plain`, kept: search asks for every message at every letter, and a talk for its line on every frame.
-    static func kept(_ text: String) -> String {
-        if let hit = plains.object(forKey: text as NSString) { return hit as String }
-        let p = plain(text)
-        plains.setObject(p as NSString, forKey: text as NSString)
+    static func kept(_ text: String, _ struck: Struck = .marked) -> String {
+        let key = (struck.rawValue + text) as NSString
+        if let hit = plains.object(forKey: key) { return hit as String }
+        let p = plain(text, struck: struck)
+        plains.setObject(p as NSString, forKey: key)
         return p
     }
 }

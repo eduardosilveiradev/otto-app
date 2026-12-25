@@ -1174,7 +1174,7 @@ final class TalkSession {
     /// Words with no voice of their own: the phone's voice, rendered first so it plays through the same engine
     /// (and its echo cancelling) as everything else Otto says.
     private func sayText(_ id: Message.ID, _ marked: String) {
-        let text = Said.kept(marked)   // a voice would read the stars out
+        let text = Said.kept(marked, .dropped)   // a voice would read the stars out, and an old price as a live one
         let g = saying == id ? gen : begin(id)
         let box = Rendered()
         rendering = Rendering(box: box, id: id, text: text, gen: g)
@@ -1325,7 +1325,7 @@ final class TalkSession {
         done(gen)
         // The socket went mid-answer: what came has played, and the rest of its words go in the phone's voice.
         guard r.dropped, let i = lines.lastIndex(where: { $0.id == r.line }) else { return }
-        let whole = Said.kept(r.text)
+        let whole = Said.kept(r.text, .dropped)
         let rest = whole.dropFirst(Lit.head(whole, reached).count).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !rest.isEmpty else { return }
         if hearing { lines[i].cut = reached; return }   // you're talking: kept as cut short, as a cut-in is

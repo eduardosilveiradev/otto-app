@@ -1760,9 +1760,9 @@ private struct Row: View {
     /// What VoiceOver reads for the bubble: who, then what.
     private var spoken: String {
         let who = mine ? "You" : "Otto"
-        if message.isVoice || message.audio != nil { return "\(who): voice message. \(message.words), \(sentAt)" }
+        if message.isVoice || message.audio != nil { return "\(who): voice message. \(message.heard), \(sentAt)" }
         if let d = message.draft { return "\(who): \(d.head) \(d.body), \(sentAt)" }
-        return "\(who): \(message.isSaid ? Said.kept(said) : said), \(sentAt)"
+        return "\(who): \(message.isSaid ? Said.kept(said, .told) : said), \(sentAt)"
     }
     /// When it was sent, as the thread pulled left shows it (SendTime) and VoiceOver reads it after the words.
     private var sentAt: String { message.date.formatted(date: .omitted, time: .shortened) }

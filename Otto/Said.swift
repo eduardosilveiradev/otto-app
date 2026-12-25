@@ -539,25 +539,44 @@ enum Said {
 
     // MARK: In plain words
 
+    /// What becomes of a struck number in plain words, where "€30 €20" would be two prices: it keeps its marks to read,
+    /// VoiceOver says it's crossed out, and a voice leaves it out.
+    enum Struck: String {
+        case marked, told, dropped
+        fileprivate var marks: (before: String, after: String) {
+            switch self { case .marked: ("~~", "~~"); case .told: ("(crossed out: ", ")"); case .dropped: ("", "") }
+        }
+    }
+
     /// Its words without the marks, for whatever can't draw them: a quote, an alert, a voice, VoiceOver, search. A numbered
     /// list keeps its numbers, since an answer can name one. `copy`, for the clipboard, also keeps bullets, and puts a link's
-    /// address after its title. A struck number keeps its marks: "€30 €20" would read as two prices.
-    static func plain(_ text: String, copy: Bool = false) -> String {
+    /// address after its title.
+    static func plain(_ text: String, copy: Bool = false, struck: Struck = .marked) -> String {
         guard text.contains(where: { "*_~`#>[|\\-+.)\r".contains($0) }) else { return text }
         func say(_ line: String) -> String {
             let all = inline(line)
-            var out = "", title = "", struck = false
+            var out = "", title = "", old = false
             for (n, p) in all.enumerated() {
-                if p.strike, n == 0 || !all[n - 1].strike { struck = all[n...].prefix(while: \.strike).contains { $0.text.contains(where: \.isNumber) } }
-                if struck, !p.strike || n == 0 || !all[n - 1].strike { out += "~~"; struck = p.strike }
-                out += p.text
+                var words = p.text
+                if old, !p.strike {
+                    out += struck.marks.after
+                    old = false
+                    // One space where the number was, not two.
+                    if struck == .dropped, words.first?.isWhitespace == true, out.last?.isWhitespace ?? true { words.removeFirst() }
+                }
+                if p.strike, n == 0 || !all[n - 1].strike {
+                    old = all[n...].prefix(while: \.strike).contains { $0.text.contains(where: \.isNumber) }
+                    if old { out += struck.marks.before }
+                }
+                if old, struck == .dropped { continue }
+                out += words
                 guard copy, let to = p.link else { continue }
                 title += p.text
                 if n + 1 < all.count, all[n + 1].link == to { continue }
                 if title != to, "https://" + title != to, title != URL(string: to)?.absoluteString { out += " (\(to))" }
                 title = ""
             }
-            return struck ? out + "~~" : out
+            return old ? out + struck.marks.after : out
         }
         func row(_ l: String) -> String { cells(l).map(say).joined(separator: copy ? "\t" : ", ") }
         let ls = lines(text)
