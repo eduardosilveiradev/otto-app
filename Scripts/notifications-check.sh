@@ -1,7 +1,9 @@
 #!/bin/bash
 # Otto's banners, without an iOS host: what one carries, and that a message read elsewhere is taken down with its badge.
 # And where a tapped one goes: Otto's thread on that message; one left from a pip or group thread, Otto's thread and
-# nothing sent, whatever was typed into its Reply. Runs the real methods from Notifications.swift and DesktopSync.swift.
+# nothing sent, whatever was typed into its Reply. And what that door closes on the way: the contact card and any sheet
+# or cover over the thread, but not a talk, a call, an approval, or the code or boarding pass being read.
+# Runs the real methods from Notifications.swift and DesktopSync.swift, and the doors in Otto/OttoApp.swift.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 T=$(mktemp -d)
@@ -17,6 +19,10 @@ notifications = pathlib.Path('Otto/Notifications.swift').read_text()
 sync = pathlib.Path('Otto/DesktopSync.swift').read_text().split('    static func tapFrame')[0] + '}'
 # DesktopSync's other model operations are covered by desktop-sync-check.sh.
 sync = re.sub(r'        func apply\(to messages: inout \[Message\]\) \{.*?\n        \}', '', sync, flags=re.S)
+# The doors themselves, behind one that notes which was opened.
+app = pathlib.Path('Otto/OttoApp.swift').read_text()
+doors = app[app.index('@MainActor enum Doors {'):]
+doors = doors[:doors.index('\n}\n') + 3].replace('enum Doors', 'enum RealDoors')
 received = method(notifications, '    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive')
 parts = ['import Foundation', '''
 struct Message { var id = UUID(); var text = "Otto reply"; var thread: String?; var wireID = "otto-id"; var level: String? }
@@ -51,12 +57,44 @@ final class UNUserNotificationCenter: @unchecked Sendable {
 @MainActor final class OttoStore {
     static let shared = OttoStore()
     var landOn: String?, sent: [String] = []
+    var openPage: String?, openPerson: String?, otpDrawer: Message?, shownApproval: ApprovalRequest?, waitingApproval: ApprovalRequest?
+    func reopenApproval(_ id: String) {}
     func send(_ text: String, id: UUID) { sent.append(text) }
     func saveNow() {}
     func sendAndConfirm(_ id: UUID) async -> Bool { true }
 }
-@MainActor enum Doors { static var opened: [String] = []; static func open(_ door: String) { opened.append(door) } }
-''', sync, '''
+@MainActor enum Doors { static var opened: [String] = []; static func open(_ door: String) { opened.append(door); RealDoors.open(door) } }
+// What can lie over the thread, as far as the doors look: pages, each presented by the one under it.
+@MainActor class UIViewController {
+    enum Style { case automatic, popover }
+    static var closed: [String] = []
+    let name: String, modalPresentationStyle: Style
+    var presentedViewController: UIViewController?, presentingViewController: UIViewController?
+    init(_ name: String, _ style: Style = .automatic) { self.name = name; modalPresentationStyle = style }
+    func dismiss(animated: Bool) {
+        guard let up = presentedViewController else { return }
+        Self.closed.append(up.name)
+        up.presentingViewController = nil; presentedViewController = nil
+    }
+}
+final class UIAlertController: UIViewController {}
+final class UIDocumentPickerViewController: UIViewController {}
+final class PHPickerViewController: UIViewController {}
+final class QLPreviewController: UIViewController {}
+@MainActor final class UIWindow { var rootViewController: UIViewController? = UIViewController("thread") }
+@MainActor class UIScene {}
+@MainActor final class UIWindowScene: UIScene { var keyWindow: UIWindow? = UIWindow() }
+@MainActor final class UIApplication { static let shared = UIApplication(); var connectedScenes: [UIScene] = [UIWindowScene()] }
+struct ApprovalRequest { var id = "a1" }
+struct OTPCode {}
+@MainActor enum LaunchMorph { static func skip() {} }
+@MainActor final class TalkLauncher { static let shared = TalkLauncher(); var open = false }
+@MainActor final class CallLauncher { static let shared = CallLauncher(); var open = false; func start() {} }
+@MainActor final class Dictation { static let shared = Dictation(); var showListening = false }
+@MainActor final class ApprovalPresenter { static let shared = ApprovalPresenter(); var covering = false }
+@MainActor final class GateWatch { static let shared = GateWatch(); var open = false }
+@MainActor enum OTPDrawer { static var up: OTPCode? }
+''', doors, sync, '''
 final class Notifier: @unchecked Sendable {
     static let shared = Notifier()
     static let category = "OTTO_MESSAGE", replyAction = "OTTO_REPLY", unreadKey = "notifications-check-" + UUID().uuidString
@@ -107,6 +145,53 @@ let approval = await tap(left(["approval": "a1"]))
 assert(approval.doors == ["approval"])
 let reminder = await tap(left(["reminder": "r1"]))
 assert(reminder.doors == ["chat"] && reminder.landOn == nil)
+
+UserDefaults.standard.register(defaults: ["onboarded": true])   // the doors open nothing before setup
+let store = OttoStore.shared, thread = (UIApplication.shared.connectedScenes[0] as! UIWindowScene).keyWindow!.rootViewController!
+/// What a door closes with these pages over the thread, the first at the bottom.
+@MainActor func closed(_ pages: UIViewController..., landOn: String? = "otto-id", door: String = "chat") -> [String] {
+    var under = thread
+    under.presentedViewController = nil; UIViewController.closed = []
+    for p in pages { under.presentedViewController = p; p.presentingViewController = under; p.presentedViewController = nil; under = p }
+    store.landOn = landOn
+    Doors.open(door)
+    return UIViewController.closed
+}
+let card = UIViewController("card"), sheet = UIViewController("sheet"), alert = UIAlertController("alert")
+assert(closed().isEmpty && RealDoors.cover == nil)
+assert(closed(card) == ["card"] && RealDoors.cover == nil, "a tapped message: the card closes")
+assert(closed(card, sheet, alert) == ["alert", "sheet", "card"], "and what was over it, from the top")
+assert(closed(sheet, landOn: nil) == ["sheet"], "a reminder, a widget: the thread too")
+for door in ["packages", "person", "money", "approval", "walkie", "call"] {
+    assert(closed(card, door: door).isEmpty && RealDoors.cover === card, "the \\(door) door closes nothing")
+    TalkLauncher.shared.open = false
+}
+assert(closed(alert).isEmpty && RealDoors.cover == nil, "an alert on the thread stays, and hides nothing")
+assert(closed(UIViewController("hint", .popover)).isEmpty && RealDoors.cover == nil, "so does a popover")
+for picker in [UIDocumentPickerViewController("pdf"), PHPickerViewController("photos"), QLPreviewController("file")] {
+    assert(closed(picker).isEmpty && RealDoors.cover === picker, "the system's own pages stay")
+}
+assert(closed(sheet, PHPickerViewController("photos")) == ["photos", "sheet"], "one over a sheet goes with it")
+
+TalkLauncher.shared.open = true; assert(closed(sheet).isEmpty, "a talk stays"); TalkLauncher.shared.open = false
+CallLauncher.shared.open = true; assert(closed(sheet).isEmpty, "a call stays"); CallLauncher.shared.open = false
+Dictation.shared.showListening = true; assert(closed(sheet).isEmpty, "a dictation stays"); Dictation.shared.showListening = false
+ApprovalPresenter.shared.covering = true; store.shownApproval = ApprovalRequest()
+assert(closed(card, sheet).isEmpty, "an approval stays, and the page it is over")
+store.shownApproval = nil
+assert(closed(card) == ["card"], "one that has gone holds nothing up")
+ApprovalPresenter.shared.covering = false
+
+store.otpDrawer = Message()   // otto-id
+assert(closed(card) == ["card"], "a code tapped, its drawer not up yet")
+OTPDrawer.up = OTPCode()
+assert(closed(sheet).isEmpty && closed(sheet, landOn: nil).isEmpty, "the drawer of the code tapped for stays")
+assert(closed(sheet, landOn: "another") == ["sheet"], "another message's tap closes it")
+OTPDrawer.up = nil; store.otpDrawer = nil
+GateWatch.shared.open = true
+assert(closed(sheet, landOn: nil).isEmpty, "the flight's Live Activity doesn't close the boarding pass")
+assert(closed(sheet, card) == ["card", "sheet"], "a tapped message does")
+GateWatch.shared.open = false
 print("notification checks passed")
 ''']
 pathlib.Path(sys.argv[1]).write_text('\n'.join(parts))

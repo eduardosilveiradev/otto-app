@@ -36,7 +36,7 @@ struct ChatView: View {
     /// Calls Otto is placing for you; a live one shows as a banner under the header.
     @State private var calls = CallWatch()
     @State private var gate = GateWatch.shared
-    @State private var showGate = false
+    private var gateOpen: Binding<Bool> { Binding(get: { gate.open }, set: { gate.open = $0 }) }
     @State private var openCall: DashCall?
     /// When the phone button's "hold for Call Otto or Talk" hint last showed; it comes back every two months.
     /// The key keeps the walkie-talkie's name, so the hint doesn't come back early for anyone who saw that one.
@@ -77,7 +77,7 @@ struct ChatView: View {
     }
     private var newestOtto: Message? { store.messages.last(where: { $0.from == .otto }) }
     private var seenDate: Date? {
-        store.foreground && scroller.watchedVisible ? newestOtto?.date : nil
+        store.foreground && scroller.watchedVisible && !showingResults ? newestOtto?.date : nil
     }
     /// The first message laid out. The thread isn't lazy (see below), so a long one laid out whole made every
     /// change cost a pass over all of it; reaching the top lays out another page, and back at the end the pages
@@ -255,16 +255,19 @@ struct ChatView: View {
         }
         .task(id: seenDate) {
             guard let date = seenDate, let live = store.backend as? LiveBackend else { return }
-            do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
+            // Under the card, a sheet or a cover it isn't seen until that has gone. Asked again: nothing says so in one place.
+            repeat {
+                do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
+            } while Doors.cover != nil
             await live.seen(date)
         }
         .modifier(Beats(store: store, hops: $hops, joys: $joys, fails: $fails))
         .modifier(PinsPresenter(sheet: $pinSheet, messages: messages, jump: jump))
         .task(id: store.connected) { await gate.run(store.backend) }
-        .sheet(isPresented: $showGate) { GateSheet(watch: gate) }
+        .sheet(isPresented: gateOpen) { GateSheet(watch: gate) }
         // `-openGate`: open the boarding pass as soon as there is one, for screenshots.
         .onChange(of: gate.card?.key, initial: true) {
-            if ProcessInfo.processInfo.arguments.contains("-openGate"), gate.card != nil { showGate = true }
+            if ProcessInfo.processInfo.arguments.contains("-openGate"), gate.card != nil { gate.open = true }
         }
         // `-openCall`: open the live call as soon as there is one, for screenshots.
         .onChange(of: calls.live?.id) {
@@ -537,6 +540,9 @@ struct ChatView: View {
     private func land() {
         guard let w = store.landOn, let m = store.messages.last(where: { $0.wireID == w || $0.wireID == Message.wire(w) }) else { return }
         store.landOn = nil
+        // What hides the thread but isn't a page over it (Doors closes those).
+        if showingResults { closeSearch(animated: false) }
+        todosOpen = false
         // Otto's newest message is the end of the thread: there, pinned, and lit up.
         if m.id == store.messages.last?.id { scroller.endTapped(); flash(m.id) } else { jump(to: m.id) }
     }
@@ -625,7 +631,7 @@ struct ChatView: View {
                     .transition(still ? .opacity : .move(edge: .top).combined(with: .opacity))
             }
             if let card = gate.visible() {
-                GateBanner(card: card) { showGate = true }
+                GateBanner(card: card) { gate.open = true }
                     .padding(.bottom, 6)
                     .transition(still ? .opacity : .move(edge: .top).combined(with: .opacity))
             }
@@ -1365,14 +1371,14 @@ func messageWhen(_ d: Date) -> String {
 }
 
 /// The day half: Today, Yesterday, a weekday within the week, then the date.
-func messageDay(_ d: Date) -> String {
+func messageDay(_ d: Date, now: Date = .now) -> String {
     let cal = Calendar.current
-    let days = cal.dateComponents([.day], from: cal.startOfDay(for: d), to: cal.startOfDay(for: .now)).day ?? 0
+    let days = cal.dateComponents([.day], from: cal.startOfDay(for: d), to: cal.startOfDay(for: now)).day ?? 0
     switch days {
     case 0: return "Today"
     case 1: return "Yesterday"
     case 2..<7: return d.formatted(.dateTime.weekday(.wide))
-    default: return cal.isDate(d, equalTo: .now, toGranularity: .year)
+    default: return cal.isDate(d, equalTo: now, toGranularity: .year)
         ? d.formatted(.dateTime.month(.abbreviated).day())
         : d.formatted(.dateTime.month(.abbreviated).day().year())
     }
@@ -1380,13 +1386,20 @@ func messageDay(_ d: Date) -> String {
 
 struct Stamp: View {
     let date: Date
+    /// The day it is now. The date never changes, so without this last night's "Today" was still there in the morning.
+    @State private var today = Calendar.current.startOfDay(for: .now)
     var body: some View {
-        (Text(messageDay(date)).fontWeight(.semibold) + Text(" " + date.formatted(date: .omitted, time: .shortened)))
+        (Text(messageDay(date, now: today)).fontWeight(.semibold) + Text(" " + date.formatted(date: .omitted, time: .shortened)))
             .font(size: 12, relativeTo: .caption)
             .foregroundStyle(Color.quietInk)
             .frame(maxWidth: .infinity)
             .padding(.top, 20).padding(.bottom, 12)
+            // Midnight with the thread open, and coming back, for a night in the background or a new time zone.
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in turn() }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in turn() }
     }
+    /// The day's start, not the time: the same all day, so coming back again that day changes nothing.
+    private func turn() { today = Calendar.current.startOfDay(for: .now) }
 }
 
 /// A prompt typed into Otto's terminal, set like a Stamp: the time and its first words.
@@ -1929,11 +1942,11 @@ private struct Row: View {
                 else { CardView(card: card, press: press).bubbleMid().modifier(Reactable(message: message, badge: true, reactor: reactor, react: react, reply: reply, pin: pinChoice)) }
             }
             if !mine, let ids = message.jobs, !ids.isEmpty {
-                // Each coding job this message started, as the Mac has it now. One it hasn't told us about
-                // yet is asked for; one it no longer lists draws nothing.
+                // Each coding job this message started, as the Mac has it now (as it last had it, until it answers). One it
+                // hasn't told us about yet is asked for; one it no longer lists draws nothing.
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(ids, id: \.self) { id in
-                        if let job = store.jobs.byID[id] { JobCard(job: job) }
+                        if let job = store.jobs.job(id) { JobCard(job: job, live: store.jobs.byID[id] != nil) }
                     }
                 }
                 .task(id: ids) { if ids.contains(where: { store.jobs.byID[$0] == nil }) { await store.refreshJobs() } }
