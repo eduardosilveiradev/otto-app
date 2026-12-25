@@ -59,6 +59,9 @@ import Foundation
 ///                   A done one leaves 6 s after it ended; a failed one stays until we send {"type":"helpers.seen","id"} (Helpers.swift)
 ///                  {"type":"voice","id":"<id>","voice":{"id","name","kind"}|null}   the spoken version of a message
 ///                   that came with "voicePending":true (we connect with ?voiceLater=1); null = none coming
+///                  {"type":"notifications_read","ids"} and {"type":"button_tapped",…}   what your other devices read and used, kept in
+///                   DesktopSync; on connect those since our ?synced=, then {"type":"synced","ts":<epoch ms>}, the time to connect
+///                   with next. 0 until one has come. An older server sends all of them each time, and no "synced"
 ///                  {"type":"pins","pins":[{"id","pinnedAt":"<ISO>","message":<its history row as it read when pinned>}]}   the
 ///                   pinned messages, oldest first, at most 20, whole: on every connect (empty too) and after every change from any
 ///                   device. Empty while show-off mode is live; the hello's "showoff":{"until"} says when to read GET /app/pins again
@@ -559,7 +562,9 @@ final class LiveBackend: OttoBackend {
         while !Task.isCancelled {
             var url = URLComponents(url: base.appendingPathComponent("app"), resolvingAgainstBaseURL: false)!
             url.scheme = url.scheme == "https" ? "wss" : "ws"
-            url.queryItems = [URLQueryItem(name: "voiceLater", value: "1")]   // text first, its voice after
+            // Text first, its voice after; and of the used buttons and read marks, those since it last had them all.
+            url.queryItems = [URLQueryItem(name: "voiceLater", value: "1"),
+                              URLQueryItem(name: "synced", value: String(desktopSync?.since(pairing: token) ?? 0))]
             var req = URLRequest(url: url.url!)
             req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
             let task = lock.withLock { wsSession }.webSocketTask(with: req)

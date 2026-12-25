@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// A durable journal: history may arrive after these frames, or omit their source entirely.
@@ -15,6 +16,10 @@ final class DesktopSync: @unchecked Sendable {
     struct State: Codable {
         var read: Set<String> = []
         var taps: [String: Tap] = [:]
+        /// When this had all of them, as the server's last `synced` put it (its clock, in ms), and the pairing it said it to.
+        /// Saved in one piece with them, so it can't speak for marks that aren't here.
+        var synced: Int?
+        var pairing: String?
 
         func notificationIDs(in messages: [Message]) -> [String] {
             Array(read.union(messages.filter { read.contains($0.wireID) }.map { $0.id.uuidString }))
@@ -53,12 +58,32 @@ final class DesktopSync: @unchecked Sendable {
         (updates, out) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
     }
 
+    /// What to connect with (`?synced=`): the server then sends what came since, not every button ever used. 0, for all of
+    /// them, until it has said `synced` to this pairing. A server that doesn't know the question sends all of them anyway.
+    func since(pairing token: String) -> Int {
+        let pairing = SHA256.hash(data: Data(token.utf8)).map { String(format: "%02x", $0) }.joined()
+        return lock.withLock {
+            if state.pairing != pairing { state.pairing = pairing; state.synced = nil }
+            return state.synced ?? 0
+        }
+    }
+
+    /// Under the lock.
+    private func save() {
+        if let saved = try? JSONEncoder().encode(state) { UserDefaults.standard.set(saved, forKey: key) }
+    }
+
     @discardableResult func receive(_ data: Data) -> Bool {
         struct Frame: Decodable { let type: String; let ids: [String]? }
         guard let frame = try? JSONDecoder().decode(Frame.self, from: data) else { return false }
+        if frame.type == "synced" {   // after the last of them
+            struct Synced: Decodable { let ts: Int }
+            if let ts = (try? JSONDecoder().decode(Synced.self, from: data))?.ts, ts > 0 { lock.withLock { state.synced = ts; save() } }
+            return true
+        }
         guard frame.type == "notifications_read" || frame.type == "button_tapped" else { return false }
-        // The server replays its whole journal on every connect (thousands of frames): one already
-        // applied changes nothing, so it isn't saved again or handed to the thread.
+        // The server replays its journal on connect: the last day of it, or from an older server all of it (thousands of
+        // frames). One already applied changes nothing, so it isn't saved again or handed to the thread.
         let changed = lock.withLock { () -> Bool in
             if frame.type == "notifications_read", let ids = frame.ids {
                 guard !state.read.isSuperset(of: ids) else { return false }
@@ -68,7 +93,7 @@ final class DesktopSync: @unchecked Sendable {
                 guard state.taps[tap.op] != tap else { return false }
                 state.taps[tap.op] = tap
             } else { return false }
-            if let saved = try? JSONEncoder().encode(state) { UserDefaults.standard.set(saved, forKey: key) }
+            save()
             return true
         }
         if changed { out.yield(()) }
