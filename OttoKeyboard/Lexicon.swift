@@ -17,6 +17,7 @@ final class Lexicon {
     let langs: [Lang]
     private(set) var byWord: [String: Entry] = [:]          // folded form ("dont", "perche") → entry
     private var byEnds: [String: [Entry]] = [:]             // first+last key → entries, for swipes
+    private var ranks: [String: [Int]] = [:]                // a word in several lists: its rank in each, as in `langs`
     private var sorted: [String] = []                       // every word, for prefix completions
     private var sortedRanks: [Int] = []                     // each sorted word's rank
     private var short: [String: [Character: CGFloat]] = [:] // nextLetters for prefixes up to two letters, worked out once
@@ -40,6 +41,10 @@ final class Lexicon {
                 let key = Self.fold(w)
                 exact.insert(w)
                 if var old = byWord[key] {
+                    if old.langs & (1 << i) == 0 {
+                        let had = old
+                        ranks[key, default: langs.indices.map { had.langs & (1 << $0) != 0 ? had.rank : .max }][i] = rank
+                    }
                     if rank < old.rank { old = Entry(word: w, rank: rank, keys: Self.keys(w), langs: old.langs) }
                     old.langs |= 1 << i
                     byWord[key] = old
@@ -204,12 +209,18 @@ final class Lexicon {
     }
 
     /// Whether a lone "i" at the end of `text` is Italian's article ("vedo i bambini") and not English's "I". The word
-    /// before it says, when only one of the two lists has it; else the text so far.
+    /// before it says, when only one of the two lists has it, or it's far commoner in one ("con", "per", "sono" are in the
+    /// English list too, thousands of places down); else the text so far.
     private func italianArticle(_ text: String) -> Bool {
         guard let en = langs.firstIndex(of: .en), let it = langs.firstIndex(of: .it) else { return false }
         if let prev = word(before: String(text.dropLast())), let e = byWord[prev] {
             let inEn = e.langs & (1 << en) != 0, inIt = e.langs & (1 << it) != 0
             if inEn != inIt { return inIt }
+            if inEn, let r = ranks[prev] {
+                let times = Double(r[en] + 10) / Double(r[it] + 10)   // how much commoner in Italian
+                if times >= 4 { return true }
+                if times <= 0.25 { return false }
+            }
         }
         let odds = languageOdds(text)
         return odds[it] > odds[en]

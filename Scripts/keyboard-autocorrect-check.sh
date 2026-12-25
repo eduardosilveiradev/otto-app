@@ -48,6 +48,8 @@ expect(both.correction(for: "i", before: "i"), "I", "i alone → I")
 expect(both.correction(for: "i", before: "when can i"), "I", "when can i → I")
 expect(both.correction(for: "i", before: "vedo i"), nil, "vedo i stays, English and Italian")
 expect(both.correction(for: "i", before: "dove sono i"), nil, "dove sono i stays, English and Italian")
+for t in ["con i", "per i", "sono i", "tutti i", "e i"] { expect(both.correction(for: "i", before: t), nil, "\(t) stays, English and Italian") }
+for t in ["and i", "do i", "so i", "if i", "that i"] { expect(both.correction(for: "i", before: t), "I", "\(t) → I, English and Italian") }
 expect(it.correction(for: "i", before: "vedo i"), nil, "vedo i stays, Italian")
 // Where a swiped word needs no space before it.
 for t in ["", "ciao ", "(", "vedo l'", "un'", "c'", "@", "#", "'"] { precondition(both.joins(t), "a swiped word joins \"\(t)\"") }

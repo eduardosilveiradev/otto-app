@@ -154,7 +154,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
         shown = false
         dictationLapse?.cancel()
         // Put away mid-dictation: tell the app to let the mic go. Not when this keyboard is opening Otto to start one.
-        if handingOff { handingOff = false } else if model.dictation == .listening, let id = dictationID {
+        if handingOff { handingOff = false } else if model.dictation == .listening, let id = dictated?.id {
             DictationBridge.write(.init(action: .cancel, id: id))
             DictationBridge.post(DictationBridge.toApp)
         }
@@ -403,6 +403,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     }
 
     private func refreshSuggestions() {
+        if model.otto == .closed, let t = offered { model.suggestions = [.init(text: "“\(t)”", primary: true, code: t)]; return }
         guard model.otto == .closed, let lex = lexicon else { model.suggestions = []; return }
         if let swipe = lastSwipe, before.hasSuffix(swipe.word) {
             let undo: [BoardModel.Suggestion] = revision.map { [.init(text: $0.original, literal: true)] } ?? []
@@ -444,6 +445,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
         let owed = owesSpace   // an emoji or a paste after a swiped word: the space waits behind it now
         textDocumentProxy.insertText(s)
         if owed { owedAfter = String(s.suffix(20)) }
+        offered = nil
         lastCorrection = nil
         lastSwipe = nil
         refreshContext()
@@ -602,6 +604,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
         guard let word = read.first.map({ cased($0.word) }) else { return false }
         textDocumentProxy.insertText(word)
         lastCorrection = nil
+        offered = nil
         lastSwipe = (word, read.dropFirst().map { cased($0.word) }, read, start)
         pendingSpace = true
         owedAfter = word
@@ -635,6 +638,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     }
 
     private func pick(_ s: BoardModel.Suggestion) {
+        if let t = s.code, t == offered { dictated = nil; insertDictated(t); return }
         // Used once: gone for the app and every keyboard before it lands, and never into clip history.
         if let code = s.code { KeyboardCode.clear(code); insert(code); return }
         if s.literal, s.text == revision?.original, undoRevision() { return }
@@ -687,10 +691,27 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
 
     /// The dictation this keyboard asked for. On disk: iOS often ends the keyboard's
     /// process while they're in the app starting it.
-    private var dictationID: String? {
-        get { UserDefaults.standard.string(forKey: "dictationID") }
-        set { UserDefaults.standard.set(newValue, forKey: "dictationID") }
+    private var dictated: Dictated? {
+        get { UserDefaults.standard.data(forKey: "dictation").flatMap { try? JSONDecoder().decode(Dictated.self, from: $0) } }
+        set { UserDefaults.standard.set(newValue.flatMap { try? JSONEncoder().encode($0) }, forKey: "dictation") }
     }
+    private struct Dictated: Codable {
+        let id: String
+        /// The field it was asked for in, and when this keyboard last saw it going on: the words are typed only there and
+        /// soon after. Anywhere else, or later, the bar offers them.
+        let field: UUID?
+        var seen: Date
+        /// When the app was first seen writing the words down.
+        var writing: Date?
+    }
+    /// The field's identifier. Asked for this way because the property isn't optional, and traps while there's no field yet,
+    /// as there may not be when the keyboard is just coming up.
+    private var fieldID: UUID? {
+        textDocumentProxy.perform(#selector(getter: UITextDocumentProxy.documentIdentifier))?.takeUnretainedValue() as? UUID
+    }
+    /// Dictated words that belong to another field or an earlier moment, offered in the bar until something is typed. The
+    /// next time the keyboard shows they're offered again, for an hour.
+    private var offered: String?
 
     private var shown = false
     /// Set while this keyboard is opening Otto to start a dictation, so going away for it doesn't cancel it.
@@ -698,20 +719,21 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
 
     private func toggleDictation() {
         guard hasFullAccess else { model.flash = "Needs Allow Full Access"; return }
-        if model.dictation == .listening, let id = dictationID {
+        if model.dictation == .listening, let id = dictated?.id {
             DictationBridge.write(.init(action: .stop, id: id))
             DictationBridge.post(DictationBridge.toApp)
             return
         }
         let id = UUID().uuidString
-        dictationID = id
+        dictated = Dictated(id: id, field: fieldID, seen: .now)
+        offered = nil
         DictationBridge.write(.init(action: .start, id: id, preceding: String(before.suffix(200)),
                                     langs: model.settings.languages.map(\.rawValue)))
         // Typing in Otto itself: the app is in front and starts on this. Anywhere else nothing answers, and iOS won't let
         // a backgrounded app turn the mic on: open it, as Raycast's keyboard does.
         DictationBridge.post(DictationBridge.toApp)
         DispatchQueue.main.asyncAfter(deadline: .now() + DictationBridge.answerWait) { [weak self] in
-            guard let self, dictationID == id, DictationBridge.needsOpen(DictationBridge.readState(), id: id) else { return }
+            guard let self, dictated?.id == id, DictationBridge.needsOpen(DictationBridge.readState(), id: id) else { return }
             handingOff = true
             openContainingApp(DictationBridge.openURL)
         }
@@ -722,41 +744,59 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
 
     private func dictationChanged() {
         // Not on screen: there's no field to type into. The text stays where the app left it, for when this shows again.
-        guard shown, let id = dictationID else { return }
+        guard shown, var d = dictated else { return }
         let s = DictationBridge.readState()
-        guard s.id == id else { return }
+        guard s.id == d.id else { return }
         dictationLapse?.cancel()
         model.dictLevel = s.level
         switch s.phase {
         case .done:
-            dictationID = nil
             model.dictation = .idle
-            if let t = s.text, !t.isEmpty {
-                let ctx = before
-                let joined = ctx.isEmpty || ctx.last!.isWhitespace || t.first.map { $0 == " " || $0.isPunctuation } == true
-                insert((joined ? "" : " ") + t)
+            let late = Date.now.timeIntervalSince(d.seen)
+            guard let t = s.text, !t.isEmpty, late < 3600 else { dictated = nil; offered = nil; return }
+            if let here = fieldID, d.field == here, late < 180 {
+                dictated = nil
+                insertDictated(t)
+            } else {
+                offered = t
+                refreshSuggestions()
             }
         case .failed:
-            dictationID = nil
+            dictated = nil
             model.dictation = .idle
             model.flash = s.text
         default:
-            model.dictation = s.phase
-            guard s.phase != .idle else { break }
+            guard s.phase != .idle else { model.dictation = .idle; break }
             // The app says something every 1.5 s while it listens, and takes a while to write the words down. Closed or
             // crashed, it says nothing more, and the bar stayed on "Listening", with no suggestions, mic or Otto.
-            let listening = s.phase == .listening
+            let listening = s.phase == .listening, id = d.id
+            if listening || d.writing == nil {
+                d.seen = .now
+                if !listening { d.writing = .now }
+                dictated = d
+            }
+            // Counted from when it began writing, not from each time the keyboard opens. After that the bar is free, and
+            // the words are still taken if they come.
+            let left = listening ? 8 : 60 - Date.now.timeIntervalSince(d.writing ?? .now)
+            guard left > 0 else { model.dictation = .idle; break }
+            model.dictation = s.phase
             let lapse = DispatchWorkItem { [weak self] in
-                guard let self, dictationID == id else { return }
-                if listening { dictationID = nil }   // while it writes, the words may still come
+                guard let self, dictated?.id == id else { return }
+                if listening { dictated = nil }   // while it writes, the words may still come
                 model.dictation = .idle
                 model.flash = "Dictation stopped"
             }
             dictationLapse = lapse
-            DispatchQueue.main.asyncAfter(deadline: .now() + (listening ? 8 : 60), execute: lapse)
+            DispatchQueue.main.asyncAfter(deadline: .now() + left, execute: lapse)
         }
         // On screen and listening: tell the app someone is still dictating, or it lets the mic go.
         if shown, model.dictation == .listening { DictationBridge.post(DictationBridge.seen) }
+    }
+
+    private func insertDictated(_ t: String) {
+        let ctx = before
+        let joined = ctx.isEmpty || ctx.last!.isWhitespace || t.first.map { $0 == " " || $0.isPunctuation } == true
+        insert((joined ? "" : " ") + t)
     }
 
     /// Keyboards aren't given `open(_:)`, but the UIApplication at the end of the responder

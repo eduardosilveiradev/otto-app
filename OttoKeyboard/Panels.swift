@@ -6,7 +6,8 @@ final class BoardModel: ObservableObject {
     enum Mode { case keys, emoji, settings, clipboard }
     /// `retry`: the ask didn't get through and can go again as it was.
     enum Otto: Equatable { case closed, composing, thinking, done(String), failed(String, retry: Bool = false) }
-    /// `code`: the app's login code, inserted as is; `text` then names where it came from.
+    /// `code`: the app's login code, inserted as is; `text` then names where it came from. Or words dictated for another
+    /// field, and `text` is those words.
     struct Suggestion: Hashable { var text: String; var literal = false; var primary = false; var code: String? = nil }
 
     @Published var mode: Mode = .keys
@@ -169,7 +170,7 @@ struct TopBar: View {
                     .disabled(sug.text.isEmpty)
                     // Names the sender, never the digits: VoiceOver can be heard by anyone nearby.
                     .accessibilityLabel(sug.literal ? "“\(sug.text)”" : sug.text)
-                    .accessibilityHint(sug.code != nil ? "Types the code into this field" : "")
+                    .accessibilityHint(sug.code != nil ? "Types it into this field" : "")
                 }
             }
             .frame(maxWidth: .infinity)   // keeps Otto left and settings right with nothing to suggest
