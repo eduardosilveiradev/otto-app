@@ -52,6 +52,8 @@ final class GateWatch {
     private(set) var card: GateCard?
     private(set) var fetchedAt: Date?
     private(set) var pass: UIImage?
+    /// The pass's sheet is up, over the thread.
+    var open = false
 
     private let dir = URL.applicationSupportDirectory
     private var cardFile: URL { dir.appending(path: "gate.json") }
