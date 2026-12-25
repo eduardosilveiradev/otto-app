@@ -130,7 +130,7 @@ struct ChatView: View {
     private var showingResults: Bool { ui.searching && !searchWords.isEmpty }
     private var hits: [Message] {
         let words = searchWords
-        let here = ((older ?? []) + store.messages).filter { $0.patch == nil && ThreadSearch.matches($0.text, words) }
+        let here = ((older ?? []) + store.messages).filter { $0.patch == nil && ThreadSearch.matches($0.words, words) }
         return ThreadSearch.merged(here, mac?.rows ?? [])
     }
     /// The Mac's answer to the words in the field now; nil while it's still looking.
@@ -579,7 +579,7 @@ struct ChatView: View {
               let prev = store.messages.dropLast().last, m.date.timeIntervalSince(prev.date) <= 3600 else { return false }
         let body = UIFont.preferredFont(forTextStyle: .body)
         let room = UIScreen.main.bounds.width - 32 - Bubble.inset - 2 * Bubble.h
-        let lines = m.text.split(separator: "\n", omittingEmptySubsequences: false).reduce(0) { n, line in
+        let lines = m.words.split(separator: "\n", omittingEmptySubsequences: false).reduce(m.isSaid ? Drawn.of(m.text).extraLines : 0) { n, line in
             let width = line.reduce(0) { $0 + ($1.isASCII ? 0.6 : 1.05) * body.pointSize }
             return n + max(1, Int((width / room).rounded(.up)))
         }
@@ -1545,10 +1545,11 @@ private struct Row: View {
     @State private var whyShown = false
     #endif
     @State private var preview: LPLinkMetadata?
+    /// The text its card was last looked for in.
+    @State private var previewed: String?
     @Environment(\.openURL) private var openURL
     @Environment(\.threadScroller) private var threadScroller
     private var mine: Bool { message.from == .me }
-    private var text: AttributedString { Self.linked(said) }
     /// Its words, less the "(held while …)" the label over it says.
     private var said: String { message.held == nil ? message.text : Held.strip(message.text) }
 
@@ -1564,19 +1565,16 @@ private struct Row: View {
     @MainActor private static var linkedCache: [String: AttributedString] = [:]
     private static let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
 
-    private static func detectLinks(_ s: String) -> AttributedString {
+    /// `web`: only what opens a web page, for Otto's words, which can be a stranger's. A mail address, any other kind of
+    /// link and a file's name ("README.md") stay plain.
+    static func detectLinks(_ s: String, web: Bool = false) -> AttributedString {
         guard let d = detector else { return AttributedString(s) }
         var a = AttributedString()
         var rest = s.startIndex
         for m in d.matches(in: s, range: NSRange(s.startIndex..., in: s)) {
-            guard let url = m.url, let r = Range(m.range, in: s) else { continue }
+            guard let url = m.url, let r = Range(m.range, in: s), !web || (Said.site(url.absoluteString) != nil && !Said.isFileName(String(s[r]))) else { continue }
             a += AttributedString(s[rest..<r.lowerBound])
-            var shown = String(s[r])
-            if shown.count > 40 {
-                for p in ["https://", "http://", "www."] where shown.hasPrefix(p) { shown.removeFirst(p.count) }
-                if shown.count > 40 { shown = shown.prefix(36) + "…" }
-            }
-            var piece = AttributedString(shown)
+            var piece = AttributedString(short(String(s[r]), url))
             piece.link = url
             piece.underlineStyle = .single
             a += piece
@@ -1584,6 +1582,14 @@ private struct Row: View {
         }
         a += AttributedString(s[rest...])
         return a
+    }
+    /// A long address as its start and "…", with all of its site: that's what says where it goes.
+    static func short(_ address: String, _ url: URL) -> String {
+        guard address.count > 40 else { return address }
+        var shown = address
+        for p in ["https://", "http://", "www."] where shown.hasPrefix(p) { shown.removeFirst(p.count) }
+        let most = max(36, url.host()?.count ?? 0)
+        return shown.count > most + 4 ? shown.prefix(most) + "…" : shown
     }
     /// What goes in the bubble: a draft card, a voice note, or the text.
     @ViewBuilder private var content: some View {
@@ -1629,12 +1635,16 @@ private struct Row: View {
             VStack(alignment: .leading, spacing: 8) {
                 VoiceRow(message: message, mine: mine)
                 // What Otto said, so it reads as the message: full-strength text, a step smaller (at 13 it read as a footnote).
-                if !mine, !message.text.isEmpty { Text(Self.linked(message.text)).font(size: 15, relativeTo: .subheadline) }
+                if !mine, !message.text.isEmpty { SaidView(text: message.text, fresh: justCame).font(size: 15, relativeTo: .subheadline) }
             }
+        } else if message.isSaid {
+            SaidView(text: said, fresh: justCame)
         } else {
-            Text(text)
+            Text(Self.linked(said))
         }
     }
+    /// The rest of it may still be on its way (SaidView).
+    private var justCame: Bool { abs(message.date.timeIntervalSinceNow) < 5 }
 
     /// The tap "Less of this" sends: self-contained, like any button data, so it still reads days later.
     /// "draft to Luca:" as the card's title, "To Luca"; a bare "draft:" has none.
@@ -1651,7 +1661,15 @@ private struct Row: View {
     /// The first link worth a card: not for photos, voice notes, audio or drafts.
     static func previewURL(_ m: Message) -> URL? {
         if m.isPhoto || m.isVoice || m.audio != nil || m.draft != nil || m.component?.kind != nil { return nil }
-        return linked(m.text).runs.lazy.compactMap(\.link).first
+        return links(m).first?.url
+    }
+    /// What there is to press in it, each with its title.
+    static func links(_ m: Message) -> [(title: String, url: URL)] {
+        if m.isSaid { return Drawn.of(m.text).links }
+        let a = linked(m.text)
+        var all: [(title: String, url: URL)] = []
+        for (url, range) in a.runs[\.link] { if let url { all.append((String(a[range].characters), url)) } }
+        return all
     }
     /// A message that is nothing but the link: the bubble gives way to the card once metadata lands (Messages behaviour).
     static func isOnlyLink(_ m: Message, _ url: URL) -> Bool {
@@ -1690,7 +1708,7 @@ private struct Row: View {
 
     /// What a message is, for a quote, the reply bar and VoiceOver: its words, or a word for what it holds.
     static func summary(_ m: Message) -> String {
-        if !m.text.isEmpty { return m.draft?.body ?? m.text }
+        if !m.text.isEmpty { return m.draft?.body ?? m.words }
         if m.isVoice || m.audio != nil { return "Voice message" }
         if m.isPhoto { return "Photo" }
         if let c = m.card { return c.title ?? "Card" }
@@ -1731,16 +1749,20 @@ private struct Row: View {
         return passes.count > 1 ? passes.firstIndex(of: f).map { $0 + 1 } : nil
     }
     /// A draft copies as the words that would go out, without its "draft:" line.
-    private func copyText() { UIPasteboard.general.string = message.draft?.body ?? message.text }
-    private var firstLink: URL? { Self.linked(message.text).runs.lazy.compactMap(\.link).first }
+    private func copyText() { UIPasteboard.general.string = message.draft?.body ?? message.copied }
+    private var firstLink: URL? { Self.links(message).first?.url }
+    /// From a menu, where the link isn't in view: one with a title of its own says where it goes first (the choices a tap gets).
+    private func open(_ l: (title: String, url: URL)) {
+        if message.isSaid, !l.title.contains(Said.site(l.url.absoluteString) ?? l.title) { link = l.url } else { openURL(l.url) }
+    }
     /// Who put the tapback there: on yours it's Otto's, on Otto's it's yours.
     private var reactor: String { mine ? "Otto" : "you" }
     /// What VoiceOver reads for the bubble: who, then what.
     private var spoken: String {
         let who = mine ? "You" : "Otto"
-        if message.isVoice || message.audio != nil { return "\(who): voice message. \(message.text), \(sentAt)" }
+        if message.isVoice || message.audio != nil { return "\(who): voice message. \(message.heard), \(sentAt)" }
         if let d = message.draft { return "\(who): \(d.head) \(d.body), \(sentAt)" }
-        return "\(who): \(said), \(sentAt)"
+        return "\(who): \(message.isSaid ? Said.kept(said, .told) : said), \(sentAt)"
     }
     /// When it was sent, as the thread pulled left shows it (SendTime) and VoiceOver reads it after the words.
     private var sentAt: String { message.date.formatted(date: .omitted, time: .shortened) }
@@ -1750,7 +1772,10 @@ private struct Row: View {
         var a: [(String, () -> Void)] = [("Select Text", { selecting = true })]
         if let p = pinChoice { a.insert((p.label, p.toggle), at: 0) }
         if !mine, message.why != nil { a.append(("Why this?", { whyShown = true })) }
-        if let url = firstLink { a.append(("Open Link", { openURL(url) })) }
+        // Each of them, by its title: heard as one element, the bubble gives no other way to the second.
+        let links = Self.links(message)
+        if links.count == 1 { a.append(("Open Link", { open(links[0]) })) }
+        else { for l in links.prefix(8) { a.append((String(localized: "Open Link: \(l.title)"), { open(l) })) } }
         return a
     }
     /// Rows inside the bubble: a schedule, a payment, a person, a place, a code. The rest of what Otto wrote down is one line
@@ -1784,7 +1809,7 @@ private struct Row: View {
         // The same choices a tapped link gets, for the first link in the message.
         if let url = firstLink {
             Divider()
-            Button("Open Link", systemImage: "safari") { openURL(url) }
+            Button("Open Link", systemImage: "safari") { if let l = Self.links(message).first { open(l) } }
             Button("Copy Link", systemImage: "link") { UIPasteboard.general.url = url }
             Button("Share Link…", systemImage: "square.and.arrow.up") { sharing = url }
         }
@@ -1792,7 +1817,7 @@ private struct Row: View {
 
     /// The menu's lifted copy of a long bubble: its first fourteen lines, the bubble's width and colours.
     private var shortBubble: some View {
-        Text(text).lineLimit(14)
+        Text(shortText).lineLimit(14)
             .font(.body.leading(.tight))
             // Fewer lines at large text sizes: never more than about 40% of the screen.
             .frame(maxHeight: UIScreen.main.bounds.height * 0.4, alignment: .top)
@@ -1800,6 +1825,13 @@ private struct Row: View {
             .padding(.horizontal, Bubble.h).padding(.vertical, Bubble.v)
             .frame(width: UIScreen.main.bounds.width - 32 - Bubble.inset, alignment: .leading)
             .background(mine ? Color.mine : Color.incomingBubble)
+    }
+
+    /// One text, so it can stop at a line: a list or code in it as its plain words.
+    private var shortText: AttributedString {
+        guard message.isSaid else { return Self.linked(said) }
+        if case .text(let words) = Drawn.of(said).shape { return words }
+        return AttributedString(Said.plain(said, copy: true))
     }
 
     var body: some View {
@@ -1913,7 +1945,7 @@ private struct Row: View {
                 .gesture(TapGesture(count: 2).onEnded { react("❤️") }, including: mine ? .subviews : .all)
                 .bubbleMenu(long: longPreview) { bubbleMenu } preview: { shortBubble }
                 .sheet(isPresented: $selecting) {
-                    SelectableText(text: message.text)
+                    SelectableText(text: message.copied, web: message.isSaid)
                         .readingSheet()
                         .presentationDragIndicator(.visible)
                 }
@@ -2040,6 +2072,12 @@ private struct Row: View {
         // On the row, not the bubble: a bare link's bubble gives way to its card, and the card shares too.
         .sheet(item: $sharing) { ShareSheet(items: [$0]).presentationDetents([.medium, .large]) }
         .task(id: message.text) {
+            // Otto's, changed since it came: more may follow, and half an address is no page to ask for.
+            if !mine, let was = previewed, was != message.text {
+                try? await Task.sleep(for: .seconds(1.5))
+                if Task.isCancelled { return }
+            }
+            previewed = message.text
             guard let u = Self.previewURL(message) else { preview = nil; return }   // an edit that dropped the link drops its card
             // Late, it changes the row's height: on the thread's spring while the thread follows, so the end
             // stays put; reading up the thread, at once, so the row being read is held exactly.
@@ -3630,7 +3668,8 @@ private struct CameraPicker: UIViewControllerRepresentable {
 /// The bubble's words and summary, for the pins strip and sheet (Pins.swift).
 extension Pin {
     static func summary(_ m: Message) -> String { Row.summary(m) }
-    static func linked(_ s: String) -> AttributedString { Row.linked(s) }
+    static func linked(_ s: String, web: Bool = false) -> AttributedString { web ? Row.detectLinks(s, web: true) : Row.linked(s) }
+    static func short(_ address: String, _ url: URL) -> String { Row.short(address, url) }
 }
 
 /// Decoded photos, so scrolling past one doesn't re-decode its JPEG on every frame.
@@ -3889,6 +3928,21 @@ struct ShareSheet: UIViewControllerRepresentable {
 /// SwiftUI's `.textSelection` only offers the whole string on iOS.
 private struct SelectableText: UIViewRepresentable {
     let text: String
+    /// Otto's words, which can be a stranger's: of the links iOS finds in them, only a web page or a phone number is one to press.
+    var web = false
+
+    final class Links: NSObject, UITextViewDelegate {
+        var web = false
+        func textView(_ v: UITextView, primaryActionFor item: UITextItem, defaultAction: UIAction) -> UIAction? { opens(item) ? defaultAction : nil }
+        func textView(_ v: UITextView, menuConfigurationFor item: UITextItem, defaultMenu: UIMenu) -> UITextItem.MenuConfiguration? {
+            opens(item) ? UITextItem.MenuConfiguration(menu: defaultMenu) : nil
+        }
+        private func opens(_ item: UITextItem) -> Bool {
+            guard web, case .link(let url) = item.content else { return true }
+            return url.scheme?.lowercased() == "tel" || Said.site(url.absoluteString) != nil
+        }
+    }
+    func makeCoordinator() -> Links { Links() }
 
     func makeUIView(context: Context) -> UITextView {
         let v = UITextView()
@@ -3897,6 +3951,8 @@ private struct SelectableText: UIViewRepresentable {
         v.font = .systemFont(ofSize: 17)
         v.textContainerInset = UIEdgeInsets(top: 28, left: 16, bottom: 16, right: 16)
         v.dataDetectorTypes = [.link, .phoneNumber]
+        context.coordinator.web = web
+        v.delegate = context.coordinator
         v.text = text
         return v
     }

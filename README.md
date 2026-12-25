@@ -140,7 +140,7 @@ It is not stable yet.
 ## Debug launch flags
 
 Debug builds accept a few arguments for checking layout without a server:
-`-seedThread`, `-thinking`, `-keyboardDemo`, `-growDraft`, `-seedDraft`,
+`-seedThread`, `-markdownThread` (Otto's formatting, with a message still being written), `-thinking`, `-keyboardDemo`, `-growDraft`, `-seedDraft`,
 `-seedAttachments`, `-approvalDemo` (an approval sheet; `-approvalDemo scopes` for one
 that offers a longer yes, `-approvalScope always` to open with it picked,
 `-approvalDemo draft` for an email to approve), `-jobsThread` (coding jobs; `-jobsThread worst` for the

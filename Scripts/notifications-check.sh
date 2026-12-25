@@ -25,7 +25,7 @@ doors = app[app.index('@MainActor enum Doors {'):]
 doors = doors[:doors.index('\n}\n') + 3].replace('enum Doors', 'enum RealDoors')
 received = method(notifications, '    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive')
 parts = ['import Foundation', '''
-struct Message { var id = UUID(); var text = "Otto reply"; var thread: String?; var wireID = "otto-id"; var level: String? }
+struct Message { var id = UUID(); var text = "Otto reply"; var words: String { text }; var thread: String?; var wireID = "otto-id"; var level: String? }
 enum LiveBackend { static func date(_ s: String) -> Date? { nil } }
 enum TalkSession { static let active = false; static func isReply(_ m: Message) -> Bool { false } }
 final class UNMutableNotificationContent {

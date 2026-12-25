@@ -94,7 +94,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         // Time Sensitive needs an entitlement a free team can't have, so urgency rides on the
         // relevance score instead: it orders the scheduled summary, and may inform Priority Notifications.
         // One subject per stack, so an Apple Intelligence summary of the stack is about one thing.
-        post(m.text, thread: m.thread ?? "otto", id: m.wireID,
+        post(m.words, thread: m.thread ?? "otto", id: m.wireID,
              relevance: m.level == "timeSensitive" ? 1 : m.thread == "chat" ? 0.8 : 0.5)
     }
 

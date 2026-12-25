@@ -757,6 +757,17 @@ final class OttoStore {
             messages = (0..<8).map { Message(from: $0 % 2 == 0 ? .me : .otto, text: $0 == 7 ? "LAST https://www.ovs.it and https://accounts.google.com/o/oauth2/auth?response_type=code&client_id=1234567890&scope=openid " + long : long) }
             messages.insert(Message(from: .terminal, text: "check why the dashboard build fails…"), at: 6)
         }
+        // `-markdownThread`: Otto's markdown, its last message growing a few letters at a time (SaidView.swift).
+        if ProcessInfo.processInfo.arguments.contains("-markdownThread") {
+            messages = Message.markdownThread()
+            Task {
+                for n in stride(from: 3, to: Message.markdownDemo.count + 3, by: 3) {
+                    try? await Task.sleep(for: .milliseconds(40))
+                    guard let i = messages.indices.last, messages[i].from == .otto else { return }
+                    messages[i].text = String(Message.markdownDemo.prefix(n))
+                }
+            }
+        }
         // `-mediaThread`: three photos, for the media viewer.
         if ProcessInfo.processInfo.arguments.contains("-mediaThread") {
             messages = [UIColor.systemOrange, .systemTeal, .systemPurple].enumerated().map { i, c in
@@ -1349,7 +1360,7 @@ final class OttoStore {
     private func add(_ m: Message) {
         // VoiceOver: a reply that lands while the app is in front is read out, as Messages reads a new message.
         if foreground, animated, m.from == .otto, !m.text.isEmpty, UIAccessibility.isVoiceOverRunning {
-            AccessibilityNotification.Announcement("Otto: \(m.text.prefix(300))").post()
+            AccessibilityNotification.Announcement("Otto: \(m.heard.prefix(300))").post()
         }
         messages.append(m)
         // The reply is in: the to-do bubble goes with the dots (the server sends the list again if it changes).
