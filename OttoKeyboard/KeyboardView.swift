@@ -147,6 +147,7 @@ final class KeyboardView: UIView {
                 tr.timer = Timer.scheduledTimer(withTimeInterval: 0.45, repeats: false) { [weak self] _ in self?.startRepeat(tr) }
             case .space:
                 tr.timer = Timer.scheduledTimer(withTimeInterval: 0.35, repeats: false) { [weak self] _ in
+                    guard tr.mode == .tap else { return }   // the next letter already typed this space; the thumb is just slow to lift
                     tr.mode = .trackpad
                     self?.keys.forEach { $0.dimmed = true }
                     if let self { UIImpactFeedbackGenerator(style: .medium, view: self).impactOccurred() }
@@ -461,10 +462,13 @@ final class KeyPopup: UIView {
         self.style = style
         let cw = keyFrame.width + 4, h = keyFrame.height + 10
         let w = cw * CGFloat(variants.count) + 8
-        let x = min(max(4, keyFrame.midX - cw / 2 - 4), hostWidth - w - 4)
+        // With no room to the right (o, i) the strip opens to the left and runs backwards, so the first choice is still the
+        // one under the finger: pushed back on screen instead, it put "ø" there, and a long press on o typed that for "ò".
+        let right = max(4, keyFrame.midX - cw / 2 - 4), leftward = right + w + 4 > hostWidth
+        let x = leftward ? max(4, keyFrame.midX + cw / 2 + 4 - w) : right
         super.init(frame: CGRect(x: x, y: keyFrame.minY - h - 6, width: w, height: h))
         decorate()
-        for (i, v) in variants.enumerated() {
+        for (i, v) in (leftward ? variants.reversed() : variants).enumerated() {
             let l = UILabel(frame: CGRect(x: 4 + CGFloat(i) * cw, y: 4, width: cw, height: h - 8))
             l.text = v
             l.textAlignment = .center
@@ -475,7 +479,7 @@ final class KeyPopup: UIView {
             addSubview(l)
             cells.append(l)
         }
-        // The finger starts over the key, which sits under the first cell's side.
+        // The finger starts over the key, which sits under the first choice.
         select(atX: keyFrame.midX - x)
     }
     required init?(coder: NSCoder) { fatalError() }

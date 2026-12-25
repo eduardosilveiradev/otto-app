@@ -6,7 +6,8 @@ final class BoardModel: ObservableObject {
     enum Mode { case keys, emoji, settings, clipboard }
     /// `retry`: the ask didn't get through and can go again as it was.
     enum Otto: Equatable { case closed, composing, thinking, done(String), failed(String, retry: Bool = false) }
-    /// `code`: the app's login code, inserted as is; `text` then names where it came from.
+    /// `code`: the app's login code, inserted as is; `text` then names where it came from. Or words dictated for another
+    /// field, and `text` is those words.
     struct Suggestion: Hashable { var text: String; var literal = false; var primary = false; var code: String? = nil }
 
     @Published var mode: Mode = .keys
@@ -18,7 +19,13 @@ final class BoardModel: ObservableObject {
     /// Something new is on the clipboard (known without reading it, so no paste banner until they tap).
     @Published var pasteReady = false
     @Published var clips: [String] = (UserDefaults.standard.stringArray(forKey: "clipHistory") ?? [])
-    @Published var flash: String?
+    /// A word in the bar for a moment. It takes itself away: most of the places that set it left it there for good.
+    @Published var flash: String? {
+        didSet {
+            guard let shown = flash else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in if self?.flash == shown { self?.flash = nil } }
+        }
+    }
     @Published var dictation: DictationBridge.State.Phase = .idle
     @Published var dictLevel: Float = 0
 
@@ -51,6 +58,16 @@ final class BoardModel: ObservableObject {
     var pasteCurrent: () -> Void = {}
     var copyField: () -> Void = {}
     var toggleDictation: () -> Void = {}
+
+    /// Changes the look. The default style is drawn from the system's light or dark, not from what's saved, so a change on
+    /// top of it starts a style of the user's own from what's on screen now. (Roundness and font did nothing there, and an
+    /// accent picked in the dark turned the keyboard light.)
+    func restyle(_ change: (inout KeyStyle) -> Void) {
+        var s = style
+        if s.followsSystem { s.followsSystem = false; s.name = "Custom" }
+        change(&s)
+        settings.style = s
+    }
 
     /// Newest first, no repeats, 25 kept.
     func remember(clip: String) {
@@ -153,7 +170,7 @@ struct TopBar: View {
                     .disabled(sug.text.isEmpty)
                     // Names the sender, never the digits: VoiceOver can be heard by anyone nearby.
                     .accessibilityLabel(sug.literal ? "“\(sug.text)”" : sug.text)
-                    .accessibilityHint(sug.code != nil ? "Types the code into this field" : "")
+                    .accessibilityHint(sug.code != nil ? "Types it into this field" : "")
                 }
             }
             .frame(maxWidth: .infinity)   // keeps Otto left and settings right with nothing to suggest
@@ -337,6 +354,8 @@ struct OttoMark: View {
 struct EmojiPanel: View {
     @ObservedObject var m: BoardModel
     @State private var cat = 0
+    /// A tap on a category, the lit one included: after scrolling away from it, tapping it again did nothing.
+    @State private var jump = 0
     @AppStorage("emojiRecents") private var recentsRaw = ""
 
     private var recents: [String] { recentsRaw.split(separator: " ").map(String.init) }
@@ -357,14 +376,14 @@ struct EmojiPanel: View {
                     }
                     .padding(.horizontal, 6)
                 }
-                .onChange(of: cat) { withAnimation { proxy.scrollTo("cat\(cat)", anchor: .leading) } }
+                .onChange(of: jump) { withAnimation { proxy.scrollTo("cat\(cat)", anchor: .leading) } }
             }
             .frame(maxHeight: .infinity)
             HStack(spacing: 0) {
                 Button { m.mode = .keys } label: { Text("ABC").font(Font(s.uiFont(15))).frame(width: 46, height: 44) }
                 ForEach(sets.indices, id: \.self) { i in
                     if i > 0 || !recents.isEmpty {
-                        Button { cat = i } label: {
+                        Button { cat = i; jump += 1 } label: {
                             Image(systemName: sets[i].0).font(.system(size: 15))
                                 .frame(maxWidth: .infinity, minHeight: 44)
                                 .background(cat == i ? Circle().fill(s.specialKey.color).frame(width: 30, height: 30) : nil)
@@ -395,7 +414,9 @@ struct ClipboardPanel: View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Button { m.mode = .keys } label: { Text("ABC").font(Font(s.uiFont(15))).frame(width: 46, height: 44) }
-                Spacer()
+                Spacer(minLength: 0)
+                // The bar that shows this is hidden here, so without Full Access both buttons seemed to do nothing.
+                if let f = m.flash { Text(f).font(.system(size: 13)).lineLimit(2).minimumScaleFactor(0.8).opacity(0.7) }
                 // The capsules were outside the buttons, so only the words took taps.
                 Button { m.copyField() } label: {
                     Label("Copy field", systemImage: "doc.on.doc").font(.system(size: 14, weight: .medium))
@@ -485,7 +506,7 @@ struct SettingsPanel: View {
                     section("Accent") {
                         HStack(spacing: 0) {
                             ForEach(KeyStyle.accents, id: \.self) { a in
-                                Button { update { $0.style.accent = a; $0.style.followsSystem = false; $0.style.name = "Custom" } } label: {
+                                Button { restyle { $0.accent = a; $0.name = "Custom" } } label: {
                                     Circle().fill(a.color).frame(width: 26, height: 26)
                                         .overlay(Circle().strokeBorder(s.text.color, lineWidth: m.settings.style.accent == a ? 2 : 0))
                                         .frame(width: 40, height: 44)
@@ -498,10 +519,10 @@ struct SettingsPanel: View {
                     section("Keys") {
                         HStack {
                             Text("Roundness").font(.system(size: 14))
-                            Slider(value: Binding(get: { m.settings.style.corner }, set: { v in update { $0.style.corner = v.rounded() } }), in: 0...16)
+                            Slider(value: Binding(get: { s.corner }, set: { v in restyle { $0.corner = v.rounded() } }), in: 0...16)
                                 .tint(s.accent.color)
                         }
-                        Picker("Font", selection: Binding(get: { m.settings.style.font }, set: { f in update { $0.style.font = f } })) {
+                        Picker("Font", selection: Binding(get: { s.font }, set: { f in restyle { $0.font = f } })) {
                             ForEach(KeyStyle.Font.allCases, id: \.self) { Text($0.rawValue.capitalized) }
                         }
                         .pickerStyle(.segmented)
@@ -545,6 +566,12 @@ struct SettingsPanel: View {
             if let i = s.languages.firstIndex(of: l) { if s.languages.count > 1 { s.languages.remove(at: i) } }
             else { s.languages = Array((s.languages + [l]).suffix(2)) }
         }
+    }
+
+    private func restyle(_ change: (inout KeyStyle) -> Void) {
+        m.restyle(change)
+        m.settings.save()
+        m.settingsChanged()
     }
 
     private func update(_ f: (inout KeyboardSettings) -> Void) {

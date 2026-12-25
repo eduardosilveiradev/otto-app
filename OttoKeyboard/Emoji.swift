@@ -17,7 +17,7 @@ enum Emoji {
         Category(icon: "car", items: scan([0x1F680...0x1F6C5, 0x1F6D0...0x1F6FC, 0x1F3D4...0x1F3F0, 0x26F0...0x26FD, 0x1F5FB...0x1F5FF])),
         Category(icon: "lightbulb", items: scan([0x1F4A0...0x1F4FF, 0x1F500...0x1F53D, 0x1F9E0...0x1F9FF, 0x1FA90...0x1FAAF,
                                                  0x231A...0x231B, 0x23F0...0x23F3, 0x1F550...0x1F567])),
-        Category(icon: "heart", items: scan([0x2764...0x2764, 0x1F493...0x1F49F, 0x1F9E1...0x1F9E1, 0x1F5A4...0x1F5A4, 0x1F90D...0x1F90F,
+        Category(icon: "heart", items: ["❤️"] + scan([0x1F493...0x1F49F, 0x1F9E1...0x1F9E1, 0x1F5A4...0x1F5A4, 0x1F90D...0x1F90F,
                                              0x2600...0x27BF, 0x1F191...0x1F19A, 0x1F7E0...0x1F7EB])),
         Category(icon: "flag", items: flags(["IT", "BR", "PT", "US", "GB", "ES", "FR", "DE", "NL", "CH", "IE", "AR", "MX", "CA",
                                              "JP", "KR", "CN", "IN", "AU", "NZ", "ZA", "AO", "MZ", "CV", "SE", "NO", "DK", "FI",
