@@ -248,7 +248,8 @@ struct SpendingEntry: TimelineEntry {
     var spending: WidgetData.Spending? = nil
 }
 
-/// The app writes the month's totals and reloads this; the timeline itself only has to drop them when the month ends.
+/// The app writes the month's totals and reloads this; the timeline itself drops them when the month ends, and asks again
+/// each month after that: the tile names the month, known or not, and it stayed on the one it was last drawn in.
 struct SpendingProvider: TimelineProvider {
     /// For the widget gallery and the placeholder only.
     private let sample = SpendingEntry(date: .now, spending: .init(totals: [.init(currency: "EUR", total: 1234.50), .init(currency: "USD", total: 86)],
@@ -260,7 +261,8 @@ struct SpendingProvider: TimelineProvider {
     }
     func getTimeline(in context: Context, completion: @escaping (Timeline<SpendingEntry>) -> Void) {
         let now = entry()
-        completion(Timeline(entries: now.spending.map { [now, SpendingEntry(date: $0.until)] } ?? [now], policy: .never))
+        let next = now.spending?.until ?? Calendar.current.dateInterval(of: .month, for: now.date)?.end ?? .distantFuture
+        completion(Timeline(entries: now.spending == nil ? [now] : [now, SpendingEntry(date: next)], policy: .after(next)))
     }
     private func entry() -> SpendingEntry {
         SpendingEntry(date: .now, spending: WidgetData.spending.flatMap { $0.until > .now ? $0 : nil })
@@ -474,7 +476,8 @@ struct OttoFlightActivity: Widget {
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(context.state.gate.map { "Gate \($0)" } ?? "Flight \(context.attributes.flight)")
             } compactTrailing: {
-                FlightClock(state: context.state, over: context.isStale).frame(maxWidth: 56)
+                // It counts from eight hours before: room for h:mm:ss, as the call's time has.
+                FlightClock(state: context.state, over: context.isStale).font(.footnote).minimumScaleFactor(0.75).lineLimit(1).frame(maxWidth: 56)
             } minimal: {
                 Image(systemName: "airplane").accessibilityLabel("Flight \(context.attributes.flight)")
             }
