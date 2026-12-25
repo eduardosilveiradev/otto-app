@@ -229,6 +229,9 @@ struct CallView: View {
             .padding(.horizontal, 20).padding(.bottom, 16)
             .rise(4)
         }
+        // Past the first accessibility size the words push End call off a small screen. Not on the whole view: the
+        // transcript's sheet takes the reader's size.
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         // Picked up: the ringing stops and Otto moves up to make room for what's said.
         .animation(still ? .easeOut(duration: 0.2) : .spring(duration: 0.5, bounce: 0.15), value: call.phase)
         .animation(still ? .easeOut(duration: 0.2) : .spring(duration: 0.5, bounce: 0.15), value: call.hearing == nil && call.lines.isEmpty)
