@@ -61,6 +61,16 @@ final class CallWatch {
     }
 }
 
+/// The banner is for a chat in front: nothing is asked while it isn't, and it's read again at once on coming back.
+struct WatchesCalls: ViewModifier {
+    let calls: CallWatch
+    @Environment(OttoStore.self) private var store
+    @Environment(\.scenePhase) private var phase
+    func body(content: Content) -> some View {
+        content.task(id: [store.connected, phase == .active]) { if phase == .active { await calls.run(store.backend) } }
+    }
+}
+
 // MARK: - The banner over the chat
 
 /// A FaceTime-style pill under the header while Otto is on a call. Tap to open it.
@@ -387,13 +397,12 @@ final class CallListener {
     func toggle(call id: String, backend: OttoBackend) async {
         if playing { stop(); return }
         guard let t: ListenTicket = await backend.dash("calls/listen", method: "POST", body: ["id": id]),
-              let url = URL(string: t.url) else { return }
+              let url = URL(string: t.url), !playing else { return }
+        await Speaker.take(.call, mode: .spokenAudio)
         start(url)
     }
 
     private func start(_ url: URL) {
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
-        try? AVAudioSession.sharedInstance().setActive(true)
         let socket = URLSession.shared.webSocketTask(with: url)
         self.socket = socket
         socket.resume()
@@ -449,5 +458,6 @@ final class CallListener {
         socket?.cancel(with: .normalClosure, reason: nil); socket = nil
         player?.stop(); engine?.stop()
         player = nil; engine = nil
+        Speaker.give(.call)
     }
 }

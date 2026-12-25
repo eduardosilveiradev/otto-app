@@ -337,6 +337,7 @@ private struct VideoPage: View {
     let showing: Bool
     @State private var player: AVPlayer?
     @State private var failed = false
+    @State private var playing = false
 
     var body: some View {
         ZStack {
@@ -354,11 +355,25 @@ private struct VideoPage: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task(id: item.id) {
             guard let f = item.file, let url = try? await MediaCache.url(f, from: store.backend) else { failed = true; return }
-            try? AVAudioSession.sharedInstance().setCategory(.playback)
             player = AVPlayer(url: url)
-            if showing { player?.play() }
+            if showing { await play() }
         }
-        .onChange(of: showing) { _, on in if on { player?.play() } else { player?.pause() } }
-        .onDisappear { player?.pause() }
+        .onChange(of: showing) { _, on in if on { Task { await play() } } else { pause() } }
+        .onReceive(NotificationCenter.default.publisher(for: AVPlayerItem.didPlayToEndTimeNotification)) { n in
+            if let item = player?.currentItem, n.object as? AVPlayerItem === item, playing { Speaker.give(.video) }   // music goes on
+        }
+        .onDisappear { pause() }
+    }
+
+    private func play() async {
+        guard player != nil else { return }
+        playing = true
+        await Speaker.take(.video)
+        if playing { player?.play() }
+    }
+    /// Swiped away or closed. Only the page that played gives the sound back: its neighbours come and go too.
+    private func pause() {
+        player?.pause()
+        if playing { playing = false; Speaker.give(.video, again: true) }
     }
 }

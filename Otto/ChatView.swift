@@ -255,7 +255,7 @@ struct ChatView: View {
         }
         // Started again when the connection comes up: at launch the first try is made before it has, and a failed
         // first poll otherwise waits out a minute before the next.
-        .task(id: store.connected) { await calls.run(store.backend) }
+        .modifier(WatchesCalls(calls: calls))
         .task(id: store.asleep) {
             guard store.asleep else { withAnimation(.easeOut(duration: 0.2)) { unreachable = false }; return }
             do { try await Task.sleep(for: .seconds(3)) } catch { return }
@@ -2619,30 +2619,30 @@ struct DotWave: View {
     }
 
     func toggle(_ id: String, load: () async -> Data?) async {
-        if playing == id { player?.pause(); playing = nil; paused = id; return }
-        if paused == id, let p = player { paused = nil; playing = id; claim(); p.play(); return }
-        stop()
+        if playing == id { player?.pause(); playing = nil; paused = id; Speaker.give(.clip); return }
+        if paused == id, let p = player { paused = nil; playing = id; await play(p, id); return }
+        drop()
         failed = nil
-        guard let data = await load(), let p = try? AVAudioPlayer(data: data) else { failed = id; return }
-        claim()
+        guard let data = await load(), let p = try? AVAudioPlayer(data: data) else { failed = id; if player == nil { Speaker.give(.clip) }; return }
         p.delegate = self
         p.enableRate = true
         p.rate = rate
-        p.play()
         player = p
         playing = id
+        await play(p, id)
     }
 
-    /// Every time it plays: a voice note, or the session held ready for one, may have had it since.
-    private func claim() {
-        try? AVAudioSession.sharedInstance().setCategory(.playback)
-        try? AVAudioSession.sharedInstance().setActive(true)
+    /// The session is taken every time it plays: a voice note, or the session held ready for one, may have had it since.
+    private func play(_ p: AVAudioPlayer, _ id: String) async {
+        await Speaker.take(.clip)
+        if player === p, playing == id { p.play() }   // not paused or stopped meanwhile
     }
 
-    func stop() { player?.stop(); player = nil; playing = nil; paused = nil }
+    private func drop() { player?.stop(); player = nil; playing = nil; paused = nil }
+    func stop() { drop(); Speaker.give(.clip) }
 
     /// What's playing waits where it is: a voice note is starting.
-    func hold() { if let id = playing { player?.pause(); playing = nil; paused = id } }
+    func hold() { if let id = playing { player?.pause(); playing = nil; paused = id; Speaker.leave(.clip) } }
 
     /// 0…1 through what's playing. Not observed: read it from a TimelineView.
     var progress: Double {
