@@ -177,7 +177,7 @@ private struct SearchHit: View {
     private var mine: Bool { message.from == .me || message.from == .terminal }
 
     private var text: AttributedString {
-        let shown = ThreadSearch.excerpt(message.draft?.body ?? message.text, query)
+        let shown = ThreadSearch.excerpt(message.draft?.body ?? message.words, query)
         var a = AttributedString(shown)
         for r in ThreadSearch.ranges(of: query, in: shown) {
             guard let lit = Range(r, in: a) else { continue }
@@ -208,7 +208,7 @@ private struct SearchHit: View {
         .buttonStyle(.press)
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isButton)
-        .accessibilityLabel("\(who), \(message.date.formatted(date: .long, time: .shortened)): \(message.draft?.body ?? message.text)")
+        .accessibilityLabel("\(who), \(message.date.formatted(date: .long, time: .shortened)): \(message.draft?.body ?? message.words)")
         .accessibilityHint("Shows it in the conversation")
         .accessibilityAction(.default, open)
     }

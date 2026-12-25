@@ -296,7 +296,8 @@ struct MessagePage: View {
             VStack(alignment: .leading, spacing: 12) {
                 Text(m.date.formatted(date: .abbreviated, time: .shortened)).font(.subheadline).foregroundStyle(Color.quietInk)
                 if !m.text.isEmpty {
-                    Text(Pin.linked(m.text)).font(size: 18, relativeTo: .body).textSelection(.enabled).tint(.actionInk)
+                    Group { if m.isSaid { SaidView(text: m.text) } else { Text(Pin.linked(m.text)) } }
+                        .font(size: 18, relativeTo: .body).textSelection(.enabled).tint(.actionInk)
                 }
                 ForEach(m.files ?? [], id: \.id) { f in
                     // A photo or video here is to look at: the full-screen viewer only knows the thread's.

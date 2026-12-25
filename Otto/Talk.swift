@@ -469,8 +469,9 @@ final class TalkSession {
 
     /// A line's words: the thread's once it has them, else what the talk stream said.
     func text(_ id: Message.ID) -> String {
-        if let t = store.messages.last(where: { $0.id == id })?.text, !t.isEmpty { return t }
-        return words[id] ?? ""
+        if let m = store.messages.last(where: { $0.id == id }), !m.text.isEmpty { return m.words }
+        let said = words[id] ?? ""
+        return lines.last { $0.id == id }?.otto == false ? said : Said.kept(said)
     }
 
     /// Your last turn didn't reach the Mac.
@@ -1172,7 +1173,8 @@ final class TalkSession {
 
     /// Words with no voice of their own: the phone's voice, rendered first so it plays through the same engine
     /// (and its echo cancelling) as everything else Otto says.
-    private func sayText(_ id: Message.ID, _ text: String) {
+    private func sayText(_ id: Message.ID, _ marked: String) {
+        let text = Said.kept(marked)   // a voice would read the stars out
         let g = saying == id ? gen : begin(id)
         let box = Rendered()
         rendering = Rendering(box: box, id: id, text: text, gen: g)
@@ -1323,7 +1325,8 @@ final class TalkSession {
         done(gen)
         // The socket went mid-answer: what came has played, and the rest of its words go in the phone's voice.
         guard r.dropped, let i = lines.lastIndex(where: { $0.id == r.line }) else { return }
-        let rest = r.text.dropFirst(Lit.head(r.text, reached).count).trimmingCharacters(in: .whitespacesAndNewlines)
+        let whole = Said.kept(r.text)
+        let rest = whole.dropFirst(Lit.head(whole, reached).count).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !rest.isEmpty else { return }
         if hearing { lines[i].cut = reached; return }   // you're talking: kept as cut short, as a cut-in is
         let id = UUID()
