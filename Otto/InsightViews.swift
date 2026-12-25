@@ -375,7 +375,7 @@ private struct MoneyList: View {
 struct TripsScreen: View {
     var body: some View {
         Loaded(path: "trips") { (t: DashTrips, reload) in
-            let today = Date.now.formatted(.iso8601.year().month().day())
+            let today = dayKey()
             let upcoming = t.trips.filter { $0.end >= today }.sorted { $0.start < $1.start }
             let past = t.trips.filter { $0.end < today }.sorted { $0.start > $1.start }
             PageScroll {
@@ -598,7 +598,10 @@ struct PackagesList: View {
         let body = try? JSONSerialization.data(withJSONObject: ["id": id])
         missed = nil
         if await store.backend.dashData("POST", "packages/done", query: [], body: body) != nil { await reload(); await store.syncArriving(); return }
-        if let code = store.backend.dashFailure("packages/done"), (400..<500).contains(code) {
+        let code = store.backend.dashFailure("packages/done")
+        // It isn't on the Mac's list any more (delivered meanwhile, or long gone): the list says so once it's read again.
+        if code == 404 { await reload(); return }
+        if let code, (400..<500).contains(code) {
             canWrite = false
             missed = (id, String(localized: "Your Mac doesn’t let this phone change packages."))
         } else { missed = (id, OttoStore.loopMissedLine) }

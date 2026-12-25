@@ -94,7 +94,7 @@ private struct MemoryList: View {
         .overlay { if items.isEmpty { empty } }
         .searchable(if: !m.items.isEmpty, text: $query, prompt: "Search memory")   // nothing kept yet: nothing to search
         .onSubmit(of: .search) { Task { await search() } }
-        .onChange(of: query) { searchFailed = false; if query.isEmpty { rankedIn = nil } }
+        .onChange(of: query) { searchFailed = false; searching = false; if query.isEmpty { rankedIn = nil } }
         .refreshable { await reload() }
         // A forgotten memory is kept off the list until the Mac's index stops listing it; after that its mark can go.
         .task(id: m.generatedAt) { store.forgotten.formIntersection(m.items.map(\.id)) }
@@ -166,7 +166,7 @@ private struct MemoryList: View {
         searching = true; searchFailed = false
         let r: Hits? = await store.backend.dash("memory/search", query: ["q": q])
         // A ranking for a query that's since been edited would be shown against the new one: drop it.
-        guard q == typed else { searching = false; return }
+        guard q == typed else { return }   // `searching` is the newer one's by now, or off since the edit
         searching = false
         searchFailed = r == nil
         // A failed search says the list only matches the words, so it can't keep an older ranking.
@@ -280,10 +280,11 @@ struct MemoryDetailScreen: View {
         }
     }
 
-    /// Straight to the Mac. `ok` false means it had no such memory any more, which is what was asked for.
+    /// Straight to the Mac.
     private func forget() async {
-        struct Done: Decodable { let ok: Bool }
-        guard (await store.backend.dash("memory/forget", method: "POST", body: ["id": item.id]) as Done?) != nil else { failed = true; return }
+        struct Done: Decodable {}   // the answer itself is the word: servers have put it differently
+        guard (await store.backend.dash("memory/forget", method: "POST", body: ["id": item.id]) as Done?) != nil
+                || store.backend.dashFailure("memory/forget") == 404 else { failed = true; return }   // 404: already gone, which is what was asked for
         store.forgotten.insert(item.id)
         dismiss()
     }
@@ -384,6 +385,8 @@ struct PersonScreen: View {
                     }
                 }
             }
+            // As the Memory page lists them: one that was forgotten stays off this list too, and Forget here works the same way.
+            let mentions = mentions.filter { !store.forgotten.contains($0.id) }
             if !mentions.isEmpty {
                 Part("In memory") {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .top), count: type.isAccessibilitySize ? 1 : 2), spacing: 10) {
@@ -396,9 +399,12 @@ struct PersonScreen: View {
         }
         .navigationTitle("").navigationBarTitleDisplayMode(.inline)
         .task {
-            guard !card.mentions.isEmpty, let m: DashMemory = await store.backend.dash("memory") else { return }
-            // As the Memory page lists them: one that was forgotten stays off this list too, and Forget here works the same way.
-            mentions = card.mentions.compactMap { m.items[safe: $0] }.filter { !store.forgotten.contains($0.id) }
+            guard !card.mentions.isEmpty else { return }
+            // Read together: the card has places in the Mac's list, and those move when a memory goes or the list is made
+            // again. An older card's against a newer list were somebody else's memories.
+            guard let people: People = await store.backend.dash("people"), let now = people.cards.first(where: { $0.name == card.name }),
+                  let m: DashMemory = await store.backend.dash("memory") else { return }
+            mentions = now.mentions.compactMap { m.items[safe: $0] }
             canForget = m.canForget == true
         }
     }

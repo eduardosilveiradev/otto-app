@@ -45,7 +45,7 @@ struct LogPayment: AppIntent {
     func perform() async throws -> some IntentResult {
         // The payment as a money card in the thread, keyed with its id so Otto's 👍 lands on it.
         let title = merchant.isEmpty ? amount : "\(amount) · \(merchant)"
-        let day = Date().formatted(.iso8601.year().month().day())
+        let day = dayKey()
         let mine = Message(from: .me, text: card.isEmpty ? "Payment" : card,
                            recorded: [RecordedCard(kind: "money", id: UUID().uuidString, title: title, detail: day, body: nil, action: nil)],
                            wallet: ["amount": amount, "merchant": merchant, "card": card])

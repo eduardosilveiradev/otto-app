@@ -74,6 +74,9 @@ extension DashMoney {
     }
 }
 
+/// "2026-11-07", the calendar day `now` is on here. `.iso8601` alone gives the day it is in Greenwich.
+func dayKey(_ now: Date = .now) -> String { now.formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day()) }
+
 /// "2026-11", the money page's month filter, for the month `now` is in here.
 func monthKey(_ now: Date = .now) -> String { now.formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month()) }
 
