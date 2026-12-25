@@ -61,7 +61,8 @@ final class UNUserNotificationCenter: @unchecked Sendable {
     func reopenApproval(_ id: String) {}
     func send(_ text: String, id: UUID) { sent.append(text) }
     func saveNow() {}
-    func sendAndConfirm(_ id: UUID) async -> Bool { true }
+    var reaches = true
+    func sendAndConfirm(_ id: UUID) async -> Bool { reaches }
 }
 @MainActor enum Doors { static var opened: [String] = []; static func open(_ door: String) { opened.append(door); RealDoors.open(door) } }
 // What can lie over the thread, as far as the doors look: pages, each presented by the one under it.
@@ -100,6 +101,7 @@ final class Notifier: @unchecked Sendable {
     static let category = "OTTO_MESSAGE", replyAction = "OTTO_REPLY", unreadKey = "notifications-check-" + UUID().uuidString
     static let removals = DispatchQueue(label: "check")
 ''', method(notifications, '    func post(_ m: Message)'), method(notifications, '    func post(_ body: String'),
+         method(notifications, '    func post(unsent text: String'), re.search(r'^    private static let unsent = .*\n    static func unsentID.*$', notifications, re.M).group(0),
          method(notifications, '    static func clear('), received, '}', '''
 let key = "notifications-sync-" + UUID().uuidString
 let sync = DesktopSync(key: key)
@@ -135,6 +137,14 @@ let own = await tap(banner)
 assert(own.doors == ["chat"] && own.landOn == "otto-id", "Otto's own: its thread, on that message")
 let reply = await tap(banner, "OTTO_REPLY", typed: " on my way ")
 assert(reply.sent == ["on my way"] && reply.doors.isEmpty, "a Reply goes out")
+assert(center.requests.last!.identifier == "otto-id", "and one that got there says nothing more")
+OttoStore.shared.reaches = false
+_ = await tap(banner, "OTTO_REPLY", typed: "yes")
+let unsent = center.requests.last!
+assert(unsent.identifier.hasPrefix("unsent-") && unsent.content.title == "Not sent yet" && unsent.content.body.contains("“yes”"), "one that didn't is said")
+let yours = await tap(unsent)
+assert(yours.doors == ["chat"] && Notifier.unsentID(yours.landOn ?? "") == unsent.identifier, "and opens on it")
+OttoStore.shared.reaches = true
 for id in ["code", "7C5A1F9E-group"] {
     let old = await tap(left(["conversation": id]))
     assert(old.doors == ["chat"] && old.landOn == nil && old.sent.isEmpty, "an old thread's banner opens Otto")

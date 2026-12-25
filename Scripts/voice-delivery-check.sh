@@ -31,6 +31,7 @@ enum Notifier {
     static let shared = NotifierStub()
     nonisolated(unsafe) static var cleared: [[String]] = []
     static func clear(_ ids: [String], recount: Bool = false) { cleared.append(ids) }
+    static func unsentID(_ id: String) -> String { "unsent-" + id }
 }
 struct NotifierStub { nonisolated(unsafe) static var posted: [String] = []; func post(_ message: Message) { Self.posted.append(message.wireID) } }
 @MainActor class FakeBackend {
@@ -55,10 +56,18 @@ struct NotifierStub { nonisolated(unsafe) static var posted: [String] = []; func
         if hold { return await withCheckedContinuation { held = $0 } }
         return response
     }
-    func sendPhoto(_ audio: Data, caption: String, id: String, replyTo: String?, shared: Bool) async -> Bool { false }
+    /// What reached the Mac, in order: a photo once its upload is let through, a text at once.
+    var arrived: [String] = []
+    var photo: CheckedContinuation<Bool, Never>?
+    var texts = false
+    func sendPhoto(_ audio: Data, caption: String, id: String, replyTo: String?, shared: Bool) async -> Bool {
+        let ok = await withCheckedContinuation { photo = $0 }
+        if ok { arrived.append(id) }
+        return ok
+    }
     func tap(_ button: ActionButton, id: String, source: String?) async -> Bool { false }
     func wallet(_ wallet: [String: String], id: String) async -> Bool { false }
-    func send(_ text: String, id: String, replyTo: String?, shared: Bool) async -> Bool { false }
+    func send(_ text: String, id: String, replyTo: String?, shared: Bool) async -> Bool { if texts { arrived.append(id) }; return texts }
 }
 @MainActor class MockBackend: FakeBackend {}
 @MainActor class LiveBackend: FakeBackend {
@@ -87,6 +96,7 @@ struct NotifierStub { nonisolated(unsafe) static var posted: [String] = []; func
     var ottoTodos: [TodoItem] = []
     var syncCursor: Date?
     var sending: Set<UUID> = []
+    var inLine: Set<UUID> = []
     var voiceReconcile: Task<Void, Never>?
     var otpDrawer: Message?
     var replyingTo: Message.ID?
@@ -97,7 +107,7 @@ struct NotifierStub { nonisolated(unsafe) static var posted: [String] = []; func
     var cleared: Set<String> = []
     func armTypingTimeout() {}
 ''']
-for name in ['deliver', 'deliverVoice', 'retry', 'resendPending', 'markUndelivered', 'catchUp', 'drop', 'takeOut', 'reconcileDesktop', 'applyDesktop', 'heardTyping', 'owe', 'loadOlder', 'dropLooseTaps']:
+for name in ['deliver', 'turn', 'deliverVoice', 'retry', 'resendPending', 'markUndelivered', 'catchUp', 'drop', 'takeOut', 'reconcileDesktop', 'applyDesktop', 'heardTyping', 'owe', 'loadOlder', 'dropLooseTaps']:
     parts.append(method(store, name))
 # The tick's own line for a catch-up that's due.
 parts.append('func tick(live: Bool) {\n' + re.search(r'^            if live, animated, let due = catchUpDue.*$', store, re.M).group(0) + '\n}')
@@ -246,6 +256,34 @@ cat >> "$T/check.swift" <<'SWIFT'
         store.messages = [note]
         await store.deliver(note.id)
         assert(store.messages[0].failed == true && store.messages[0].pending == nil)
+        // A text sent after a photo waits for its upload, and one written while the waiting ones go waits for those.
+        backend.texts = true
+        let photo = Message(from: .me, text: "", image: Data([1]), pending: true), about = Message(from: .me, text: "what is this?", pending: true)
+        store.messages = [photo, about]
+        store.inLine = [photo.id, about.id]
+        let first = Task { await store.deliver(photo.id) }, second = Task { await store.deliver(about.id) }
+        while backend.photo == nil { await Task.yield() }
+        try? await Task.sleep(for: .milliseconds(200))
+        assert(backend.arrived.isEmpty && store.messages[1].pending == true, "a text overtook the photo it asks about")
+        backend.photo!.resume(returning: true); backend.photo = nil
+        await first.value; await second.value
+        assert(backend.arrived == [photo.wireID, about.wireID] && store.messages.allSatisfy { $0.pending == nil } && store.inLine.isEmpty)
+        // One that fails lets go of the ones behind it.
+        store.messages = [photo, about]; backend.arrived = []
+        let again = Task { await store.resendPending() }
+        while backend.photo == nil { await Task.yield() }
+        assert(store.inLine == [photo.id, about.id])
+        backend.photo!.resume(returning: false); backend.photo = nil
+        await again.value
+        assert(backend.arrived == [about.wireID] && store.messages[0].pending == true && store.inLine.isEmpty && store.sending.isEmpty)
+        // More than the server takes in one frame: never sent, never tried again. JSON makes a quote two characters.
+        let long = Message(from: .me, text: String(repeating: "a", count: 70_000), pending: true), quotes = Message(from: .me, text: String(repeating: "\"", count: 40_000), pending: true)
+        let fits = Message(from: .me, text: String(repeating: "a", count: 40_000), pending: true)
+        store.messages = [long, quotes, fits]; backend.arrived = []
+        await store.resendPending()
+        assert(backend.arrived == [fits.wireID] && store.messages.map(\.failed) == [true, true, nil] && store.messages.allSatisfy { $0.pending == nil })
+        assert(long.tooLong && quotes.tooLong && !fits.tooLong)
+        backend.texts = false
         // Otto deleted messages while the phone was away (history's X-Otto-Deleted): they leave the
         // thread through the same removal as the live frame, and a reply to one is marked for its stub.
         let gone = HistoryDecoder(Data("[]".utf8))

@@ -52,6 +52,7 @@ struct Sync { var snapshot = Read() }
     var dotsLater: Task<Void, Never>?, typingOffLater: Task<Void, Never>?
     var heldBack: Message?, otpDrawer: Message?
     var behind: [Message] = []
+    var inLine: Set<UUID> = []
     func add(_ m: Message) { messages.append(m); seen.append(m.text) }
     func drop(_ ids: [String]) { messages.removeAll { ids.contains($0.wireID) } }
     func offerToKeyboard(_ otp: OTPCode, sent: Date) {}

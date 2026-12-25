@@ -2080,8 +2080,8 @@ private struct Row: View {
                 .multilineTextAlignment(.trailing)
                 .padding(.trailing, 4)
             } else if message.failed == true {
-                // Nothing left to send (a voice note whose audio is gone).
-                Text("Not delivered").font(size: 12, relativeTo: .caption).foregroundStyle(Color.redInk)
+                // Nothing left to send (a voice note whose audio is gone), or more than can be.
+                Text(message.tooLong ? "Too long to send" : "Not delivered").font(size: 12, relativeTo: .caption).foregroundStyle(Color.redInk)
                     .padding(.trailing, 4)
             } else if message.pending == true {
                 // As tall as the receipt that takes its place, so the thread doesn't move by the difference.
