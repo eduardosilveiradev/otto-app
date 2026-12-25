@@ -12,8 +12,12 @@ import ReplayKit
 final class SampleHandler: RPBroadcastSampleHandler {
     private let queue = DispatchQueue(label: "dev.otto.screen")
     private let context = CIContext(options: [.cacheIntermediates: false])
-    // On `queue`.
+    /// The newest frame, and whether any more are wanted. Behind a lock, not on `queue`: a frame handed over there waited out
+    /// the encode in line with all those after it, each holding a screenful, and the extension has room for about ten.
+    private let slot = NSLock()
     private var pending: CMSampleBuffer?
+    private var closed = false
+    // On `queue`.
     private var wrote: Date?
     private var timer: DispatchSourceTimer?
     private var over = false
@@ -34,12 +38,15 @@ final class SampleHandler: RPBroadcastSampleHandler {
 
     override func processSampleBuffer(_ sampleBuffer: CMSampleBuffer, with type: RPSampleBufferType) {
         guard type == .video else { return }
-        queue.async { if !self.over { self.pending = sampleBuffer } }
+        slot.withLock { if !closed { pending = sampleBuffer } }
     }
+
+    /// No more frames, and the last one let go.
+    private func close() { slot.withLock { closed = true; pending = nil } }
 
     /// Stopped from the system's red pill or Control Center.
     override func broadcastFinished() {
-        queue.sync { over = true; timer?.cancel(); pending = nil; ScreenShare.clear() }
+        queue.sync { over = true; timer?.cancel(); close(); ScreenShare.clear() }
         DictationBridge.post(ScreenShare.finished)
     }
 
@@ -50,8 +57,8 @@ final class SampleHandler: RPBroadcastSampleHandler {
         guard ScreenShare.age(ScreenShare.extensionAlive) != nil,
               (ScreenShare.age(ScreenShare.appAlive) ?? .infinity) < ScreenShare.stale else { return finish("Otto can’t see your screen any more.") }
         ScreenShare.stamp(ScreenShare.extensionAlive)
-        guard let b = pending, ScreenShare.due(wrote), let pixels = CMSampleBufferGetImageBuffer(b) else { return }
-        pending = nil
+        guard ScreenShare.due(wrote), let b = slot.withLock({ defer { pending = nil }; return pending }),
+              let pixels = CMSampleBufferGetImageBuffer(b) else { return }
         wrote = .now
         autoreleasepool {
             var image = CIImage(cvPixelBuffer: pixels)
@@ -69,7 +76,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
         guard !over else { return }
         over = true
         timer?.cancel()
-        pending = nil
+        close()
         ScreenShare.clear()
         DictationBridge.post(ScreenShare.finished)
         finishBroadcastWithError(NSError(domain: "dev.otto.screen", code: 1, userInfo: [NSLocalizedDescriptionKey: why, NSLocalizedFailureReasonErrorKey: why]))
