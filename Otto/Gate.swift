@@ -31,6 +31,8 @@ struct GateCard: Codable, Equatable {
     var notes: [String] = []
 
     var departure: Date? { LiveBackend.date(departsAt) }
+    /// Not one to go to the gate for any more.
+    var over: Bool { ["cancelled", "departed", "landed", "diverted"].contains(state) }
     /// "TA 482": the carrier's code set apart, the way a pass prints it.
     var flightLabel: String {
         flight.hasPrefix(carrier) && flight.count > carrier.count ? "\(carrier) \(flight.dropFirst(carrier.count))" : flight
@@ -97,7 +99,7 @@ final class GateWatch {
     private func apply(_ next: GateCard?) {
         fetchedAt = .now
         if next?.key != card?.key {
-            if let old = card { try? FileManager.default.removeItem(at: passFile(old.key)) }
+            sweep(keeping: next?.key)
             pass = next.flatMap { UIImage(contentsOfFile: passFile($0.key).path) }
         }
         card = next
@@ -105,6 +107,17 @@ final class GateWatch {
             try? data.write(to: cardFile, options: .atomic)
         } else if next == nil {
             try? FileManager.default.removeItem(at: cardFile)
+        }
+    }
+
+    /// Pictures for flights long gone. Not the last card's: a flight called off, or a Mac that lost track of the trip for a
+    /// moment, can be back on the card with its pass still wanted. One is picked at most a day and a half before it flies.
+    private func sweep(keeping key: String?) {
+        let keep = key.map { passFile($0).lastPathComponent }
+        let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        for f in files where f.lastPathComponent.hasPrefix("gate-pass-") && f.lastPathComponent != keep {
+            let saved = (try? f.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+            if Date.now.timeIntervalSince(saved) > 4 * 86400 { try? FileManager.default.removeItem(at: f) }
         }
     }
 
@@ -182,20 +195,23 @@ struct GateBanner: View {
     var body: some View {
         Button(action: open) {
             BannerRow(symbol: "airplane.departure", title: card.gate.map { "\(card.flightLabel), gate \($0)" } ?? card.flightLabel, line: subtitle) {
-                if let d = card.departure {
+                if over == nil, let d = card.departure {
                     TimelineView(.periodic(from: .now, by: 30)) { tl in Text(Self.countdown(to: d, from: tl.date)) }
                 }
             }
         }
         .tint(.primary)
         .padding(.horizontal, 16)
-        .accessibilityLabel("Flight \(card.flightLabel) today. Open the boarding pass.")
+        .accessibilityLabel("Flight \(card.gate.map { "\(card.flightLabel), gate \($0)" } ?? card.flightLabel). \(subtitle). Open the boarding pass.")
     }
+
+    /// Cancelled, left or landed: said in the line, in place of a time to be there by.
+    private var over: String? { card.over ? GateStatus(card).label : nil }
 
     private var subtitle: String {
         let route = [card.from, card.to].compactMap { $0 }.joined(separator: " → ")
         // The time first: "was 08:45", the reason for the line, never truncates, and the route may.
-        let time = card.departsEst.map { "\($0), was \(card.departs)" } ?? "departs \(card.departs)"
+        let time = over ?? card.departsEst.map { "\($0), was \(card.departs)" } ?? "departs \(card.departs)"
         let line = route.isEmpty ? time : "\(time), \(route)"
         return line.prefix(1).uppercased() + line.dropFirst()
     }
@@ -259,7 +275,7 @@ struct GateSheet: View {
                         Text(card.gate.map { "Gate \($0)" } ?? card.flightLabel).font(size: 48, weight: .semibold, relativeTo: .largeTitle).tracking(-1.4)
                             .contentTransition(.numericText()).accessibilityAddTraits(.isHeader)
                         let time = card.departsEst ?? card.departs
-                        Text(card.toCity.map { "Leaves for \($0) at \(time)" } ?? "Leaves at \(time)").font(size: 20, relativeTo: .title3).foregroundStyle(Color.quietInk)
+                        Text(card.over ? GateStatus(card).label : card.toCity.map { "Leaves for \($0) at \(time)" } ?? "Leaves at \(time)").font(size: 20, relativeTo: .title3).foregroundStyle(Color.quietInk)
                     }
                     BoardingPass(card: card, watch: watch, showPass: $showPass)
                     if !card.notes.isEmpty {
@@ -580,6 +596,18 @@ private struct PassView: View {
     @State private var unread = false
     @State private var item: PhotosPickerItem?
 
+    @Environment(\.scenePhase) private var phase
+
+    private func brighten() {
+        guard before == nil else { return }
+        before = screen?.brightness
+        screen?.brightness = 1
+    }
+    private func giveBack() {
+        if let before { screen?.brightness = before }
+        before = nil
+    }
+
     private var screen: UIScreen? {
         UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.screen }.first
     }
@@ -612,8 +640,12 @@ private struct PassView: View {
             .tint(.black)
             .padding(14)
         }
-        .onAppear { before = screen?.brightness; screen?.brightness = 1 }
-        .onDisappear { if let before { screen?.brightness = before } }
+        .onAppear { brighten() }
+        .onDisappear { giveBack() }
+        // iOS puts your own brightness back once the phone locks or another app is in front: up again at the scanner.
+        .onChange(of: phase) { _, now in
+            if now == .active { brighten() } else if now == .background { giveBack() }
+        }
         .photosPicker(isPresented: $replacing, selection: $item, matching: .images)
         .onChange(of: item) {
             guard let item else { return }
