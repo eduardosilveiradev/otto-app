@@ -1910,7 +1910,7 @@ private struct Row: View {
                     .modifier(Reactable(message: message, badge: !textShown, reactor: reactor, react: react, reply: reply, pin: pinChoice, copy: { UIPasteboard.general.image = img }))
             }
             ForEach(Array((message.files ?? []).enumerated()), id: \.element.id) { i, f in
-                Group { if StudySet.isStudy(f) { StudyBubble(file: f) } else { RemoteFileView(file: f, passNumber: passNumber(f)) } }
+                Group { if StudySet.isStudy(f) { StudyBubble(file: f) } else { RemoteFileView(file: f, mine: mine, passNumber: passNumber(f)) } }
                     .bubbleMid(!message.isPhoto && i == 0)
                     .modifier(Reactable(message: message, badge: !textShown && Thumbs.image(for: message) == nil && i == 0, reactor: reactor, react: react, reply: reply,
                                         pin: pinChoice, copy: f.kind == "image" ? { if let d = MediaCache.data[f.id], let img = UIImage(data: d) { UIPasteboard.general.image = img } } : nil))
@@ -2294,12 +2294,14 @@ private struct QuoteLabel: LabelStyle {
     }
 }
 
-/// A photo, video or file Otto sent. Photos and videos show inline and open in the media viewer, a Wallet pass opens
+/// A photo, video or file Otto sent, or you did from another device. Photos and videos show inline and open in the media viewer, a Wallet pass opens
 /// Add to Wallet, anything else opens in Quick Look.
 /// A photo or video holds its place in a still box while its bytes download.
 struct RemoteFileView: View {
     @Environment(OttoStore.self) private var store
     let file: RemoteFile
+    /// You sent it, from another device.
+    var mine = false
     /// Its number among the message's passes, when there's more than one.
     var passNumber: Int? = nil
     @State private var data: Data?
@@ -2323,7 +2325,7 @@ struct RemoteFileView: View {
                     .frame(maxWidth: 280, maxHeight: 340)
                     .clipShape(.rect(cornerRadius: Bubble.radius, style: .continuous))
                     .onTapGesture { MediaViewer.shared.start = file.id }
-                    .accessibilityLabel("Otto: photo").accessibilityAddTraits([.isImage, .isButton])
+                    .accessibilityLabel(mine ? "You: photo" : "Otto: photo").accessibilityAddTraits([.isImage, .isButton])
             } else if file.kind == "video", let thumb {
                 Image(uiImage: thumb).resizable().scaledToFit()
                     .frame(maxWidth: 240, maxHeight: 320)
@@ -2350,7 +2352,7 @@ struct RemoteFileView: View {
                             .accessibilityElement().accessibilityLabel(file.kind == "video" ? "Loading video" : "Loading photo")
                     }
                 }
-                .frame(width: file.kind == "video" ? 180 : 220, height: file.kind == "video" ? 320 : 220)
+                .frame(width: file.kind == "video" ? 180 : MediaCache.box(file.id).width, height: file.kind == "video" ? 320 : MediaCache.box(file.id).height)
                 .clipShape(.rect(cornerRadius: Bubble.radius, style: .continuous))
             } else {
                 Button(action: open) {
@@ -2450,8 +2452,6 @@ private struct VoiceRow: View {
     private var player: AudioPlayer { .shared }
     @Environment(\.accessibilityReduceMotion) private var still
     private var key: String { message.audio?.id ?? message.id.uuidString }
-    /// Every row asks on appear for its length; fetch each of Otto's files once.
-    @MainActor private static var cache: [String: Data] = [:]
 
     var body: some View {
         let playing = player.playing == key
@@ -2538,10 +2538,7 @@ private struct VoiceRow: View {
     private func load() async -> Data? {
         if let local = VoiceStore.data(message.id) { return local }
         guard let a = message.audio else { return nil }
-        if let hit = Self.cache[a.id] { return hit }
-        let d = try? await store.backend.file(a.id)
-        Self.cache[a.id] = d
-        return d
+        return try? await MediaCache.load(a, from: store.backend)   // every row asks on appear, for its length
     }
 
     static let slices = 24

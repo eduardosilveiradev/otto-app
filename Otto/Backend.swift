@@ -162,6 +162,14 @@ struct Message: Identifiable, Codable, Equatable {
     /// The id both ends use for this message.
     var wireID: String { serverID ?? id.uuidString }
     /// A server id as `wireID` spells it: a UUID's case isn't significant, but string compares are.
+    /// Your words as another device sent them. With a photo or a voice note that had none, the server writes "(photo)",
+    /// "(3 photos)" or "(voice message)": what's in the bubble says that already.
+    static func typed(_ text: String, files: [RemoteFile]?, voice: RemoteFile?) -> String {
+        if voice != nil, text == "(voice message)" { return "" }
+        if files?.isEmpty == false, text.range(of: #"^\((photo|[0-9]+ photos)\)$"#, options: .regularExpression) != nil { return "" }
+        return text
+    }
+
     static func wire(_ id: String) -> String { UUID(uuidString: id)?.uuidString ?? id }
 }
 

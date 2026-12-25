@@ -1587,10 +1587,13 @@ final class OttoStore {
     /// The same, for a thread that isn't in yet. False when it had nothing of theirs.
     private func takeOut(_ gone: Set<String>, of thread: inout [Message]) -> Bool {
         guard !gone.isEmpty else { return false }
-        let codes = thread.filter { gone.contains($0.wireID) }.compactMap(\.otp)
+        let leaving = thread.filter { gone.contains($0.wireID) }
+        let codes = leaving.compactMap(\.otp)
         guard thread.drop(gone) else { return false }
         if otpDrawer.map({ gone.contains($0.wireID) }) == true { otpDrawer = nil }
         for o in codes { KeyboardCode.clear(o.code) }
+        let files = leaving.flatMap { ($0.files ?? []) + [$0.audio].compactMap(\.self) }
+        if !files.isEmpty { MediaCache.forget(files) }
         if let r = replyingTo, !thread.contains(where: { $0.id == r }) { replyingTo = nil }
         return true
     }
@@ -1657,7 +1660,12 @@ final class OttoStore {
                 }
                 // A note from another device, kept as text before history said it was voice: it becomes one.
                 if h.isVoice { m.isVoice = true; if m.audio == nil { m.audio = h.audio } }
-                if m.isVoice && !h.text.isEmpty && h.text != "(voice message)" { m.text = h.text }
+                if m.isVoice {
+                    let said = h.text == "(voice message)" ? "" : h.text
+                    if !said.isEmpty || m.text == "(voice message)" { m.text = said }
+                }
+                // The same for a photo from another device, kept as the word "(photo)". One sent from here has its own copy.
+                if let f = h.files, m.files == nil, !m.isPhoto { m.files = f; m.text = h.text }
                 if h.read == true { m.read = true }
             } else if h.from == .otto {
                 m.heal(h.recorded)   // a card used on another device
