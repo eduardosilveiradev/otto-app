@@ -139,7 +139,7 @@ private struct LoopsList: View {
 
 /// One loop in full. It keeps its own word on whether it's closed: closing moves its row to the list's other section,
 /// and a page pushed from a row that's gone is never drawn again from the list.
-private struct LoopPage: View {
+struct LoopPage: View {
     let text: String; let meta: String
     @State private var closed: Bool
     let set: (Bool) async -> Bool

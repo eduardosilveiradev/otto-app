@@ -332,7 +332,7 @@ shot details ring-on 6 "Ring my phone on, as the Mac says it: every message ring
 shot details ring-off 6 "Ring my phone off. A Mac from before the switch says nothing, and the row isn't there (details-card)" $B -details -ringPhone off
 shot details ring-turned-off 12 "On at launch, then the Mac turns it off 8 s in (it was used again): the open card's switch follows" $B -details -ringPhone later
 shot details server-check-failed 13 "Server check under the token: can't reach" $DEAD $N -details -checkServer
-for s in Loops Schedules Calls Memory People Money Health Sleep Trips Passport Packages Status Devices Rules Glasses Settings; do
+for s in Tasks Made Loops Schedules Calls Memory People Money Health Sleep Trips Passport Packages Status Devices Rules Glasses Settings; do
   l=$(echo $s | tr A-Z a-z)
   extra=""; [ $s = Calls ] && extra=-mockCalls
   shot "$l" list 6 "$s screen" $B -details -screen $s $extra
@@ -340,7 +340,7 @@ done
 for t in Unasked Changes Jobs Triggers; do
   shot activity "$(echo $t | tr A-Z a-z)" 6 "Activity, $t tab" $B -details -screen Activity -activityTab $t
 done
-for s in Loops Schedules Calls Memory People Trips Packages Rules; do
+for s in Tasks Made Loops Schedules Calls Memory People Trips Packages Rules; do
   shot "$(echo $s | tr A-Z a-z)" empty 6 "$s with nothing in it" $B -details -screen $s -emptyDash
 done
 shot health battery 6 "Health, Body battery: the day's range on the dial with a dot for now, two weeks of lows and highs" $B -details -screen "Body battery"

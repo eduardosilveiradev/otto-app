@@ -59,6 +59,9 @@ struct DetailsView: View {
     @State private var spent: DashMoney?
     @State private var parcels: DashPackages?
     @State private var loops: DashLoops?
+    @State private var tasks: DashTasks?
+    /// This Mac has the Tasks and Made pages. Only its 404 (an older Otto) takes their rows away, not a Mac that's asleep.
+    @AppStorage("otto.hasTasks") private var hasTasks = false
     /// The coding job opened from "needs you".
     @State private var openJob: String?
     enum ServerCheck: Equatable { case checking, connected, failed(String) }
@@ -80,7 +83,7 @@ struct DetailsView: View {
                     if let s = store.snooze, let until = s.until, until > .now { SnoozedPart(s: s, until: until) }
                     NeedsYouPart(job: $openJob, zoom: zoom)
                     if let b = store.brief, b.asOf > .distantPast { TodayPart(b: b); StillOpenPart(loops: b.loops) }   // .distantPast: none came, not a clear day
-                    PagesPart(loops: loops, spent: spent, parcels: parcels, hasHealth: hasHealth, zoom: zoom)
+                    PagesPart(hasTasks: hasTasks, tasks: tasks, loops: loops, spent: spent, parcels: parcels, hasHealth: hasHealth, zoom: zoom)
                     if let b = store.brief { InboxPart(b: b); ComingUpPart(triggers: b.triggers) }
                     OttoPart(rules: hasRules || rulesSeen, changes: hasChangelog, changelog: changelog, zoom: zoom)
                     PhonePart(speakReplies: $speakReplies, allowed: $allowed)
@@ -172,8 +175,12 @@ struct DetailsView: View {
         async let m: DashMoney? = store.backend.dash("money", query: ["month": monthKey()])
         async let p: DashPackages? = store.backend.dash("packages")
         async let l: DashLoops? = store.backend.dash("loops")
-        let (month, list, open) = await (m, p, l)
-        withAnimation(.easeOut(duration: 0.2)) { spent = month; parcels = list; loops = open }
+        async let t: DashTasks? = store.backend.dash("tasks")
+        let (month, list, open, now) = await (m, p, l, t)
+        withAnimation(.easeOut(duration: 0.2)) {
+            spent = month; parcels = list; loops = open; tasks = now
+            if now != nil { hasTasks = true } else if store.backend.dashFailure("tasks") == 404 { hasTasks = false }
+        }
     }
 
     private func readChanges() async {
@@ -323,6 +330,8 @@ private struct CardPage: View {
 
     @ViewBuilder private var page: some View {
         switch name {
+        case "Tasks": TasksScreen()
+        case "Made": MadeScreen()
         case "Loops": LoopsScreen()
         case "Schedules": SchedulesScreen()
         case "Calls": CallsScreen()
@@ -627,6 +636,8 @@ private struct ComingUpPart: View {
 /// Every page behind the card, and in a word what the ones with news have to say.
 private struct PagesPart: View {
     @Environment(OttoStore.self) private var store
+    let hasTasks: Bool
+    let tasks: DashTasks?
     let loops: DashLoops?
     let spent: DashMoney?
     let parcels: DashPackages?
@@ -634,6 +645,7 @@ private struct PagesPart: View {
     let zoom: Namespace.ID
     var body: some View {
         Section {
+            if hasTasks { page("Tasks", "tray.full", tasks?.news) }
             // Counted from the page's own list: the brief names only the loops that matter today.
             let open = loops?.open.filter { store.loopMarks[$0.id]?.done != true }.count
             page("Loops", "checklist", open.map { $0 == 0 ? "None open" : "\($0) open" })
@@ -642,6 +654,7 @@ private struct PagesPart: View {
             page("Money", "creditcard", spent?.byCurrency.first.map { "\(money($0.total, $0.currency)) this month" })
             let arriving = parcels?.arriving().parcels.count ?? 0, coming = parcels?.packages.count { $0.status != "delivered" } ?? 0
             page("Packages", "shippingbox", arriving > 0 ? "\(arriving) arriving today" : coming > 0 ? "\(coming) on the way" : nil)
+            if hasTasks { page("Made", "sparkles.rectangle.stack") }
             page("Memory", "brain")
             page("People", "person.2")
             if hasHealth { page("Health", "heart") }

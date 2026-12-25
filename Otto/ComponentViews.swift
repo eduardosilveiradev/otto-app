@@ -99,7 +99,7 @@ struct HeldLine: View {
 private func plural(_ n: Int, _ one: String, _ many: String) -> String { "\(n.formatted()) \(n == 1 ? one : many)" }
 
 /// "Today at 14:30", "Tomorrow", "Tue 15 Dec at 9:00": a moment as you'd say it, its time only when it has one.
-private func moment(_ d: Date, timed: Bool = true) -> String {
+func moment(_ d: Date, timed: Bool = true) -> String {
     let cal = Calendar.current
     let day = cal.isDateInToday(d) ? "Today" : cal.isDateInTomorrow(d) ? "Tomorrow" : cal.isDateInYesterday(d) ? "Yesterday"
         : d.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated))

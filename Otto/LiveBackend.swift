@@ -100,6 +100,7 @@ import Foundation
 ///   POST <server>/app/health  JSON {notifications, backgroundRefresh, keepAwake, shareConfigured, lastRefresh?, build, version, ios, reason} -> 204
 ///   GET  <server>/app/pins      {"pins":[…]} as the frame; POST /app/pins {"id"} pins a message (404: history has no such id),
 ///                   POST /app/pins/unpin {"id"} unpins it; both answer {"pins"} and send every app the frame
+///   GET  <server>/app/tasks, /app/made   what's on the go and what Otto made, for their pages (TasksViews.swift); 404 on an older server
 ///   <server>/app/dash/*         the web dashboard's API (otto/dash-types.ts), same token
 final class LiveBackend: OttoBackend {
     let name = "Otto server"
@@ -875,8 +876,9 @@ final class LiveBackend: OttoBackend {
     }
 
     func dashData(_ method: String, _ path: String, query: [URLQueryItem], body: Data?) async -> Data? {
-        var c = URLComponents(url: base.appending(path: "app/dash/\(path)"), resolvingAgainstBaseURL: false)!
-        if !query.isEmpty { c.queryItems = query }
+        // The Tasks and Made pages have routes of their own, beside the dashboard's.
+        var c = URLComponents(url: base.appending(path: path == "tasks" || path == "made" ? "app/\(path)" : "app/dash/\(path)"), resolvingAgainstBaseURL: false)!
+        if !query.isEmpty { c.queryItems = query; c.percentEncodedQuery = c.percentEncodedQuery?.replacing("+", with: "%2B") }   // as in `fetch`
         var req = URLRequest(url: c.url!, timeoutInterval: 15)   // a page somebody is looking at: a stalled Mac isn't waited on for the default minute
         req.httpMethod = method
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
