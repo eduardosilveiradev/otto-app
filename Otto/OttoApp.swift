@@ -565,12 +565,13 @@ final class OttoStore {
 
     /// The thread carries its photos, so encoding it is megabytes of work: never on the main
     /// thread, and once per burst of changes (a send flips pending, read and typing in a row).
-    private func save() {
+    /// `delay`: how long a burst has to end. None for what must not be lost.
+    private func save(after delay: Duration = .milliseconds(400)) {
         saving?.cancel()
         generation += 1
         let snapshot = messages, file = file, gen = generation, cursor = syncCursor
         saving = Task.detached(priority: .utility) {
-            try? await Task.sleep(for: .milliseconds(400))
+            try? await Task.sleep(for: delay)
             guard !Task.isCancelled else { return }
             Self.write(snapshot, gen: gen, to: file, cursor: cursor)
         }
@@ -1569,12 +1570,18 @@ final class OttoStore {
     }
 
     private func drop(_ gone: Set<String>) {
-        var kept = messages
-        guard kept.drop(gone) else { return }
+        var thread = messages
+        if takeOut(gone, of: &thread) { messages = thread }
+    }
+    /// The same, for a thread that isn't in yet. False when it had nothing of theirs.
+    private func takeOut(_ gone: Set<String>, of thread: inout [Message]) -> Bool {
+        guard !gone.isEmpty else { return false }
+        let codes = thread.filter { gone.contains($0.wireID) }.compactMap(\.otp)
+        guard thread.drop(gone) else { return false }
         if otpDrawer.map({ gone.contains($0.wireID) }) == true { otpDrawer = nil }
-        for m in messages where gone.contains(m.wireID) { if let o = m.otp { KeyboardCode.clear(o.code) } }
-        if let r = replyingTo, !kept.contains(where: { $0.id == r }) { replyingTo = nil }
-        messages = kept
+        for o in codes { KeyboardCode.clear(o.code) }
+        if let r = replyingTo, !thread.contains(where: { $0.id == r }) { replyingTo = nil }
+        return true
     }
 
     private func catchUp(notify: Bool, background: Bool = false) async {
@@ -1597,10 +1604,15 @@ final class OttoStore {
         // the page came it still goes in, but the next read starts from before what's missing.
         if whole {
             catchUpMisses = 0
-            if let newest = all.map(\.date).max() { syncCursor = max(newest, synced); save() }
+            if let newest = all.map(\.date).max() { syncCursor = max(newest, synced) }
         } else { owe() }
-        let lastOtto = messages.last(where: { $0.from == .otto })?.date ?? .distantPast
-        let index = Dictionary(messages.indices.map { (messages[$0].wireID, $0) }, uniquingKeysWith: { a, _ in a })
+        // Worked out on a copy that goes in once, at the end, and only if something is different. A change to `messages`
+        // draws the thread, saves it, and copies the whole of it while the save before holds the old one: row by row that
+        // was a stutter, and a catch-up half done could be seen and saved.
+        var thread = messages, changed = false
+        func put(_ m: Message, at i: Int) { if m != thread[i] { thread[i] = m; changed = true } }
+        let lastOtto = thread.last(where: { $0.from == .otto })?.date ?? .distantPast
+        let index = Dictionary(thread.indices.map { (thread[$0].wireID, $0) }, uniquingKeysWith: { a, _ in a })
         var fresh: [Message] = []
         var gone = Set<String>()
         // Each new row's predecessor in history, which it never lands above (see the insert below).
@@ -1609,8 +1621,10 @@ final class OttoStore {
             if h.patch == "delete" { gone.insert(h.wireID); continue }
             if let kind = h.patch {   // an edit or tapback for a message older than the page
                 guard let i = index[h.wireID] else { continue }
+                var m = thread[i]
                 // Otto's tapback, only ever on yours: the one on Otto's is your own, and one you took off stays off.
-                if kind == "reaction" { if messages[i].from == .me { messages[i].reaction = h.reaction } } else if messages[i].text != h.text || messages[i].component != h.component { if let o = messages[i].otp { KeyboardCode.clear(o.code) }; messages[i].rewrite(Rewrite(id: h.wireID, text: h.text, component: h.component)) }
+                if kind == "reaction" { if m.from == .me { m.reaction = h.reaction } } else if m.text != h.text || m.component != h.component { if let o = m.otp { KeyboardCode.clear(o.code) }; m.rewrite(Rewrite(id: h.wireID, text: h.text, component: h.component)) }
+                put(m, at: i)
                 continue
             }
             guard let i = index[h.wireID] else {
@@ -1622,47 +1636,50 @@ final class OttoStore {
                 continue
             }
             last = h.wireID
+            var m = thread[i]
             // Otto's tapbacks, only on yours: the one on Otto's is your own, already here, and one you took off stays off.
-            if let r = h.reaction, messages[i].from == .me { messages[i].reaction = r }
+            if let r = h.reaction, m.from == .me { m.reaction = r }
             if h.from == .me {
-                if messages[i].pending == true || messages[i].failed == true { messages[i].pending = nil; messages[i].failed = nil }
+                if m.pending == true || m.failed == true { m.pending = nil; m.failed = nil }
                 // A note from another device, kept as text before history said it was voice: it becomes one.
-                if h.isVoice { messages[i].isVoice = true; if messages[i].audio == nil { messages[i].audio = h.audio } }
-                if messages[i].isVoice && !h.text.isEmpty && h.text != "(voice message)" { messages[i].text = h.text }
-                if h.read == true { messages[i].read = true }
+                if h.isVoice { m.isVoice = true; if m.audio == nil { m.audio = h.audio } }
+                if m.isVoice && !h.text.isEmpty && h.text != "(voice message)" { m.text = h.text }
+                if h.read == true { m.read = true }
             } else if h.from == .otto {
-                messages[i].heal(h.recorded)   // a card used on another device
-                if messages[i].isVoice && messages[i].audio == nil && h.audio != nil { messages[i].audio = h.audio }
+                m.heal(h.recorded)   // a card used on another device
+                if m.isVoice && m.audio == nil && h.audio != nil { m.audio = h.audio }
                 // History says no voice is coming (its synthesis failed or is off, and the frame saying so was missed):
                 // stop waiting for one, or the thread shows a voice bar, and talk holds the reply back, for 90 s.
-                if messages[i].isVoice && messages[i].audio == nil && !h.isVoice { messages[i].isVoice = false }
+                if m.isVoice && m.audio == nil && !h.isVoice { m.isVoice = false }
                 // History is the latest text; only one cut at its 8000-character cap keeps the longer local copy.
-                if messages[i].text != h.text && !(h.text.count >= 8000 && messages[i].text.hasPrefix(h.text)) { messages[i].text = h.text }
+                if m.text != h.text && !(h.text.count >= 8000 && m.text.hasPrefix(h.text)) { m.text = h.text }
                 // The component as history has it now: a code still good is in it, one that ran out isn't. One that changed
                 // while the phone was away brings the buttons it changed to.
-                if messages[i].component != h.component {
-                    if messages[i].component != nil { messages[i].buttons = h.buttons }
+                if m.component != h.component {
+                    if m.component != nil { m.buttons = h.buttons }
                     // A code that ran out while the phone was away goes everywhere it was.
-                    if h.component?.raw["kind"] != .string("code"), let o = messages[i].otp { KeyboardCode.clear(o.code); messages[i].otp = nil }
-                    messages[i].component = h.component
+                    if h.component?.raw["kind"] != .string("code"), let o = m.otp { KeyboardCode.clear(o.code); m.otp = nil }
+                    m.component = h.component
                 }
-                for (row, label) in h.used ?? [:] { messages[i].spend(row, label) }
+                for (row, label) in h.used ?? [:] { m.spend(row, label) }
             }
+            put(m, at: i)
         }
         // The drawer goes with its code.
-        if let d = otpDrawer, messages.first(where: { $0.wireID == d.wireID })?.otp == nil { otpDrawer = nil }
-        drop(gone)
-        guard !fresh.isEmpty else { reconcileDesktop(); return }
+        if let d = otpDrawer, thread.first(where: { $0.wireID == d.wireID })?.otp == nil { otpDrawer = nil }
+        if takeOut(gone, of: &thread) { changed = true }
         if !serverTyping && fresh.contains(where: { $0.from == .otto }) { ottoTyping = false }
         // By date, but under the row history has before it: a reply's bubbles share the one time history wrote them
         // at, and one that came in live is stamped later, when it went out. By date alone, the rest of the reply
         // caught up mid-pacing landed above it, and its quote ended up under them.
         for m in fresh {
-            let byDate = messages.lastIndex { $0.date <= m.date }.map { $0 + 1 } ?? 0
-            let below = after[m.wireID].flatMap { p in messages.lastIndex { $0.wireID == p } }.map { $0 + 1 } ?? 0
-            messages.insert(m, at: max(byDate, below))
+            let byDate = thread.lastIndex { $0.date <= m.date }.map { $0 + 1 } ?? 0
+            let below = after[m.wireID].flatMap { p in thread.lastIndex { $0.wireID == p } }.map { $0 + 1 } ?? 0
+            thread.insert(m, at: max(byDate, below))
+            changed = true
         }
-        reconcileDesktop()
+        if applyDesktop(to: &thread) { changed = true }
+        if changed { messages = thread } else if whole, syncCursor.map({ $0 > synced }) == true { save() }
         // A new phone's first messages aren't news.
         if notify, synced > .distantPast { for m in fresh where m.from == .otto && m.quiet != true && backend.desktopSync?.snapshot.read.contains(m.wireID) != true { Notifier.shared.post(m) } }
     }
@@ -1689,8 +1706,9 @@ final class OttoStore {
         let here = Set(messages.map(\.wireID))
         let older = page.filter { !here.contains($0.wireID) && ($0.serverID == nil ? $0.date < first : $0.date <= first) }
         guard !older.isEmpty else { return false }
-        messages.insert(contentsOf: older, at: 0)
-        reconcileDesktop()   // a button used long ago isn't offered again
+        var thread = older + messages
+        _ = applyDesktop(to: &thread)   // a button used long ago isn't offered again
+        messages = thread
         return true
     }
     @ObservationIgnored private var loadingOlder = false
@@ -1949,10 +1967,20 @@ final class OttoStore {
     }
 
     private func reconcileDesktop() {
-        guard let state = backend.desktopSync?.snapshot else { return }
-        state.apply(to: &messages)
-        Notifier.clear(state.notificationIDs(in: messages))
+        var thread = messages
+        if applyDesktop(to: &thread) { messages = thread }
     }
+    /// What was tapped and read on other devices, into `thread`. False when it had all of that already.
+    private func applyDesktop(to thread: inout [Message]) -> Bool {
+        guard let state = backend.desktopSync?.snapshot else { return false }
+        let changed = state.apply(to: &thread)
+        // Everything ever read on the Mac is in here, so iOS is asked for each only once.
+        let read = state.notificationIDs(in: thread)
+        Notifier.clear(read.filter { cleared.insert($0).inserted }, recount: !read.isEmpty)
+        return changed
+    }
+    /// The notifications this launch has already had taken down.
+    @ObservationIgnored private var cleared: Set<String> = []
 
     /// A phone paired late used to show every tap the Mac replayed as a bubble of yours: a pile of button labels above its
     /// first message, saved with the thread. Only that pile goes; one further down has its conversation around it.
@@ -1969,13 +1997,15 @@ final class OttoStore {
         if button.data == ActionButton.openChangelog { openPage = "WhatsNew"; return }
         // Buttons are one-shot, same as Telegram: strip them once tapped.
         guard let i = messages.firstIndex(where: { $0.id == id }) else { return }
-        let source = messages[i].wireID
-        messages[i].use(button.data ?? "", label: button.label, card: card)
-        if let card, messages[i].recorded?.contains(where: { $0.id == card && $0.kind == "loop" }) == true { loopMarks[card] = (true, .now) }
+        var thread = messages
+        let source = thread[i].wireID
+        thread[i].use(button.data ?? "", label: button.label, card: card)
+        if let card, thread[i].recorded?.contains(where: { $0.id == card && $0.kind == "loop" }) == true { loopMarks[card] = (true, .now) }
         // Kept and retried like a message: a "send ✓" lost in a frozen socket would otherwise look sent.
         let m = Message(from: .me, text: button.label, pending: true, tap: button.data ?? "", tapOf: source)
-        messages.append(m)
-        saveNow()
+        thread.append(m)
+        messages = thread
+        save(after: .zero)   // at once, but not here: writing a long thread takes long enough to feel under the finger
         ottoTyping = true
         Task { await deliver(m.id) }
     }

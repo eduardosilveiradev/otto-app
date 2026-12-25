@@ -69,8 +69,12 @@ let next = DesktopSync(key: key)
 assert(next.receive(Data(#"{"type":"notifications_read","ids":["newer-wire-id"]}"#.utf8)))
 let newWoke = await woke(next)
 assert(newWoke)
-restored.snapshot.apply(to: &messages)
+assert(!restored.snapshot.apply(to: &messages))
 assert(messages.count == 2 && messages.filter { $0.wireID == op }.count == 1)
+// With nothing new it isn't written to: this is still the very same array as the one it was copied from.
+let same = messages
+restored.snapshot.apply(to: &messages)
+assert(same.withUnsafeBufferPointer { $0.baseAddress } == messages.withUnsafeBufferPointer { $0.baseAddress })
 // History-first ordering also upserts the same lowercase UUID op.
 var history = [Message(id: UUID(uuidString: op)!, from: .me, text: "Chosen", serverID: op)]
 restored.snapshot.apply(to: &history)
