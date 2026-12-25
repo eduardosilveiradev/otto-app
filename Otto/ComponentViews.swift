@@ -292,13 +292,15 @@ private struct Figure: View {
 
 private struct CodeCard: View {
     let from: String?, code: String, expires: Date?
+    @Environment(\.dynamicTypeSize) private var type
     @State private var copied = 0
     @State private var fresh = false
     var body: some View {
         Until(end: expires) { over in
             VStack(alignment: .leading, spacing: 14) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(from.map { "Code from \($0)" } ?? "Your code").font(size: 16, weight: .semibold, relativeTo: .callout).lineLimit(2)
+                    Text(from.map { "Code from \($0)" } ?? "Your code").font(size: 16, weight: .semibold, relativeTo: .callout)
+                        .lineLimit(type.isAccessibilitySize ? nil : 2)
                     // Run out, it isn't left lying in the thread to be read.
                     Figure(code: over ? "••••••" : code).foregroundStyle(over ? Color.faintInk : .primary).accessibilityHidden(over)
                     if let expires { TimeLeft(end: expires) }
