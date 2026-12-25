@@ -237,19 +237,12 @@ final class LiveBackend: OttoBackend {
         return c.url!
     }
 
-    /// Reads `serverURL` (e.g. "https://mac.tailnet.ts.net" or "http://100.x.y.z:4589")
-    /// and `serverToken` from UserDefaults. Nil when either is unset.
-    static func stored() -> (server: URL, token: String)? {
-        let d = UserDefaults.standard
-        guard let s = d.string(forKey: "serverURL")?.trimmingCharacters(in: .whitespaces), !s.isEmpty,
-              let url = URL(string: s), url.host != nil,
-              let t = d.string(forKey: "serverToken")?.trimmingCharacters(in: .whitespaces), !t.isEmpty
-        else { return nil }
-        return (url, t)
-    }
-
     static func fromDefaults() -> LiveBackend? {
-        guard let p = stored() else { PeopleSearch.keep(only: nil); KeptJobs.clear(); return nil }   // unpaired: no Mac's people stay in Search, nor its jobs here
+        guard let p = Pairing.pair() else {
+            PeopleSearch.keep(only: nil); KeptJobs.clear()   // unpaired: no Mac's people stay in Search, nor its jobs here
+            // Paired once: its own thread, with no token and no connection, until it's paired again. Never sample data.
+            return Pairing.last().map { LiveBackend(serverURL: $0, token: "") }
+        }
         ShareDirect.save(serverURL: p.server.absoluteString, token: p.token)   // the share sheet's way in on builds without an app group
         return LiveBackend(serverURL: p.server, token: p.token)
     }
@@ -573,7 +566,19 @@ final class LiveBackend: OttoBackend {
 
     // MARK: Socket
 
+    /// Another pair takes over (OttoStore.renew): the socket goes, and whoever reads a stream is done.
+    func close() {
+        loop?.cancel(); showoffEnd?.cancel()
+        lock.withLock { defer { socket = nil; live = false }; return socket }?.cancel(with: .goingAway, reason: nil)
+        talkSink = nil
+        out.finish(); reacted.finish(); status.finish(); todosOut.finish(); openTodosOut.finish(); browserOut.finish(); ownOut.finish()
+        jobsOut.finish(); helpersOut.finish(); pinsOut.finish(); ringOut.finish(); readIDs.finish(); typingOn.finish(); composingOn.finish()
+        approvalOut.finish(); voiceOut.finish(); edited.finish(); deleted.finish(); notifyOut.finish()
+        desktopSync?.close()
+    }
+
     private func run() async {
+        guard !lock.withLock({ pair.token.isEmpty }) else { return }
         var delay: Double = 1
         var refusals = 0
         while !Task.isCancelled {
@@ -630,25 +635,14 @@ final class LiveBackend: OttoBackend {
                     return wsSession
                 }
                 stale.invalidateAndCancel()
-                // The Mac turned this token down, try after try: back to setup, and no more tries with it until a new
-                // pair is saved. Anything else (no network, a Mac asleep or out of reach, a timeout) only waits for the next try.
+                // The Mac turned this token down, try after try: back to setup, and no more tries with it. A new pair gets a
+                // backend of its own (OttoStore.renew). Anything else (no network, a Mac asleep or out of reach, a timeout) only waits for the next try.
                 if refusals >= Pairing.refusalsToForget {
                     let gone = lock.withLock { pair }
                     pinsOut.yield([])   // that Mac's pins go with its token
                     dropJobs()
                     await MainActor.run { if Pairing.forget(token: gone.token) { PeopleSearch.clear(); NotificationCenter.default.post(name: Pairing.forgotten, object: nil) } }
-                    while !Task.isCancelled {
-                        try? await Task.sleep(for: .seconds(2))
-                        guard let s = LiveBackend.stored() else { continue }
-                        let next = (base: Self.origin(s.server), token: s.token)
-                        if next.base != gone.base || next.token != gone.token {
-                            lock.withLock { pair = next }
-                            ShareDirect.save(serverURL: s.server.absoluteString, token: s.token)
-                            break
-                        }
-                    }
-                    delay = 1; refusals = 0
-                    continue
+                    return
                 }
             }
             try? await Task.sleep(for: .seconds(delay))

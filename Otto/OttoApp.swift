@@ -15,6 +15,8 @@ struct OttoApp: App {
     /// run (its DEBUG arguments write it), saved on every change. State, not @AppStorage: at the App level that re-ran
     /// the body for one flip and not the next, so setup finished after the Mac refused the token stayed on its last page.
     @State private var onboarded: Bool
+    /// Which store the screen is on (OttoStore.renew).
+    @State private var epoch = 0
 
     init() {
         #if DEBUG
@@ -57,6 +59,7 @@ struct OttoApp: App {
             }
         }
         #endif
+        Pairing.noteLast()
         _onboarded = State(initialValue: Pairing.setUp())
     }
 
@@ -64,7 +67,7 @@ struct OttoApp: App {
         WindowGroup {
             // The store is made only once onboarding is over, so it starts on the server just paired.
             Group {
-                if onboarded { MainRoot() } else { OnboardingFlow { LaunchMorph.skip(); withAnimation { onboarded = true } } }
+                if onboarded { MainRoot().id(epoch) } else { OnboardingFlow { LaunchMorph.skip(); withAnimation { onboarded = true } } }
             }
             .onOpenURL { url in
                 if url.host == "dictate" { Dictation.shared.openedFromKeyboard(); return }
@@ -94,6 +97,8 @@ struct OttoApp: App {
             .onChange(of: onboarded) { _, on in UserDefaults.standard.set(on, forKey: "onboarded") }
             // The Mac refused the token (LiveBackend): back to setup.
             .onReceive(NotificationCenter.default.publisher(for: Pairing.forgotten)) { _ in onboarded = false }
+            // Another Mac, or a Mac after sample data: everything on screen starts again, on the new store.
+            .onReceive(NotificationCenter.default.publisher(for: Pairing.renewed)) { _ in epoch += 1 }
         }
     }
 }
@@ -103,10 +108,7 @@ struct OttoApp: App {
 @MainActor enum Doors {
     static func open(_ door: String, person: String? = nil) {
         LaunchMorph.skip()   // straight to where the door leads, not behind the launch
-        // As OttoApp's @AppStorage reads it: unset means "paired already" if there's a server.
-        // bool(forKey:) also takes a launch argument's "YES", which arrives as a string.
-        let d = UserDefaults.standard
-        guard d.object(forKey: "onboarded") == nil ? d.string(forKey: "serverURL")?.isEmpty == false : d.bool(forKey: "onboarded") else { return }
+        guard Pairing.setUp() else { return }
         let store = OttoStore.shared
         switch door {
         case "chat": uncover(store)
@@ -158,6 +160,8 @@ private struct MainRoot: View {
     @State private var wasBackground = false
     /// How a pairing link's Connect went, said once the Mac has answered (or hasn't).
     @State private var paired: (title: String, message: String)?
+    /// It went through: the app moves to that Mac once this has been read.
+    @State private var switching = false
 
     /// Up under the status bar: the header's scroll-edge blur then fades the thread out at the
     /// screen's edge. Stopped at the safe area, the blurred bubbles were cut off there in a band.
@@ -197,7 +201,7 @@ private struct MainRoot: View {
                 Button("Connect") {
                     Task {
                         switch await link.problem() {
-                        case nil: link.save(); paired = ("Connected to \(link.host)", "Quit and reopen Otto to switch to it.")
+                        case nil: link.save(); switching = true; paired = ("Connected to \(link.host)", "Otto switches to it now. The conversation with the Mac you were on stays on this phone, and is here again if you go back to it.")
                         case .refused?: paired = ("Not connected", "\(link.host) didn’t accept this link’s token, so nothing was changed. Make a new link on your Mac.")
                         case let problem?: paired = ("Not connected", "Nothing was changed. \(problem == .unreachable ? "Can’t reach \(link.host). Check it’s awake and on Tailscale." : problem.message)")   // .notOtto among them: a page that answered 200 isn't a Mac to pair with
                         }
@@ -205,10 +209,10 @@ private struct MainRoot: View {
                 }
                 Button("Cancel", role: .cancel) {}
             } message: { link in
-                Text("\(link.consequence) It replaces the Mac you’re paired with, from the next time you quit and reopen the app.")
+                Text("\(link.consequence) It replaces the Mac you’re paired with.")
             }
             .alert(paired?.title ?? "", isPresented: Binding(get: { paired != nil }, set: { if !$0 { paired = nil } })) {
-                Button("OK") {}
+                Button("OK") { if switching { switching = false; OttoStore.renew() } }
             } message: { Text(paired?.message ?? "") }
             .environment(store)
             // Notifications are asked for once, in onboarding, where "Not now" stays not now.
@@ -248,7 +252,53 @@ private struct Connecting: View {
 final class OttoStore {
     /// One store for the app, so a background wake-up and a notification reply reach it too.
     /// Real server when Settings has a URL and token; mock data otherwise.
-    static let shared = OttoStore(backend: LiveBackend.fromDefaults() ?? MockBackend())
+    static var shared: OttoStore {
+        if let current { return current }
+        rightThread()
+        let store = OttoStore(backend: LiveBackend.fromDefaults() ?? MockBackend())
+        current = store
+        return store
+    }
+    private static var current: OttoStore?
+
+    /// The pair has changed: this store is done, and the next one starts on the new pair. Nothing to do before there is one.
+    static func renew() {
+        guard let old = current else { return }
+        old.close()
+        current = nil
+        LaunchMorph.skip()
+        NotificationCenter.default.post(name: Pairing.renewed, object: nil)
+    }
+
+    /// Written out, its readers ended and its socket closed.
+    private func close() {
+        flush()
+        closed = true
+        (backend as? LiveBackend)?.close()
+    }
+    @ObservationIgnored private var closed = false
+
+    /// The thread's file is the paired Mac's. Paired with another, that one's is put aside under its address, with how far
+    /// it was synced, and this one's comes back if it was here before: two Macs' messages never mix.
+    private static func rightThread() {
+        let d = UserDefaults.standard, dir = URL.applicationSupportDirectory, fm = FileManager.default
+        func origin(_ u: URL) -> String { "\(u.scheme ?? "")-\(u.host() ?? "")-\(u.port ?? 0)" }
+        guard let now = Pairing.last().map(origin) else { return }
+        let was = d.string(forKey: "otto.threadServer") ?? now
+        d.set(now, forKey: "otto.threadServer")
+        guard was != now else { return }
+        let file = dir.appending(path: "chat-otto-server.json"), synced = "otto.syncedThrough"
+        func aside(_ server: String) -> URL { dir.appending(path: "chat-otto-server-\(server).json") }
+        if fm.fileExists(atPath: file.path) {
+            try? fm.removeItem(at: aside(was))
+            // Not put aside, not touched: better one thread with two Macs in it than one that's gone.
+            guard (try? fm.moveItem(at: file, to: aside(was))) != nil else { return }
+        }
+        d.set(d.object(forKey: synced), forKey: "\(synced).\(was)")
+        d.set(d.object(forKey: "\(synced).\(now)"), forKey: synced)
+        try? fm.moveItem(at: aside(now), to: file)
+        d.removeObject(forKey: "otto.outbox")   // what still waited to go was for the other Mac
+    }
 
     let backend: OttoBackend
     /// Coding jobs on the Mac, by id: the cards under Otto's messages read them (Jobs.swift).
@@ -534,6 +584,7 @@ final class OttoStore {
         let dir = URL.applicationSupportDirectory
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         file = dir.appending(path: "chat-\(backend.name.lowercased().replacing(" ", with: "-")).json")
+        generation = Self.disk.sync { Self.committed }   // a store before this one may have written it
         if let data = try? Data(contentsOf: file) {
             // A code or a sign-in link never outlives the launch it came in: a live one comes back from the server on connect.
             let whole = try? JSONDecoder().decode([Message].self, from: data)
@@ -569,6 +620,7 @@ final class OttoStore {
     /// thread, and once per burst of changes (a send flips pending, read and typing in a row).
     /// `delay`: how long a burst has to end. None for what must not be lost.
     private func save(after delay: Duration = .milliseconds(400)) {
+        guard !closed else { return }   // the file is the next store's
         saving?.cancel()
         generation += 1
         let snapshot = messages, file = file, gen = generation, cursor = syncCursor
@@ -616,6 +668,7 @@ final class OttoStore {
 
     /// Writes the thread now, whatever is pending. False when it didn't make it to disk.
     @discardableResult func saveNow() -> Bool {
+        guard !closed else { return false }
         saving?.cancel()
         saving = nil
         generation += 1
@@ -643,7 +696,7 @@ final class OttoStore {
         var n = 0
         var launchGrace = 5   // ticks, so seconds
         var path = network.currentPath
-        while !Task.isCancelled {
+        while !Task.isCancelled, !closed {
             n += 1
             var live = backend is MockBackend || backend.isLive
             #if DEBUG
