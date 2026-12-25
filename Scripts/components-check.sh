@@ -48,8 +48,10 @@ let good = [
     #"{"kind":"pair","code":"ABCD-EFGH","app":"An app","access":"full","expiresAt":"\#(when)"}"#,
     #"{"kind":"done","what":"Kept as it is"}"#,
     #"{"kind":"note","about":"Your flight","topic":"travel","tone":"info","text":"it leaves from gate 12"}"#,
+    #"{"kind":"login","from":"Shop","opens":"shop.example","expiresAt":"\#(when)"}"#,
+    #"{"kind":"masked","from":"Shop"}"#,
 ]
-assert(good.count == 21)
+assert(good.count == 23)
 for g in good {
     let c = read(g)
     assert(c.kind != nil, g)
@@ -63,6 +65,8 @@ for bad in [#"{"kind":"parcel-map"}"#, #"{"kind":"limit","left":"a fifth"}"#, #"
             #"{"kind":"note","about":"a","topic":"otto","tone":"info"}"#, #"{"kind":"note","about":"a","topic":"otto","tone":"info","text":" "}"#,
             #"{"kind":"note","topic":"otto","tone":"info","text":"t"}"#, #"{"kind":"note","about":"a","tone":"info","text":"t"}"#,
             #"{"kind":"note","about":"a","topic":"otto","tone":"loud","text":"t"}"#, #"{"kind":"note","about":"a","topic":"otto","text":"t"}"#,
+            #"{"kind":"login","from":"Shop","expiresAt":"\#(when)"}"#, #"{"kind":"login","from":"Shop","opens":" ","expiresAt":"\#(when)"}"#,
+            #"{"kind":"login","from":"Shop","opens":"shop.example"}"#, #"{"kind":"login","from":"Shop","opens":"shop.example","expiresAt":"soon"}"#,
             #"{"kind":7}"#, "{}", "[]", "\"text\"", "3"] { assert(read(bad).kind == nil, bad) }
 struct Row: Decodable { let text: String; let component: Component? }
 assert(try! JSONDecoder().decode(Row.self, from: Data(#"{"text":"old server"}"#.utf8)).component == nil)
@@ -106,6 +110,14 @@ m.rewrite(Rewrite(id: "", text: "the code ran out"))
 assert(m.component == nil && m.text == "the code ran out" && m.buttons.count == 1)
 m.rewrite(Rewrite(id: "", text: "back", component: read(good[10]), buttons: []))
 assert(m.component?.kind != nil && m.buttons.isEmpty)
+// The edit a code gets when it runs out: the masked card takes its place, whether or not it says whose it was.
+m = Message(from: .otto, text: "Northside: ••••••", buttons: [b("a", "a")], component: read(good[0]))
+m.rewrite(Rewrite(id: "", text: "Northside: ••••••", component: read(#"{"kind":"masked","from":"Northside"}"#), buttons: []))
+assert(m.component?.kind == .masked(from: "Northside") && m.buttons.isEmpty)
+assert(read(#"{"kind":"masked","from":""}"#).kind == .masked(from: nil))
+// A sign-in link: the site, both of them when it passes on, and when it ends.
+if case .login("Shop", "click.example → shop.example", let ends)? = read(#"{"kind":"login","from":"Shop","opens":"click.example → shop.example","expiresAt":"\#(when)"}"#).kind { assert(ends == LiveBackend.date(when)) } else { fatalError() }
+if case .login(nil, "shop.example", _)? = read(#"{"kind":"login","from":"","opens":"\u202eshop.example","expiresAt":"\#(when)"}"#).kind {} else { fatalError() }
 
 // A note: every topic of the contract has a symbol of its own, one from a newer server a plain one, and all of them exist.
 let topics = ["otto", "calendar", "travel", "people", "money", "mail", "parcel", "print", "memory", "saved", "computer", "app"]

@@ -21,6 +21,8 @@ struct ComponentView: View {
         let buttons = message.buttons
         switch kind {
         case let .code(from, code, expires): CodeCard(from: from, code: code, expires: expires)
+        case let .login(from, opens, expires): LoginCard(from: from, opens: opens, expires: expires, buttons: buttons, press: press)
+        case let .masked(from): CodeCard(from: from, code: "", expires: .distantPast)   // as the code's own card is once it ran out
         case let .limit(provider, window, left, resets): LimitCard(provider: provider, window: window, left: left, resets: resets)
         case let .down(why, resets, kept, detail): DownCard(why: why, resets: resets, kept: kept, detail: detail)
         case let .back(from, to, late): BackCard(from: from, to: to, late: late)
@@ -50,7 +52,7 @@ struct ComponentView: View {
     /// The buttons no part of the component has taken.
     private func loose(_ all: [ActionButton]) -> [ActionButton] {
         switch kind {
-        case .tidy, .pair, .charges: []
+        case .login, .tidy, .pair, .charges: []
         case .rules: rowless(all).filter { !$0.deletes }   // on the card's own sheet
         case .prs: rowless(all)
         default: all
@@ -290,13 +292,15 @@ private struct Figure: View {
 
 private struct CodeCard: View {
     let from: String?, code: String, expires: Date?
+    @Environment(\.dynamicTypeSize) private var type
     @State private var copied = 0
     @State private var fresh = false
     var body: some View {
         Until(end: expires) { over in
             VStack(alignment: .leading, spacing: 14) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(from.map { "Code from \($0)" } ?? "Your code").font(size: 16, weight: .semibold, relativeTo: .callout).lineLimit(2)
+                    Text(from.map { "Code from \($0)" } ?? "Your code").font(size: 16, weight: .semibold, relativeTo: .callout)
+                        .lineLimit(type.isAccessibilitySize ? nil : 2)
                     // Run out, it isn't left lying in the thread to be read.
                     Figure(code: over ? "••••••" : code).foregroundStyle(over ? Color.faintInk : .primary).accessibilityHidden(over)
                     if let expires { TimeLeft(end: expires) }
@@ -320,6 +324,27 @@ private struct CodeCard: View {
                         withAnimation(.snappy) { fresh = false }
                     }
                 }
+            }
+        }
+    }
+}
+
+/// A sign-in link out of a mail. The site it opens is the part to read, so it's never cut. The link is only in the message's
+/// button: a message without one has lost it, and there's no time left to tell.
+private struct LoginCard: View {
+    let from: String?, opens: String, expires: Date
+    let buttons: [ActionButton]
+    let press: (ActionButton) -> Void
+    var body: some View {
+        Until(end: expires) { over in
+            VStack(alignment: .leading, spacing: 14) {
+                CardHead(symbol: "key.fill", title: from.map { "Sign-in link from \($0)" } ?? "Sign-in link") {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(verbatim: "Opens \(opens)").font(size: 14, relativeTo: .subheadline).foregroundStyle(Color.primary).fixedSize(horizontal: false, vertical: true)
+                        if over || !buttons.isEmpty { TimeLeft(end: expires) }
+                    }
+                }
+                if !over, !buttons.isEmpty { Choices(buttons: buttons, press: press) }
             }
         }
     }

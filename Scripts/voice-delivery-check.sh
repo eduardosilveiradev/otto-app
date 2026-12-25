@@ -22,7 +22,7 @@ parts += ['''
 struct DashTrigger: Codable, Hashable {}
 struct OTPCode: Codable, Hashable { var code = "" }
 struct CallRecord: Codable, Hashable {}
-enum KeyboardCode { static func clear(_ code: String) {} }
+enum KeyboardCode { nonisolated(unsafe) static var cleared: [String] = []; static func clear(_ code: String) { cleared.append(code) } }
 struct Card: Codable, Hashable { var actions: [ActionButton]? }
 enum ImageStore { static func data(_ id: UUID) -> Data? { nil } }
 enum VoiceStore { static var audio: Data? = Data([1]); static func data(_ id: UUID) -> Data? { audio } }
@@ -290,6 +290,29 @@ cat >> "$T/check.swift" <<'SWIFT'
             await store.catchUp(notify: false)
             assert(store.messages.map(\.wireID) == ["q1", "b1"] && store.messages[1].replyTo == "q1" && store.messages[1].buttons.count == 1)
         }
+        // A code that ran out while the phone was away: history's row carries the masked card, and the code goes
+        // everywhere it was. While it's still good the row has the code itself, and nothing is taken away.
+        func part(_ json: String) -> Component { try! JSONDecoder().decode(Component.self, from: Data(json.utf8)) }
+        let goodCode = part(#"{"kind":"code","from":"Shop","code":"482915","expiresAt":"2026-01-01T12:10:00Z"}"#)
+        let holding = Message(from: .otto, text: "Shop: ••••••", date: t0, serverID: "c1", component: goodCode, otp: OTPCode(code: "482915"))
+        let masked = part(#"{"kind":"masked","from":"Shop"}"#)
+        // The last as an edit on its own, for a message older than the page.
+        for (row, patch, kept) in [(goodCode, nil, true), (masked, nil, false), (masked, "edit", false)] as [(Component, String?, Bool)] {
+            KeyboardCode.cleared = []
+            store.messages = [holding]
+            store.otpDrawer = holding
+            backend.rows = [Message(from: .otto, text: "Shop: ••••••", date: t0, serverID: "c1", component: row, patch: patch)]
+            await store.catchUp(notify: false)
+            assert(store.messages.count == 1 && store.messages[0].component == row)
+            assert((store.messages[0].otp != nil) == kept && KeyboardCode.cleared == (kept ? [] : ["482915"]), "a code that ran out is still held")
+            assert((store.otpDrawer != nil) == kept, "the drawer still shows a code that ran out")
+        }
+        // A sign-in link's row never has its button: the one the live message brought stays.
+        let link = part(#"{"kind":"login","from":"Shop","opens":"shop.example","expiresAt":"2026-01-01T12:10:00Z"}"#)
+        store.messages = [Message(from: .otto, text: "Shop: login link", date: t0, buttons: [ActionButton(label: "log in", data: nil, url: "https://shop.example/in")], serverID: "l1", component: link)]
+        backend.rows = [Message(from: .otto, text: "Shop: login link", date: t0, serverID: "l1", component: link)]
+        await store.catchUp(notify: false)
+        assert(store.messages[0].buttons.count == 1)
         print("voice delivery checks passed")
     }
 }

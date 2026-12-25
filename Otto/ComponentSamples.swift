@@ -21,12 +21,19 @@ extension Component {
         }
         func many(_ n: ClosedRange<Int>, _ between: String = ",", _ one: (Int) -> String) -> String { n.map(one).joined(separator: between) }
         func rule(_ id: String, _ title: String) -> [ActionButton] { [b("delete: \(title)", "delete rule \(id)"), b("keep: \(title)", "keep rule \(id)")] }
+        let signIn = ActionButton(label: "log in", data: nil, url: "https://example.com/sign-in")
         let long = "Every page of the travel notebook that has a ticket in it gets a photo with its own caption, never only a line of text, and the caption names the places in the order you went to them"
         let endless = "arrivederciallaprossimaeconmoltipiùcaratteridiquantinestiano"
 
         let shown: [Message] = switch name {
         case "code": m("Northside: 204060", #"{"kind":"code","from":"Northside","code":"204060","expiresAt":"\#(at(9))"}"#)
         case "code-worst": m("code", #"{"kind":"code","from":"The Northside Community Library and Reading Rooms, Members’ Desk","code":"AB12-34CD-56EF-7890-GH","expiresAt":"\#(at(-1))"}"#)
+        case "login": m("Northside: login link (opens northside.example)", #"{"kind":"login","from":"Northside","opens":"northside.example","expiresAt":"\#(at(9))"}"#, [signIn])
+        // About to run out, and one whose link is gone.
+        case "login-worst": m("login link", #"{"kind":"login","from":"The Northside Community Library and Reading Rooms, Members’ Desk","opens":"click.newsletters.northside-community-library.example → accounts.members.northside-community-library.example","expiresAt":"\#(at(0.8))"}"#, [signIn])
+            + m("login link", #"{"kind":"login","from":"","opens":"northside.example","expiresAt":"\#(at(6))"}"#)
+        case "masked": m("Northside: ••••••", #"{"kind":"masked","from":"Northside"}"#)
+        case "masked-worst": m("••••••", #"{"kind":"masked","from":"The Northside Community Library and Reading Rooms, Members’ Desk"}"#) + m("••••••", #"{"kind":"masked","from":""}"#)
         case "limit": m("35% of the weekly limit left.", #"{"kind":"limit","provider":"Claude","window":"weekly","left":0.35,"resetsAt":"\#(next(9))"}"#)
         case "limit-worst": m("nothing left", #"{"kind":"limit","provider":"The model that writes the long documents","window":"5-hour, shared with everyone on the plan,","left":0.004,"resetsAt":"\#(at(60 * 24 * 26))"}"#)
         case "down": m("i hit a problem. your message is kept.", #"{"kind":"down","reason":"error","kept":true,"detail":"The answer stopped halfway. I try again by myself in a minute."}"#)
