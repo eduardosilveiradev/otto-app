@@ -10,7 +10,7 @@ T=$(mktemp -d)/check.swift
 { echo 'import Foundation'
   sed -n '/^struct BrowserTile:/,/^}/p' Otto/Backend.swift
   sed -n '/^enum BrowserFrame:/,/^}/p' Otto/Backend.swift
-  for t in 'struct OwnPage:' 'struct PageQuestion:' 'struct LoginForm:' 'enum OwnBrowserEvent:' 'enum OwnBrowserWords ' 'enum PageMath '; do
+  for t in 'struct OwnPage:' 'struct PageQuestion:' 'struct PageAsk:' 'struct LoginForm:' 'enum OwnBrowserEvent:' 'enum OwnBrowserWords ' 'enum PageMath '; do
     sed -n "/^$t/,/^}/p" Otto/OwnBrowser.swift
   done
   cat <<'SWIFT'
@@ -56,6 +56,19 @@ assert(own(#"{"type":"browser.control","on":true,"since":1,"ends":1794500060000,
 assert(own(#"{"type":"browser.control","on":true,"since":1,"question":{"id":4,"kind":"colour","text":""}}"#) == .control(ends: nil, question: nil))
 assert(own(#"{"type":"browser.control","on":false,"why":"handback","seconds":74}"#) == .ended(why: "handback", seconds: 74))
 assert(own(#"{"type":"browser.control","on":false,"why":"other"}"#) == .ended(why: "other", seconds: nil))
+
+// a question: gone once answered, also when a frame crossed the answer; there again when the answer never arrived
+let leave = PageQuestion(id: 5, kind: .leave, text: ""), next = PageQuestion(id: 6, kind: .alert, text: "Saved")
+var ask = PageAsk()
+ask.hear(leave); assert(ask.now == leave)
+ask.answer(leave); assert(ask.now == nil)
+ask.hear(leave); assert(ask.now == nil, "the same frame crossed the answer")
+ask.connected(); ask.hear(leave); assert(ask.now == leave, "the connection dropped with the answer: asked again")
+ask.answer(leave); ask.unsent(leave); assert(ask.now == leave, "the answer didn't go")
+ask.hear(leave); assert(ask.now == leave)
+ask.answer(leave); ask.hear(next); assert(ask.now == next, "the next question isn't the last one's")
+ask.unsent(leave); assert(ask.now == next, "an old one doesn't come over a new one")
+ask.answer(next); ask.hear(nil); ask.hear(next); assert(ask.now == next, "over, then asked afresh")
 
 // the form: ready only with what the server insists on, and never without its address
 let login = #"{"type":"browser.login","id":"x","kind":"login","address":"https://accounts.example.com","fields":[{"id":"f1","kind":"email","label":"Email"},{"id":"f2","kind":"password","label":""},{"id":"f3","kind":"captcha","label":"?"}],"state":"open","ends":1794500000000}"#
