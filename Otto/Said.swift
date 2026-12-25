@@ -377,7 +377,20 @@ enum Said {
     private static func indent(_ l: String) -> Int { l.prefix(while: \.isWhitespace).reduce(0) { $0 + ($1 == "\t" ? 4 : 1) } }
 
     private struct ListLine { let indent: Int; let marker: String; let rest: String; var ordered: Bool { marker.count > 1 } }
-    private static func listLine(_ l: String) -> ListLine? {
+    private static let codes = ["EUR", "USD", "GBP", "CHF"]
+    private static func isAmountStart(_ c: Character?) -> Bool { c.map { $0.isCurrencySymbol || ($0.isASCII && $0.isNumber) } == true }
+    /// Whether it starts with an amount a minus could stand before ("20 €", "$5", "5 %"), or nil while that can't be told yet.
+    private static func amount(_ t: Substring) -> Bool? {
+        guard let c = t.first, isAmountStart(c) else { return false }
+        if c.isCurrencySymbol { return true }
+        let unit = t.drop { ($0.isASCII && $0.isNumber) || $0 == "." || $0 == "," }.drop(while: \.isWhitespace)
+        guard let u = unit.first else { return nil }
+        if u.isCurrencySymbol || u == "%" || u == "°" || codes.contains(where: { unit.hasPrefix($0) }) { return true }
+        return codes.contains { $0.hasPrefix(unit) } ? nil : false
+    }
+    /// The item a line starts, unless its mark is a sign: "+ 20 €" and "- 5 %" keep theirs. `inside` a list it's an item
+    /// all the same.
+    private static func listLine(_ l: String, inside: Bool = false) -> ListLine? {
         let t = trimmed(l)
         guard let c = t.first else { return nil }
         let marker: Substring
@@ -388,7 +401,9 @@ enum Said {
         }
         let rest = t.dropFirst(marker.count)
         guard rest.first?.isWhitespace == true else { return nil }
-        return ListLine(indent: indent(l), marker: String(marker), rest: String(rest.drop(while: \.isWhitespace)))
+        let words = rest.drop(while: \.isWhitespace)
+        if !inside, (c == "+" && isAmountStart(words.first)) || (c == "-" && amount(words) == true) { return nil }
+        return ListLine(indent: indent(l), marker: String(marker), rest: String(words))
     }
     /// "[x] paid": whether it's done, and the words.
     private static func task(_ t: String) -> (done: Bool?, words: String) {
@@ -406,9 +421,10 @@ enum Said {
         if end > 0, end == words.count || words.dropLast(end).last?.isWhitespace == true { words = words.dropLast(end).trimmingCharacters(in: .whitespaces) }
         return words
     }
-    private static func quoted(_ l: String) -> String? {
+    /// A quoted line without its mark. "> 30 €" is more than 30, not a quote, unless it's `inside` one.
+    private static func quoted(_ l: String, inside: Bool = false) -> String? {
         let t = trimmed(l)
-        guard spaces(l) < 4, t.first == ">" else { return nil }
+        guard spaces(l) < 4, t.first == ">", inside || !isAmountStart(t.dropFirst().first { !$0.isWhitespace }) else { return nil }
         return String(t.dropFirst().first == " " ? t.dropFirst(2) : t.dropFirst())
     }
     private static func isRule(_ l: String) -> Bool {
@@ -470,7 +486,7 @@ enum Said {
                 out.append(.heading(inline(h))); i += 1
             } else if depth < 8, quoted(l) != nil {
                 var inner: [String] = []
-                while i < ls.count, let q = quoted(ls[i]) { inner.append(q); i += 1 }
+                while i < ls.count, let q = quoted(ls[i], inside: true) { inner.append(q); i += 1 }
                 out.append(.quote(blocks(inner, depth: depth + 1)))
             } else if isTable(ls, i) {
                 let head = cells(l)
@@ -495,7 +511,7 @@ enum Said {
     private static func items(_ ls: [String], _ i: inout Int, _ top: ListLine, _ depth: Int) -> [Item] {
         var items: [Item] = []
         let from = Int(top.marker.dropLast()) ?? 1
-        while i < ls.count, let m = listLine(ls[i]), !isRule(ls[i]), m.indent == top.indent, m.ordered == top.ordered {
+        while i < ls.count, let m = listLine(ls[i], inside: true), !isRule(ls[i]), m.indent == top.indent, m.ordered == top.ordered {
             let pad = m.indent + m.marker.count + 1, (done, words) = task(m.rest)
             var text = [words], under: [String] = []
             i += 1
@@ -505,9 +521,9 @@ enum Said {
                     // An empty line ends the item, unless what's next is indented under it.
                     guard i + 1 < ls.count, !isBlank(ls[i + 1]), indent(ls[i + 1]) >= pad else { break }
                     under.append("")
-                } else if n >= pad || (n > m.indent && listLine(x) != nil) {
+                } else if n >= pad || (n > m.indent && listLine(x, inside: true) != nil) {
                     under.append(String(x.dropFirst(min(pad, spaces(x)))))
-                } else if under.isEmpty, !startsBlock(ls, i) {
+                } else if under.isEmpty, !startsBlock(ls, i), listLine(x, inside: true) == nil {
                     text.append(x.trimmingCharacters(in: .whitespaces))
                 } else { break }
                 i += 1
@@ -516,7 +532,7 @@ enum Said {
             items.append(Item(mark: mark, words: inline(text.joined(separator: "\n")), blocks: blocks(under, depth: depth + 1)))
             var j = i
             while j < ls.count, isBlank(ls[j]) { j += 1 }
-            if j > i, j < ls.count, listLine(ls[j])?.indent == top.indent { i = j }
+            if j > i, j < ls.count, listLine(ls[j], inside: true)?.indent == top.indent { i = j }
         }
         return items
     }
@@ -525,13 +541,15 @@ enum Said {
 
     /// Its words without the marks, for whatever can't draw them: a quote, an alert, a voice, VoiceOver, search. A numbered
     /// list keeps its numbers, since an answer can name one. `copy`, for the clipboard, also keeps bullets, and puts a link's
-    /// address after its title.
+    /// address after its title. A struck number keeps its marks: "€30 €20" would read as two prices.
     static func plain(_ text: String, copy: Bool = false) -> String {
         guard text.contains(where: { "*_~`#>[|\\-+.)\r".contains($0) }) else { return text }
         func say(_ line: String) -> String {
             let all = inline(line)
-            var out = "", title = ""
+            var out = "", title = "", struck = false
             for (n, p) in all.enumerated() {
+                if p.strike, n == 0 || !all[n - 1].strike { struck = all[n...].prefix(while: \.strike).contains { $0.text.contains(where: \.isNumber) } }
+                if struck, !p.strike || n == 0 || !all[n - 1].strike { out += "~~"; struck = p.strike }
                 out += p.text
                 guard copy, let to = p.link else { continue }
                 title += p.text
@@ -539,7 +557,7 @@ enum Said {
                 if title != to, "https://" + title != to, title != URL(string: to)?.absoluteString { out += " (\(to))" }
                 title = ""
             }
-            return out
+            return struck ? out + "~~" : out
         }
         func row(_ l: String) -> String { cells(l).map(say).joined(separator: copy ? "\t" : ", ") }
         let ls = lines(text)
@@ -548,7 +566,7 @@ enum Said {
             defer { i += 1 }
             var l = ls[i]
             if let f = code {
-                if inQuote, let q = quoted(l) { l = q }
+                if inQuote, let q = quoted(l, inside: true) { l = q }
                 if f.shuts(l) { code = nil } else { out.append(l) }
                 continue
             }
@@ -592,6 +610,9 @@ enum Said {
             return upTo(isRow(last) && !isRow(last - 1) ? last : last - 1)
         }
         if waits(l) { return upTo(last) }
+        // "- 20" could be an item or take 20 off.
+        if trimmed(l).first == "-", listLine(l) != nil, amount(trimmed(l).dropFirst().drop(while: \.isWhitespace)) == nil,
+           last == 0 || listLine(ls[last - 1], inside: true) == nil { return upTo(last) }
         if last > 0, l.count - spaces(l) < 10, !isBlank(l), trimmed(l).allSatisfy({ $0.isASCII && $0.isNumber }),
            l.first?.isWhitespace == true || l == "1" || listLine(ls[last - 1])?.ordered == true { return upTo(last) }
         return upTo(last, closed(Array(l)))

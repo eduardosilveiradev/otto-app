@@ -80,14 +80,16 @@ for t in ["README.md", "the docs", "Node.js", "v2.1", "report.pdf"] { eq(shows(t
 // Letter by letter, as it's written: no mark shows and then goes, and what was drawn stays as it was.
 let reply = "Two things for **Thursday**, both *small*:\n- Sign [the form](https://example.com/form?id=1) by `17:00`\n- Bring:\n  1. a **photo**\n  2. the _old_ card\n\nThen run\n```sh\nmake all\n# done\n```\nand that’s ***it***.\n\n| Day | Who |\n| --- | --- |\n| Fri | **Ada** |\n| Sat | Lin |\n\n> quoted ~~once~~\n\n## Later\n- [x] paid\n- [ ] sent\n\nMore at https://example.com/a_b_c"
 func bare(_ text: String) -> String { draw(text).replacingOccurrences(of: "<a [^>]*>|<[^>]*>|[{}\n¦¶]", with: "", options: .regularExpression) }
-let whole = bare(reply)
-var had = ""
-for n in 1...reply.count {
-    let now = bare(Said.half(String(reply.prefix(n))))
-    ok(whole.hasPrefix(now) && now.hasPrefix(had), "it only grows: after \(String(reply.prefix(n).suffix(20)).debugDescription), \(now.suffix(20).debugDescription)")
-    had = now
+for text in [reply, "Total\n- 20 EUR off\nand\n- 20 eggs\n- 30 € x\n\n- €5 y\n+ 3 z\n> 4 w\n> q\n> 5 r"] {
+    let whole = bare(text)
+    var had = ""
+    for n in 1...text.count {
+        let now = bare(Said.half(String(text.prefix(n))))
+        ok(whole.hasPrefix(now) && now.hasPrefix(had), "it only grows: after \(String(text.prefix(n).suffix(20)).debugDescription), \(now.suffix(20).debugDescription)")
+        had = now
+    }
+    eq(had, whole)
 }
-eq(had, whole)
 for (half, want) in [("a **bo", "a <b>bo</b>"), ("a *b", "a <i>b</i>"), ("a `b*", "a <code>b*</code>"), ("a [ti", "a ti"), ("a [title](htt", "a title"), ("a **b *c", "a <b>b </b><b><i>c</i></b>"),
                      ("x\n```js\nlet a", "<p>x</p><pre>let a</pre>"), ("a\n- ", "a"), ("- a\n- b **c", "<l>{• a}{• b <b>c</b>}</l>"), ("a\n| b | c |", "a")] { eq(draw(Said.half(half)), want, "half: \(half)") }
 for t in [reply, "Done!", "See note [1]", "42", "Total:\n42", "2 * 3 * 4", "x < y", "Is it _that_?", "C:\\dir\\file", "Hi 👋", ""] { eq(Said.half(t), t, "whole: \(t)") }
@@ -96,6 +98,16 @@ for t in [reply, "Done!", "See note [1]", "42", "Total:\n42", "2 * 3 * 4", "x < 
 eq(Said.plain("**Two** things in [the plan](https://example.com/p):\n- `a_b`\n- *c*\n\n## Next\n> go\n```sh\nls *_*\n```\n1. x"), "Two things in the plan:\na_b\nc\n\nNext\ngo\nls *_*\n1. x")
 eq(Said.plain("**Two** things in [the plan](https://example.com/p):\n- `a_b`\n  - [x] *c*\n1. x\n\n| a | b |\n|---|---|\n| **c** | d |\nhttps://example.com/x", copy: true),
    "Two things in the plan (https://example.com/p):\n• a_b\n  ☑ c\n1. x\n\na\tb\nc\td\nhttps://example.com/x")
+// A sign is no mark, and an old price isn't a live one.
+for t in ["+ 20 € delivery", "> 30 € is a lot", ">30 people", "- 20 € discount", "- €20 refund", "- 5 % off", "- 20 EUR off", "~~€30~~ €20", "from ~~€30~~"] {
+    eq(Said.plain(t), t, "plain: \(t)"); eq(Said.plain(t, copy: true), t, "copied: \(t)")
+    if !t.contains("~") { eq(draw(t), t) }
+}
+eq(Said.plain("~~**€30** each~~ and ~~gone~~"), "~~€30 each~~ and gone")
+eq(Said.plain("> ```\n> 30\n> ```"), "30")
+eq(draw("- rent\n- 20 € fee\n- 3 eggs"), "<l>{• rent}{• 20 € fee}{• 3 eggs}</l>")
+eq(draw("+ milk\n+ 2 eggs"), "<l>{• milk}{• 2 eggs}</l>")
+eq(draw("> so\n> 30 in all"), "<q><p>so\n30 in all</p></q>")
 eq(Said.plain("[https://bank.example](https://evil.example/)", copy: true), "https://evil.example/")
 eq(Said.plain("[a **b** c](https://a.example/)", copy: true), "a b c (https://a.example/)")
 
