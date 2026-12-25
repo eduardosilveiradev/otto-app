@@ -24,7 +24,10 @@ final class ShareViewController: UIViewController {
 @MainActor @Observable
 final class ShareModel {
     var text = ""
-    var images: [UIImage] = []
+    /// What goes, and a small picture of it for the preview. Not the decoded images: five PDFs are up to forty pages of
+    /// about 6 MB each, far more than a share extension may hold.
+    struct Picture { let jpeg: Data; let preview: UIImage }
+    var images: [Picture] = []
     var note = ""
     var state = State.editing
     var finish: () -> Void = {}
@@ -39,6 +42,13 @@ final class ShareModel {
     var unreadable = 0
     var unsupported = 0
 
+    /// Your words over what was shared: the text that goes.
+    private var message: String {
+        [note, text].map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.joined(separator: "\n")
+    }
+    /// Spaces alone are nothing: they went as an empty share the app threw away, and this said "Sent".
+    var isEmpty: Bool { images.isEmpty && message.isEmpty }
+
     /// At most 1600 px on the long side, decoded straight to that size: a full-size 24 MP photo
     /// decodes to ~96 MB, and two of them get the extension killed for memory mid-share. The app
     /// scales to 1600 px anyway (OttoStore.jpeg).
@@ -51,33 +61,55 @@ final class ShareModel {
         return UIImage(cgImage: cg)
     }
 
+    /// Keeps a picture as it will go; false when it can't be made a JPEG.
+    private func add(_ image: UIImage) -> Bool {
+        guard let jpeg = image.jpegData(compressionQuality: 0.85) else { return false }
+        let k = min(1, 396 / max(1, min(image.size.width, image.size.height)))   // the preview's 132 pt, at 3x
+        let preview = image.preparingThumbnail(of: CGSize(width: image.size.width * k, height: image.size.height * k))
+        images.append(Picture(jpeg: jpeg, preview: preview ?? image))
+        return true
+    }
+
+    /// Shared text isn't always a String: it can be text with its styles, its bytes, or a file.
+    private static func words(_ item: Any?) -> String? {
+        if let s = item as? String { return s }
+        if let s = item as? NSAttributedString { return s.string }
+        if let d = item as? Data { return String(data: d, encoding: .utf8) }
+        if let u = item as? URL { return try? String(contentsOf: u, encoding: .utf8) }
+        return nil
+    }
+
     /// Pulls out the link, text and images. Safari hands over the page URL, plus its title
     /// as the item's text, which is noise next to the link.
     func load(_ items: [NSExtensionItem]) async {
         loading = true
         defer { loading = false }
-        var parts: [String] = []
+        var parts: [String] = [], others = 0
         for p in items.flatMap({ $0.attachments ?? [] }) {
             if p.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
-                if let data = try? await p.loadData(UTType.image), let img = Self.downsampled(data) { images.append(img) }
-                else { unreadable += 1 }
+                if let data = try? await p.loadData(UTType.image), let img = Self.downsampled(data), add(img) { continue }
+                unreadable += 1
             } else if p.hasItemConformingToTypeIdentifier(UTType.pdf.identifier) {
                 // Before the URL branch: a PDF from Files is also a file URL. It goes as its pages, drawn.
                 let read = (try? await p.loadData(UTType.pdf)).flatMap { $0 }.map { PDFPages.images($0) }
                 if let read, !read.pages.isEmpty {
-                    images += read.pages
-                    parts.append(PDFPages.caption(p.suggestedName.map { $0.hasSuffix(".pdf") ? $0 : $0 + ".pdf" } ?? "PDF", shown: read.pages.count, total: read.total))
+                    for page in read.pages where !add(page) { unreadable += 1 }
+                    parts.append(PDFPages.caption(p.suggestedName.map { $0.lowercased().hasSuffix(".pdf") ? $0 : $0 + ".pdf" } ?? "PDF", shown: read.pages.count, total: read.total))
                 } else { unreadable += 1 }
             } else if p.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
                 // A file that is neither a picture nor a PDF arrives as a file URL: its path on this phone means
                 // nothing to the Mac, so it isn't sent as if it were a link.
-                if let url = try? await p.loadItem(forTypeIdentifier: UTType.url.identifier) as? URL {
+                let item = try? await p.loadItem(forTypeIdentifier: UTType.url.identifier)
+                // Some apps hand a link over as its bytes.
+                if let url = (item as? URL) ?? (item as? Data).flatMap({ URL(dataRepresentation: $0, relativeTo: nil) }) {
                     if url.isFileURL { unsupported += 1 } else { parts.append(url.absoluteString) }
-                }
+                } else { unreadable += 1 }
             } else if p.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) {
-                if let s = try? await p.loadItem(forTypeIdentifier: UTType.plainText.identifier) as? String { parts.append(s) }
-            }
+                if let s = Self.words(try? await p.loadItem(forTypeIdentifier: UTType.plainText.identifier)) { parts.append(s) } else { unreadable += 1 }
+            } else { others += 1 }
         }
+        // A contact card, say. Said only when it's all there was: apps also hang things of their own beside a link.
+        if images.isEmpty, parts.isEmpty, unreadable + unsupported == 0 { unsupported = others }
         text = parts.joined(separator: "\n")
     }
 
@@ -85,10 +117,9 @@ final class ShareModel {
     /// direct path, so a retry or a fallback after a partial queue is deduped, not doubled.
     @ObservationIgnored private var itemIDs: [UUID] = []
 
-
     func send() {
         state = .sending
-        let message = [note, text].map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.joined(separator: "\n")
+        let message = self.message
         if itemIDs.isEmpty { itemIDs = (0..<max(1, images.count)).map { _ in UUID() } }
         var ok = true
         if images.isEmpty {
@@ -96,14 +127,15 @@ final class ShareModel {
         } else {
             // The words ride along with the first photo, as a caption.
             for (i, img) in images.enumerated() {
-                ok = ok && ShareOutbox.put(text: i == 0 ? message : "", jpeg: img.jpegData(compressionQuality: 0.85), id: itemIDs[i])
+                ok = ok && ShareOutbox.put(text: i == 0 ? message : "", jpeg: img.jpeg, id: itemIDs[i])
+                Thread.sleep(forTimeInterval: 0.002)   // the app sorts them by the millisecond they were put there
             }
         }
         guard ok else {
             // No app group on this build: hand it to the server directly instead.
             Task {
                 do throws(ServerProblem) {
-                    try await ShareDirect.send(text: message, jpegs: images.compactMap { $0.jpegData(compressionQuality: 0.85) }, ids: itemIDs)
+                    try await ShareDirect.send(text: message, jpegs: images.map(\.jpeg), ids: itemIDs)
                     await sent()
                 } catch {
                     state = .failed(error)
@@ -156,7 +188,7 @@ struct ShareView: View {
                         ScrollView(.horizontal) {
                             HStack(spacing: 10) {
                                 ForEach(model.images.indices, id: \.self) { i in
-                                    Image(uiImage: model.images[i]).resizable().scaledToFill()
+                                    Image(uiImage: model.images[i].preview).resizable().scaledToFill()
                                         .frame(width: 132, height: 132).clipShape(.rect(cornerRadius: 20, style: .continuous))
                                         .accessibilityLabel("Picture \(i + 1) of \(model.images.count)")
                                 }
@@ -203,7 +235,7 @@ struct ShareView: View {
                     // The app's own Send: orange, with a dark arrow.
                     Button { model.send() } label: { Image(systemName: "arrow.up").fontWeight(.bold).foregroundStyle(Color(white: 0.1)) }
                         .buttonStyle(.glassProminent).tint(Color(red: 1, green: 0.56, blue: 0.2)).accessibilityLabel("Send")
-                        .disabled(model.loading || !model.canSend || (model.text.isEmpty && model.images.isEmpty && model.note.isEmpty))
+                        .disabled(model.loading || !model.canSend || model.isEmpty)
                 }
             }
         }
