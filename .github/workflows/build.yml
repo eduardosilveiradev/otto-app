@@ -1,0 +1,28 @@
+# Compiles the app for every pull request. No signing, no secrets.
+name: build
+on:
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 40
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build
+        shell: bash
+        run: |
+          set -o pipefail
+          xcodebuild -project Otto.xcodeproj -scheme Otto -configuration Debug \
+            -destination "generic/platform=iOS Simulator" -derivedDataPath "$RUNNER_TEMP/dd" \
+            -skipMacroValidation -skipPackagePluginValidation ONLY_ACTIVE_ARCH=YES ARCHS=arm64 \
+            CODE_SIGNING_ALLOWED=NO build -quiet 2>&1 | tee "$RUNNER_TEMP/build.log"
+      - if: failure()
+        run: grep -E "error:|FAILED" "$RUNNER_TEMP/build.log" | sort -u | head -60
