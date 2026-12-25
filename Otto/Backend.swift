@@ -242,6 +242,41 @@ struct RemoteFile: Codable, Hashable {
     let kind: String
 }
 
+/// A list's rows, off the wire or off the disk, read one by one: a row that doesn't read costs only itself, not the page.
+/// What hangs off a message (a card, a file, its buttons) costs less still: the words stay without it.
+enum RowByRow {
+    private static let extras: Set = ["files", "audio", "voice", "buttons", "scheduled", "recorded", "card", "component", "componentUsed", "used", "held", "jobs", "job", "otp", "call"]
+
+    /// One row, without the extras that don't read. Nil when it doesn't read without them either.
+    static func one<T: Decodable>(_ data: Data) -> T? {
+        do { return try JSONDecoder().decode(T.self, from: data) } catch {
+            guard let key = field(error), extras.contains(key),
+                  var row = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], row[key] != nil else { return nil }
+            if key == "buttons" { row[key] = [Any]() } else { row[key] = nil }   // a saved message always has its buttons, if only none
+            return (try? JSONSerialization.data(withJSONObject: row)).flatMap { one($0) }
+        }
+    }
+
+    /// Every row of a list (the one under `key`, when it isn't the whole body), nil in the place of each that doesn't
+    /// read. Nil altogether only when there's no list.
+    static func list<T: Decodable>(_ data: Data, in key: String? = nil) -> [T?]? {
+        if key == nil, let all = try? JSONDecoder().decode([T].self, from: data) { return all }
+        var body = try? JSONSerialization.jsonObject(with: data)
+        if let key { body = (body as? [String: Any])?[key] }
+        return (body as? [Any])?.map { row in
+            (row as? [String: Any]).flatMap { try? JSONSerialization.data(withJSONObject: $0) }.flatMap { one($0) }
+        }
+    }
+
+    /// The field of the row that didn't read.
+    private static func field(_ error: Error) -> String? {
+        switch error as? DecodingError {
+        case .typeMismatch(_, let at)?, .valueNotFound(_, let at)?, .keyNotFound(_, let at)?, .dataCorrupted(let at)?: at.codingPath.first?.stringValue
+        default: nil
+        }
+    }
+}
+
 struct CalEvent: Identifiable { let id = UUID(); let title: String; let start: Date; let minutes: Int }
 struct MailItem: Identifiable { let id = UUID(); let from: String; let subject: String }
 /// `id` is the server's note id, which closing one needs.
@@ -373,6 +408,8 @@ protocol OttoBackend: AnyObject {
     /// The newest `limit` messages of the thread on the server, or with `since`, every one after it.
     /// Nil when the server couldn't be reached or answered with an error.
     func history(background: Bool, limit: Int, since: Date?) async -> [Message]?
+    /// The page of the thread before `date`, oldest first; empty when there's nothing further back. Nil as for `history`.
+    func olderHistory(than date: Date) async -> [Message]?
     /// The messages that hold `words`, from the whole thread on the server: newest first, ThreadSearch.most at most.
     /// Nil when it couldn't be reached, or is too old to search.
     func searchHistory(_ words: String) async -> [Message]?
@@ -463,6 +500,7 @@ extension OttoBackend {
     var notifies: AsyncStream<(String, String)> { AsyncStream { _ in } }
     var openTodoLists: AsyncStream<[TodoItem]> { AsyncStream { _ in } }
     var browserTiles: AsyncStream<BrowserTile?> { AsyncStream { _ in } }
+    func olderHistory(than date: Date) async -> [Message]? { nil }
     func searchHistory(_ words: String) async -> [Message]? { nil }
     func release() async -> Release? { nil }
     func snooze(_ change: SnoozeChange?) async -> Snooze? { nil }

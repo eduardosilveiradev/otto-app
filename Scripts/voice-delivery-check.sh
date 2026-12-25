@@ -1,6 +1,6 @@
 #!/bin/bash
-# Run the real delivery/reconcile methods and wire decoder without an iOS test host. And the write of the thread's file,
-# with what is never in it: a sign-in link.
+# Run the real delivery/reconcile methods, the catch-up and its retries, and the wire decoder without an iOS test host.
+# And the write of the thread's file, with what is never in it: a sign-in link.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 T=$(mktemp -d)
@@ -31,7 +31,7 @@ enum Notifier {
     static let shared = NotifierStub()
     static func clear(_ ids: [String]) {}
 }
-struct NotifierStub { func post(_ message: Message) {} }
+struct NotifierStub { nonisolated(unsafe) static var posted: [String] = []; func post(_ message: Message) { Self.posted.append(message.wireID) } }
 @MainActor class FakeBackend {
     var rows: [Message] = []
     var response: String? = "transcript"
@@ -39,7 +39,16 @@ struct NotifierStub { func post(_ message: Message) {} }
     var hold = false
     var calls = 0
     var desktopSync: DesktopSync? = nil
-    func history(background: Bool, limit: Int, since: Date?) async -> [Message]? { rows }
+    /// The next history reads' answers, in order, nil for one that failed; `rows` once they're used up.
+    var answers: [[Message]?] = []
+    var asked: [(limit: Int, since: Date?)] = []
+    func history(background: Bool, limit: Int, since: Date?) async -> [Message]? {
+        asked.append((limit, since))
+        return answers.isEmpty ? rows : answers.removeFirst()
+    }
+    var older: [Message]?
+    var olderThan: Date?
+    func olderHistory(than date: Date) async -> [Message]? { olderThan = date; return older }
     func sendVoice(_ audio: Data, id: String, replyTo: String?, via: String?) async -> String? {
         calls += 1
         if hold { return await withCheckedContinuation { held = $0 } }
@@ -63,6 +72,10 @@ struct NotifierStub { func post(_ message: Message) {} }
     var changes = 0
     var messages: [Message] = [] { didSet { changes += 1 } }
     var foreground = true
+    var animated = true
+    var catchUpDue: Date?
+    var catchUpMisses = 0
+    var loadingOlder = false
     var ottoTyping = false
     var ottoStatus: String?
     var ottoShort: String?
@@ -80,8 +93,10 @@ struct NotifierStub { func post(_ message: Message) {} }
     func save() {}
     func armTypingTimeout() {}
 ''']
-for name in ['deliver', 'deliverVoice', 'retry', 'resendPending', 'markUndelivered', 'catchUp', 'drop', 'reconcileDesktop', 'heardTyping']:
+for name in ['deliver', 'deliverVoice', 'retry', 'resendPending', 'markUndelivered', 'catchUp', 'drop', 'reconcileDesktop', 'heardTyping', 'owe', 'loadOlder', 'dropLooseTaps']:
     parts.append(method(store, name))
+# The tick's own line for a catch-up that's due.
+parts.append('func tick(live: Bool) {\n' + re.search(r'^            if live, animated, let due = catchUpDue.*$', store, re.M).group(0) + '\n}')
 # Optional on the pre-fix revision, so the check demonstrates its missing activity recovery.
 if 'func reconcileVoiceDelivery()' in store:
     parts.append(method(store, 'reconcileVoiceDelivery'))
@@ -119,20 +134,25 @@ parts += ['''
 final class HistoryDecoder {
     let payload: Data
     var deleted: String?
+    var query: [URLQueryItem] = []
     init(_ payload: Data) { self.payload = payload }
-    func fetch(_ path: String, background: Bool, query: [URLQueryItem]) async -> (Data, HTTPURLResponse)? {
-        (payload, HTTPURLResponse(url: URL(string: "http://otto.invalid")!, statusCode: 200, httpVersion: nil, headerFields: deleted.map { ["X-Otto-Deleted": $0] })!)
+    func fetch(_ path: String, background: Bool = false, query: [URLQueryItem]) async -> (Data, HTTPURLResponse)? {
+        self.query = query
+        return (payload, HTTPURLResponse(url: URL(string: "http://otto.invalid")!, statusCode: 200, httpVersion: nil, headerFields: deleted.map { ["X-Otto-Deleted": $0] })!)
     }
     static func date(_ s: String?) -> Date? { LiveBackend.date(s) }
     static func terminal(_ text: String, ts: String) -> Message { Message(from: .terminal, text: text) }
-''', live[wire_start:wire_end], method(live, 'history')]
+''', live[wire_start:wire_end], method(live, 'history'), method(live, 'olderHistory'), method(live, 'searchHistory')]
 # The row mapper history runs on each row.
 mapper = live.index('    private static func message(_ r: WireHistory)')
 parts.append(live[mapper:live.index('\n    }', mapper) + len('\n    }')])
-# The live echo frame's branch, exactly as handle() runs it.
+# The live echo and message frames' branches, exactly as handle() runs them.
+frame = re.search(r'^        guard let f: WireMessage = .*$', live, re.M).group(0)
+message_start = live.index('        guard f.type == "message"')
+message_end = live.index('\n    }', message_start)
 echo_start = live.index('        if f.type == "echo"')
 echo_end = live.index('\n        }', echo_start) + len('\n        }')
-parts += ['    func echo(_ data: Data, _ out: Sink) {\n        let f = try! JSONDecoder().decode(WireMessage.self, from: data)\n' + live[echo_start:echo_end] + '\n    }', '}',
+parts += ['    func echo(_ data: Data, _ out: Sink) {\n' + '\n'.join([frame, live[echo_start:echo_end], live[message_start:message_end]]) + '\n    }', '}',
           'final class Sink { var got: [Message] = []; func yield(_ m: Message) { got.append(m) } }']
 parts += ['class VoiceDecoder { var response: Data?; func post(_ path: String, _ body: Data, query: [URLQueryItem]) async -> Data? { response }', method(live, 'sendVoice'), '}']
 pathlib.Path(sys.argv[1]).write_text('\n'.join(parts) + '\n')
@@ -379,7 +399,154 @@ cat >> "$T/check.swift" <<'SWIFT'
         await store.catchUp(notify: false)
         check("edited: while the phone was away, the same", store.messages.count == 1 && store.messages[0].component == nil && store.messages[0].buttons.isEmpty)
         if wrong > 0 { exit(1) }
+        await catchUps()
+        await rowByRow()
+        await scrolledUp()
         print("voice delivery checks passed")
+    }
+
+    /// Otto's rows `n`, a second apart.
+    static func rows(_ n: ClosedRange<Int>) -> [Message] {
+        n.map { Message(from: .otto, text: "row \($0)", date: Date(timeIntervalSince1970: 1_800_000_000 + Double($0)), serverID: "r\($0)") }
+    }
+
+    /// A catch-up that fails, in whole or in part: what's missing is asked for again, and never marked as read.
+    @MainActor static func catchUps() async {
+        let backend = FakeBackend()
+        let store = Store(backend)
+        store.messages = rows(1...1)
+        store.syncCursor = rows(1...1)[0].date
+        // The newest page came, the longer read behind it didn't: the page goes in, and the sync point stays under the hole.
+        backend.answers = [rows(6...8), nil]
+        await store.catchUp(notify: false)
+        assert(store.messages.map(\.text) == ["row 1", "row 6", "row 7", "row 8"], "the page was thrown away: \(store.messages.map(\.text))")
+        assert(store.syncCursor == rows(1...1)[0].date && store.catchUpDue != nil, "a hole marked as synced")
+        // Asked again, with no reconnect in between, it fills the hole, once each, and nothing more is owed.
+        store.catchUpDue = .now
+        backend.answers = [rows(6...8), rows(2...8)]
+        backend.asked = []
+        store.tick(live: true)
+        for _ in 0..<1000 where store.catchUpMisses > 0 { await Task.yield() }
+        assert(backend.asked.map(\.limit) == [50, 500] && backend.asked[1].since == rows(1...1)[0].date && store.syncCursor == rows(8...8)[0].date)
+        assert(store.messages.map(\.text) == rows(1...8).map(\.text) && store.catchUpDue == nil && store.catchUpMisses == 0)
+        // No answer at all: nothing changes, and it's asked for again after 2 s, 5, then every 15.
+        for wait in [2.0, 5, 15, 15] {
+            backend.answers = [nil]
+            await store.catchUp(notify: false)
+            assert(abs(store.catchUpDue!.timeIntervalSinceNow - wait) < 1, "asked again in \(store.catchUpDue!.timeIntervalSinceNow) s, not \(wait)")
+        }
+        assert(store.messages.count == 8 && store.syncCursor == rows(8...8)[0].date)
+        // Not before its time, with no socket, or while the launch's own catch-up is still out: it stays owed.
+        backend.asked = []
+        store.tick(live: true)
+        store.catchUpDue = .now
+        store.tick(live: false)
+        store.animated = false
+        store.tick(live: true)
+        await Task.yield()
+        assert(backend.asked.isEmpty && store.catchUpDue != nil)
+        // A connect while a read is out is still owed one once that read is in.
+        await store.catchUp(notify: false)
+        assert(store.catchUpDue != nil && store.catchUpMisses == 0)
+        // A new phone: 500 in one read, and no banner for any of them. After that, what's new has one.
+        NotifierStub.posted = []
+        let new = Store(FakeBackend())
+        new.backend.rows = rows(1...120)
+        await new.catchUp(notify: true)
+        assert(new.messages.count == 120 && new.backend.asked.map(\.limit) == [500] && NotifierStub.posted.isEmpty)
+        new.backend.rows = rows(100...121)
+        await new.catchUp(notify: true)
+        assert(new.messages.count == 121 && NotifierStub.posted == ["r121"])
+    }
+
+    /// One row that doesn't read costs only itself, and an attachment that doesn't, only the attachment.
+    @MainActor static func rowByRow() async {
+        func row(_ id: String, _ more: [String: Any] = [:]) -> [String: Any] {
+            var r: [String: Any] = ["dir": "out", "text": "row \(id)", "ts": "2026-01-01T12:00:00Z", "id": id]
+            r.merge(more) { $1 }
+            return r
+        }
+        let card = ["kind": "memory", "id": "n1", "title": "Gate code"], file = ["id": "f1", "name": "a.pdf", "kind": "file"]
+        let list: [Any] = [row("1", ["recorded": [card], "files": [file]]), row("2", ["recorded": [["kind": "memory"]], "files": [file], "voice": "gone", "buttons": 3]),
+                           row("3", ["text": 7]), NSNull(), "row", row("4")]
+        let body = try! JSONSerialization.data(withJSONObject: list)
+        let got = await HistoryDecoder(body).history(background: false, limit: 50, since: nil) ?? []
+        assert(got.map(\.text) == ["row 1", "row 2", "row 4"], "\(got.map(\.text))")
+        assert(got[0].recorded?.count == 1 && got[1].recorded == nil && got[1].files?.count == 1 && !got[1].isVoice && got[1].buttons.isEmpty)
+        let found = await HistoryDecoder(try! JSONSerialization.data(withJSONObject: ["matches": list])).searchHistory("row")
+        assert(found?.count == 3)
+        // An answer that isn't a list is still no answer, not an empty thread.
+        for wrong in [#"{"error":"busy"}"#, "<html>"] {
+            let page = await HistoryDecoder(Data(wrong.utf8)).history(background: false, limit: 50, since: nil)
+            assert(page == nil)
+        }
+        // A live frame, the same.
+        let live = Sink()
+        HistoryDecoder(Data()).echo(Data(#"{"type":"message","id":"m1","text":"noted","ts":"2026-01-01T12:00:00Z","recorded":[{"kind":"memory"}],"files":[{"id":"f1","name":"a.pdf","kind":"file"}]}"#.utf8), live)
+        assert(live.got.count == 1 && live.got[0].text == "noted" && live.got[0].recorded == nil && live.got[0].files?.count == 1)
+        // The saved thread: a row with a card this build can't read keeps its words, its time and that it's unsent.
+        let kept = Message(from: .me, text: "kept", date: Date(timeIntervalSince1970: 1_800_000_000.123), pending: true, serverID: "k",
+                           recorded: [RecordedCard(kind: "memory", id: "n1", title: "Gate code", detail: nil, body: nil, action: nil)])
+        var saved = try! JSONSerialization.jsonObject(with: JSONEncoder().encode([kept, kept, kept])) as! [[String: Any]]
+        saved[0]["recorded"] = [["kind": "memory"]]
+        saved[0]["buttons"] = [["data": "no label"]]
+        saved[0]["held"] = "until noon"
+        saved[0]["used"] = 3
+        saved[1]["from"] = "someone"
+        let thread: [Message?] = RowByRow.list(try! JSONSerialization.data(withJSONObject: saved))!
+        var bare = kept
+        bare.recorded = nil
+        assert(thread == [bare, nil, kept], "\(thread)")
+        // Both cursors say their zone: without one the Mac reads them as its own time.
+        let asks = HistoryDecoder(Data("[]".utf8)), at = Date(timeIntervalSince1970: 1_800_000_000.5)
+        _ = await asks.history(background: false, limit: 500, since: at)
+        assert(asks.query == [URLQueryItem(name: "since", value: "2027-01-15T08:00:00.500Z")], "\(asks.query)")
+        _ = await asks.olderHistory(than: at)
+        assert(asks.query.first == URLQueryItem(name: "before", value: "2027-01-15T08:00:00Z"), "\(asks.query)")
+    }
+
+    /// The top of the thread: the page before it, once each and in order, without moving the sync point.
+    @MainActor static func scrolledUp() async {
+        let backend = FakeBackend()
+        let store = Store(backend)
+        let key = "voice-delivery-check-" + UUID().uuidString
+        defer { UserDefaults.standard.removeObject(forKey: key) }
+        backend.desktopSync = DesktopSync(key: key)
+        func tapped(_ source: String, _ op: String) {
+            _ = backend.desktopSync!.receive(Data(#"{"type":"button_tapped","id":"\#(source)","op":"\#(op)","data":"ok","label":"OK","ts":"2027-01-15T08:00:02Z"}"#.utf8))
+        }
+        tapped("r2", "tap-2")
+        tapped("long-gone", "tap-0")
+        tapped("long-gone", "tap-1")
+        func loose(_ op: String) -> Message { Message(from: .me, text: "OK", date: .distantPast, serverID: op) }
+        // The labels an older build left above the first message go; the same further down, and one tapped here, stay.
+        var here = loose("tap-0")
+        here.tap = "ok"
+        store.messages = [loose("tap-0"), loose("tap-1")] + rows(5...5) + [loose("tap-1")]
+        store.dropLooseTaps()
+        assert(store.messages.map(\.wireID) == ["r5", "tap-1"])
+        store.messages = [here] + rows(5...5)
+        store.dropLooseTaps()
+        assert(store.messages.count == 2)
+        // The thread starts at row 5, stamped as it came in live, a little after history has it.
+        store.messages = rows(5...8)
+        store.messages[0].date += 0.4
+        store.syncCursor = rows(8...8)[0].date
+        // Row 4 shares row 5's time (two bubbles of one reply), and row 2 still has the button that was used.
+        var page = rows(1...6)
+        page[1].buttons = [ActionButton(label: "OK", data: "ok")]
+        page[3].date = page[4].date
+        backend.older = page
+        let went = await store.loadOlder()
+        assert(went == true && backend.olderThan! > rows(5...5)[0].date.addingTimeInterval(0.4))
+        assert(store.messages.map(\.wireID) == ["r1", "r2", "tap-2", "r3", "r4", "r5", "r6", "r7", "r8"], "\(store.messages.map(\.wireID))")
+        assert(store.messages[1].buttons.isEmpty && store.syncCursor == rows(8...8)[0].date)
+        // Nothing further back, a Mac that answers with its newest page instead, and no answer: nothing goes in. Only the last is worth asking again.
+        for page in [[], rows(3...9), nil] as [[Message]?] {
+            backend.older = page
+            let went = await store.loadOlder()
+            assert((page == nil ? went == nil : went == false) && store.messages.count == 9)
+        }
     }
 }
 SWIFT

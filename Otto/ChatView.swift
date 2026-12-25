@@ -84,6 +84,9 @@ struct ChatView: View {
     /// go (`trim`). A message rather than a count from the end: what lands joins the window without a state change
     /// (one made in the update that inserts a row took the row's insertion animation) and without sliding it.
     @State private var windowTop: Message.ID?
+    /// The next ask for an older page that didn't come (`pageUp`), and how many haven't in a row.
+    @State private var olderAgain: Task<Void, Never>?
+    @State private var olderMisses = 0
     private func windowStart(_ messages: [Message]) -> Int {
         windowTop.flatMap { id in messages.firstIndex { $0.id == id } } ?? max(0, messages.count - Self.page)
     }
@@ -130,8 +133,13 @@ struct ChatView: View {
     private var showingResults: Bool { ui.searching && !searchWords.isEmpty }
     private var hits: [Message] {
         let words = searchWords
-        let here = ((older ?? []) + store.messages).filter { $0.patch == nil && ThreadSearch.matches($0.words, words) }
+        let here = (above + store.messages).filter { $0.patch == nil && ThreadSearch.matches($0.words, words) }
         return ThreadSearch.merged(here, mac?.rows ?? [])
+    }
+    /// `older`, less what the thread has taken in since (a page read at its top): a row twice would show twice.
+    private var above: [Message] {
+        let oldest = store.messages.first?.date ?? .distantFuture
+        return (older ?? []).filter { $0.date < oldest }
     }
     /// The Mac's answer to the words in the field now; nil while it's still looking.
     private var mac: (words: String, rows: [Message]?)? { found?.words == searchWords ? found : nil }
@@ -161,15 +169,15 @@ struct ChatView: View {
             guard !Task.isCancelled else { return }
             guard let rows else { olderFailed = true; return }
             olderCapped = rows.count >= Self.searchReach
-            let oldest = store.messages.first?.date ?? .distantFuture
-            older = rows.filter { $0.patch == nil && $0.date < oldest }
+            older = rows.filter { $0.patch == nil }
         }
     }
     /// A tapped result, in the thread. One from the server's history goes in first, with everything
     /// after it so the thread stays whole, and the ten before it, for context and so it can sit mid-screen.
     /// One from further back than that opens by itself, over the results: the thread would have a hole under it.
     private func show(_ m: Message) {
-        if let older, let i = older.firstIndex(where: { $0.id == m.id }) {
+        let older = above
+        if let i = older.firstIndex(where: { $0.id == m.id }) {
             store.messages.insert(contentsOf: older[max(0, i - 10)...], at: 0)
         } else if !store.messages.contains(where: { $0.id == m.id }) { olderHit = m; return }
         closeSearch(animated: false)
@@ -228,7 +236,7 @@ struct ChatView: View {
             if showingResults {
                 SearchResults(hits: hits, query: searchWords, loading: mac == nil || (older == nil && !olderFailed),
                               failed: olderFailed && mac?.rows == nil,
-                              reach: olderCapped && mac?.rows == nil ? (older?.count ?? 0) + store.messages.count : nil,
+                              reach: olderCapped && mac?.rows == nil ? above.count + store.messages.count : nil,
                               full: (mac?.rows?.count ?? 0) >= ThreadSearch.most,
                               bottomInset: ui.bottomInset,
                               who: { $0.from == .otto ? "Otto" : "You" },
@@ -506,10 +514,7 @@ struct ChatView: View {
         .onAppear {
             // And now and then while following, once a follow has landed, so a long session stays a page or so.
             scroller.onRest = { trim(over: 20) }
-            scroller.onNearTop = {
-                let start = windowStart(store.messages)
-                if start > 0 { windowTop = store.messages[max(0, start - Self.page)].id }
-            }
+            scroller.onNearTop = pageUp
             scroller.onPullDown = openSearch
             scroller.onLanded = { id in if let m = UUID(uuidString: id), m == lightUp { lightUp = nil; flash(m) } }
         }
@@ -545,6 +550,30 @@ struct ChatView: View {
         todosOpen = false
         // Otto's newest message is the end of the thread: there, pinned, and lit up.
         if m.id == store.messages.last?.id { scroller.endTapped(); flash(m.id) } else { jump(to: m.id) }
+    }
+
+    /// Near the top of what's laid out: another page goes in above it, from the Mac once the phone holds no more.
+    private func pageUp() {
+        olderAgain?.cancel()
+        let start = windowStart(store.messages)
+        if start > 0 { windowTop = store.messages[max(0, start - Self.page)].id; return }
+        Task {
+            guard let went = await store.loadOlder() else {
+                // No answer: asked for again after 2, 5 and then every 15 seconds, while the reader is still up here.
+                let wait = [2, 5, 15][min(olderMisses, 2)]
+                olderMisses += 1
+                olderAgain?.cancel()
+                olderAgain = Task {
+                    try? await Task.sleep(for: .seconds(wait))
+                    if !Task.isCancelled { scroller.nearTopAgain() }
+                }
+                return
+            }
+            olderMisses = 0
+            guard went else { return }
+            if scroller.pinned { scroller.trimming = true }   // back at the end by now: it stays where it is on screen
+            windowTop = store.messages[max(0, windowStart(store.messages) - Self.page)].id
+        }
     }
 
     /// Drops the laid-out rows above the newest page once there are more than `over` extra. Only while pinned: the

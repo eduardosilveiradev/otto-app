@@ -534,11 +534,18 @@ final class OttoStore {
         file = dir.appending(path: "chat-\(backend.name.lowercased().replacing(" ", with: "-")).json")
         if let data = try? Data(contentsOf: file) {
             // A code or a sign-in link never outlives the launch it came in: a live one comes back from the server on connect.
-            if let saved = try? JSONDecoder().decode([Message].self, from: data) {
-                messages = PipLeftovers.clean(saved, from: data, file: file, name: backend.name).map(\.kept)
+            let whole = try? JSONDecoder().decode([Message].self, from: data)
+            var saved = whole ?? []
+            if whole == nil {
+                // Unreadable (a bad row, a schema it doesn't know): kept aside, and the rows that do read carry on.
+                try? FileManager.default.copyItem(at: file, to: file.appendingPathExtension("unreadable-\(Int(Date().timeIntervalSince1970))"))
+                let rows: [Message?] = RowByRow.list(data) ?? []
+                saved = rows.compactMap { $0 }
+                // The sync point was the whole thread's: with rows gone from it, the newest are asked for again.
+                if rows.isEmpty || saved.count < rows.count { UserDefaults.standard.removeObject(forKey: "otto.syncedThrough") }
             }
-            // Unreadable (a bad row, a schema it doesn't know): kept aside, not overwritten by the next save.
-            else { try? FileManager.default.moveItem(at: file, to: file.appendingPathExtension("unreadable-\(Int(Date().timeIntervalSince1970))")) }
+            messages = PipLeftovers.clean(saved, from: data, file: file, name: backend.name).map(\.kept)
+            if whole == nil { saveNow() }
         }
         _ = KeyboardCode.current()   // removes a lapsed code nobody read
         if let list = (backend as? LiveBackend)?.keptJobs() { jobs.restore(list) }   // their cards draw with the thread, not after it
@@ -642,11 +649,13 @@ final class OttoStore {
             // Counted, not sampled: the drop usually lasts under a second and a 1s tick misses it.
             if backend.connections != seen {
                 seen = backend.connections
-                if animated { Task { await catchUp(notify: !foreground) } }
+                catchUpDue = .now; catchUpMisses = 0
                 Task { await resendPending() }
                 Task { await syncApprovals() }   // the connect brings the pending ones; this also drops the ones settled meanwhile
                 Task { await reportHealth("connect") }
             }
+            // Not before the launch's own is over: a message can fall between its answer and the connect, so this one still runs.
+            if live, animated, let due = catchUpDue, due <= .now { catchUpDue = nil; Task { await catchUp(notify: !foreground) } }
             expireVoiceWaits()
             dropDeadLinks()
             markUndelivered()
@@ -742,6 +751,7 @@ final class OttoStore {
         if ProcessInfo.processInfo.arguments.contains("-perfConnect") { Task { await perfConnect() } }
         #endif
         Task { await tick() }
+        dropLooseTaps()
         reconcileDesktop()
         if let sync = backend.desktopSync {
             // No saveNow: that encoded the whole thread on the main thread, once per replayed frame. The change
@@ -1183,47 +1193,14 @@ final class OttoStore {
         }
         seedPins()
         #endif
-        // Anything the server has that's newer than what's saved here, e.g. replies
-        // that landed while the app was closed.
-        // The mock's canned thread is only a seed for an empty chat.
-        await catchUp(notify: false)
-        animated = true
-        #if PERFDEMO
-        if ProcessInfo.processInfo.arguments.contains("-perfDemo") { Task { await perfDemo() } }
-        #endif
-        Task { await resendPending() }
-        sendShared()
-        ShareOutbox.observe(ShareOutbox.ping) { [weak self] in MainActor.assumeIsolated { self?.sendShared() } }
-        brief = await backend.brief()
-        Task { await checkForUpdate() }
-        Task {
-            // Each step is proof Otto is still at it, so it also restarts the timeout.
-            for await (text, short) in backend.statuses {
-                ottoTyping = true
-                ottoStatus = text
-                ottoShort = short
-                reconcileVoiceDelivery()
-                armTypingTimeout()
-            }
-        }
+        // These never touch the thread, so they don't wait for it. The readers under the catch-up do: they look a message up
+        // by its id, and an edit or a tapback taken in before its message would be lost.
         Task { for await items in backend.openTodoLists { openTodos = items } }
         Task { for await list in backend.jobLists { jobs.set(list) } }
         Task { for await list in backend.helperLists { showHelpers(list) } }
         Task { for await list in backend.pinLists { showPins(list) } }
         Task { for await r in backend.ringPhones { showRing(r) } }
         Task { for await tile in backend.browserTiles { browser = tile.map { LiveBrowser(tile: $0, shot: $0.image.flatMap(UIImage.init(data:))) } } }
-        Task {
-            for await items in backend.todoLists {
-                if !items.isEmpty { ottoTyping = true; reconcileVoiceDelivery(); armTypingTimeout() }
-                ottoTodos = items
-            }
-        }
-        Task {
-            // The server's word on the dots. Once it has spoken, the guesses below (a reply
-            // or a tapback ends them) stop: Otto often answers and then keeps working.
-            for await on in backend.typing { heardTyping(on) }
-        }
-        Task { for await on in backend.composing { heardComposing(on) } }
         Task {
             for await u in backend.approvalUpdates {
                 switch u {
@@ -1253,6 +1230,41 @@ final class OttoStore {
                 }
             }
         }
+        // Anything the server has that's newer than what's saved here, e.g. replies
+        // that landed while the app was closed.
+        // The mock's canned thread is only a seed for an empty chat.
+        await catchUp(notify: false)
+        animated = true
+        #if PERFDEMO
+        if ProcessInfo.processInfo.arguments.contains("-perfDemo") { Task { await perfDemo() } }
+        #endif
+        Task { await resendPending() }
+        sendShared()
+        ShareOutbox.observe(ShareOutbox.ping) { [weak self] in MainActor.assumeIsolated { self?.sendShared() } }
+        Task { await refreshBrief() }
+        Task { await checkForUpdate() }
+        Task {
+            // Each step is proof Otto is still at it, so it also restarts the timeout.
+            for await (text, short) in backend.statuses {
+                ottoTyping = true
+                ottoStatus = text
+                ottoShort = short
+                reconcileVoiceDelivery()
+                armTypingTimeout()
+            }
+        }
+        Task {
+            for await items in backend.todoLists {
+                if !items.isEmpty { ottoTyping = true; reconcileVoiceDelivery(); armTypingTimeout() }
+                ottoTodos = items
+            }
+        }
+        Task {
+            // The server's word on the dots. Once it has spoken, the guesses below (a reply
+            // or a tapback ends them) stop: Otto often answers and then keeps working.
+            for await on in backend.typing { heardTyping(on) }
+        }
+        Task { for await on in backend.composing { heardComposing(on) } }
         Task {
             for await ids in backend.reads {
                 for id in ids {
@@ -1567,17 +1579,26 @@ final class OttoStore {
 
     private func catchUp(notify: Bool, background: Bool = false) async {
         guard !(backend is MockBackend) else { return }
-        var all = await backend.history(background: background, limit: 50, since: nil) ?? []
+        // An empty thread (a new phone) has no last sync to reach back to: it takes the newest 500 at once.
+        let empty = messages.isEmpty
+        guard var all = await backend.history(background: background, limit: empty ? 500 : 50, since: nil) else { return owe() }
+        var whole = true
         // Continuous with the last sync only if the page reaches back to it. If even the oldest of the 50
         // is newer, more came in than the page holds (a long time offline): go further back. Anything
         // local in the page (a message just sent) says nothing about what's missing before it.
         let synced = syncCursor ?? UserDefaults.standard.object(forKey: "otto.syncedThrough") as? Date ?? .distantPast
-        if let oldest = all.first(where: { $0.patch == nil }), oldest.date > synced, !messages.isEmpty {
+        if let oldest = all.first(where: { $0.patch == nil }), oldest.date > synced, !empty {
             // Everything since the last sync, as far back as the server's history goes; the first sync ever takes 500.
-            all = await backend.history(background: background, limit: 500, since: synced == .distantPast ? nil : synced) ?? []
+            let more = await backend.history(background: background, limit: 500, since: synced == .distantPast ? nil : synced)
+            all = more ?? all
+            whole = more != nil
         }
-        // Stored with the save that writes these messages (see write), never ahead of them.
-        if let newest = all.map(\.date).max() { syncCursor = max(newest, synced); save() }
+        // Stored with the save that writes these messages (see write), never ahead of them. And never past a hole: when only
+        // the page came it still goes in, but the next read starts from before what's missing.
+        if whole {
+            catchUpMisses = 0
+            if let newest = all.map(\.date).max() { syncCursor = max(newest, synced); save() }
+        } else { owe() }
         let lastOtto = messages.last(where: { $0.from == .otto })?.date ?? .distantPast
         let index = Dictionary(messages.indices.map { (messages[$0].wireID, $0) }, uniquingKeysWith: { a, _ in a })
         var fresh: [Message] = []
@@ -1642,8 +1663,37 @@ final class OttoStore {
             messages.insert(m, at: max(byDate, below))
         }
         reconcileDesktop()
-        if notify { for m in fresh where m.from == .otto && m.quiet != true && backend.desktopSync?.snapshot.read.contains(m.wireID) != true { Notifier.shared.post(m) } }
+        // A new phone's first messages aren't news.
+        if notify, synced > .distantPast { for m in fresh where m.from == .otto && m.quiet != true && backend.desktopSync?.snapshot.read.contains(m.wireID) != true { Notifier.shared.post(m) } }
     }
+
+    /// When the tick next catches up, while the socket is up: a connect asks for it at once, and a read that didn't come
+    /// back is asked for again after 2, 5 and then every 15 seconds. The Mac doesn't resend what a dead socket missed.
+    @ObservationIgnored private var catchUpDue: Date?
+    @ObservationIgnored private var catchUpMisses = 0
+    private func owe() {
+        catchUpDue = .now.addingTimeInterval([2, 5, 15][min(catchUpMisses, 2)])
+        catchUpMisses += 1
+    }
+
+    /// The reader is at the top of what the phone holds: the page before it, from the Mac. False when nothing went in, nil
+    /// when no answer came.
+    func loadOlder() async -> Bool? {
+        guard !(backend is MockBackend), !loadingOlder, let oldest = messages.first?.date else { return false }
+        loadingOlder = true
+        defer { loadingOlder = false }
+        // From just past the oldest one here: a reply's bubbles share one time, and one that came in live is stamped later
+        // than history has it. What's here already is left out by its id.
+        guard let page = await backend.olderHistory(than: oldest.addingTimeInterval(1)) else { return nil }
+        guard let first = messages.first?.date else { return false }
+        let here = Set(messages.map(\.wireID))
+        let older = page.filter { !here.contains($0.wireID) && ($0.serverID == nil ? $0.date < first : $0.date <= first) }
+        guard !older.isEmpty else { return false }
+        messages.insert(contentsOf: older, at: 0)
+        reconcileDesktop()   // a button used long ago isn't offered again
+        return true
+    }
+    @ObservationIgnored private var loadingOlder = false
 
     func send(_ text: String, shared: Bool = false, id: UUID = UUID()) {
         // What the dots hold came before this: it lands first, out of the dots, and the loop moves on.
@@ -1902,6 +1952,15 @@ final class OttoStore {
         guard let state = backend.desktopSync?.snapshot else { return }
         state.apply(to: &messages)
         Notifier.clear(state.notificationIDs(in: messages))
+    }
+
+    /// A phone paired late used to show every tap the Mac replayed as a bubble of yours: a pile of button labels above its
+    /// first message, saved with the thread. Only that pile goes; one further down has its conversation around it.
+    private func dropLooseTaps() {
+        guard let taps = backend.desktopSync?.snapshot.taps, !taps.isEmpty else { return }
+        let here = Set(messages.map(\.wireID))
+        let pile = messages.prefix { m in m.tap == nil && taps[m.wireID].map { !here.contains($0.id) } == true }.count
+        if pile > 0 { messages.removeFirst(pile) }
     }
 
     /// `card`: the recorded card whose action this is.
