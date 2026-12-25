@@ -32,6 +32,26 @@ struct PageQuestion: Equatable, Identifiable {
     var picked: Int? = nil
 }
 
+/// The page's question as it's on screen. The server says it again with each frame until it's answered, so one that crossed
+/// the answer on its way isn't shown twice. Until an answer is known to have gone, the page waits for one.
+struct PageAsk: Equatable {
+    private(set) var now: PageQuestion?
+    private var answered: Int?
+
+    mutating func hear(_ q: PageQuestion?) {
+        if q == nil { answered = nil }
+        now = q?.id == answered ? nil : q
+    }
+    mutating func answer(_ q: PageQuestion) { answered = q.id; now = nil }
+    /// The answer didn't go: the question is still there.
+    mutating func unsent(_ q: PageQuestion) {
+        guard now == nil, answered == q.id else { return }
+        answered = nil; now = q
+    }
+    /// Another connection: what was answered on the last one may never have arrived. Asked again, it's still open.
+    mutating func connected() { answered = nil }
+}
+
 /// A login or a code Otto needs for the page. It never sees what goes in: the server types it straight into the page.
 struct LoginForm: Equatable, Identifiable {
     struct Field: Equatable, Identifiable {
@@ -199,7 +219,8 @@ enum PageMath {
     private(set) var handing = false
     /// When control ends unless you do something: only near the end, or while the page is off the screen.
     private(set) var ends: Date?
-    private(set) var question: PageQuestion?
+    var question: PageQuestion? { ask.now }
+    private var ask = PageAsk()
     private(set) var form: LoginForm?
     /// The form's answer went out, and the server hasn't said it has it.
     private(set) var answering = false
@@ -217,8 +238,6 @@ enum PageMath {
     @ObservationIgnored private let said: (Int?) -> Void
     /// What this connection was last told we look at.
     @ObservationIgnored private var looking: String?
-    /// The question you've just answered, which can come once more in a frame that crossed the answer.
-    @ObservationIgnored private var answered: Int?
     /// What was there before this connection and hasn't come on it.
     @ObservationIgnored private var unheard = (page: false, control: false, form: false)
     @ObservationIgnored private var timers: [String: Task<Void, Never>] = [:]
@@ -234,7 +253,7 @@ enum PageMath {
     func hear(_ e: OwnBrowserEvent) async {
         switch e {
         case .connected:
-            offline = false; looking = nil
+            offline = false; looking = nil; ask.connected()
             unheard = (page != nil, hold == .on, form != nil)
             if hold == .asking { hold = .none; say("The connection dropped. Try again.") }
             // The page's own frame can come a moment after the rest.
@@ -259,8 +278,7 @@ enum PageMath {
             if hold != .on { hold = .on; note = nil; announce("You’re in control") }
             handing = false
             self.ends = ends
-            if q == nil { answered = nil }
-            question = q?.id == answered ? nil : q
+            ask.hear(q)
         case .ended(let why, let seconds):
             if let seconds {
                 if seconds > 0 { said(seconds) }
@@ -289,7 +307,7 @@ enum PageMath {
         if hold == .asking { hold = .none }
         look()
     }
-    private func release() { hold = .none; handing = false; ends = nil; question = nil; answered = nil }
+    private func release() { hold = .none; handing = false; ends = nil; ask = PageAsk() }
     private func drop(form words: String?) {
         form = nil; answering = false
         if let words { say(form: words) }
@@ -322,17 +340,20 @@ enum PageMath {
 
     func answer(_ q: PageQuestion, yes: Bool, text: String? = nil, pick: Int? = nil) {
         guard question?.id == q.id else { return }
-        answered = q.id; question = nil
+        ask.answer(q)
         var f: [String: Any] = ["do": "answer", "id": q.id, "yes": yes]
         if let text { f["text"] = text }
         if let pick { f["pick"] = pick }
-        act(f)
+        // Back up once the first one has gone from the screen: until it's answered, the page takes nothing else.
+        if !act(f) { after(1, "question") { $0.ask.unsent(q) } }
     }
 
-    private func act(_ what: [String: Any]) {
-        guard hold == .on, !handing else { return }
+    /// False when it didn't go.
+    @discardableResult private func act(_ what: [String: Any]) -> Bool {
+        guard hold == .on, !handing else { return false }
         // Not sent again later: by then the page may be another.
-        if !send(what.merging(["type": "browser.input"]) { a, _ in a }) { say("You’re offline, so that didn’t reach the page.") }
+        guard send(what.merging(["type": "browser.input"]) { a, _ in a }) else { say("You’re offline, so that didn’t reach the page."); return false }
+        return true
     }
 
     /// True once it's on its way: from then on the phone has no copy of it.
@@ -391,7 +412,7 @@ enum PageMath {
             shot = picture
             if k == "taking" { hold = .asking } else if ["control", "warning", "ask"].contains(k) { hold = .on }
             if k == "warning" { ends = .now.addingTimeInterval(48) }
-            if k == "ask" { question = PageQuestion(id: 1, kind: .choice, text: "Visit", options: ["Morning, 8 to 12", "Afternoon, 12 to 5", "Evening, 5 to 8"], picked: 0) }
+            if k == "ask" { ask.hear(PageQuestion(id: 1, kind: .choice, text: "Visit", options: ["Morning, 8 to 12", "Afternoon, 12 to 5", "Evening, 5 to 8"], picked: 0)) }
             full = args.contains("-ownBrowserOpen")
         }
         if let k = kind("-loginForm") {
