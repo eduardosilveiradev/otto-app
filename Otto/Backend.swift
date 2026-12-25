@@ -40,15 +40,16 @@ enum BrowserInput: Equatable {
     }
 }
 
-/// A "browser" frame: the whole tile to show now, or `done` when it goes away.
+/// A "browser" frame: the whole tile to show now, or `done` when it goes away. One of Otto's own browser isn't this tile's
+/// (OwnBrowserEvent).
 enum BrowserFrame: Equatable {
     case show(BrowserTile)
     case done
 
     /// Nil when the data isn't a browser frame. A picture that won't decode leaves the caption alone.
     init?(json data: Data) {
-        struct F: Decodable { let type: String; let done: Bool?; let image: String?; let caption: String?; let url: String?; let ts: Double?; let control: Bool?; let held: Bool? }
-        guard let f = try? JSONDecoder().decode(F.self, from: data), f.type == "browser" else { return nil }
+        struct F: Decodable { let type: String; let source: String?; let done: Bool?; let image: String?; let caption: String?; let url: String?; let ts: Double?; let control: Bool?; let held: Bool? }
+        guard let f = try? JSONDecoder().decode(F.self, from: data), f.type == "browser", f.source != "server" else { return nil }
         if f.done == true { self = .done; return }
         guard let caption = f.caption else { return nil }
         // "data:image/jpeg;base64,<data>"
@@ -361,6 +362,11 @@ protocol OttoBackend: AnyObject {
     var openTodoLists: AsyncStream<[TodoItem]> { get }
     /// What Otto is doing in Chrome, whole each time; nil when the tile goes away.
     var browserTiles: AsyncStream<BrowserTile?> { get }
+    /// Otto's own browser (OwnBrowser.swift): its page, who has control of it, and the logins and codes it needs.
+    var ownBrowser: AsyncStream<OwnBrowserEvent> { get }
+    /// A "browser.…" frame for it, now or never: false when there's no connection. Never kept, sent again or logged, since
+    /// what you type is in some of them.
+    func tell(browser frame: [String: Any]) -> Bool
     /// wireIDs of your messages Otto has just taken in.
     var reads: AsyncStream<[String]> { get }
     var desktopSync: DesktopSync? { get }
@@ -500,6 +506,8 @@ extension OttoBackend {
     var notifies: AsyncStream<(String, String)> { AsyncStream { _ in } }
     var openTodoLists: AsyncStream<[TodoItem]> { AsyncStream { _ in } }
     var browserTiles: AsyncStream<BrowserTile?> { AsyncStream { _ in } }
+    var ownBrowser: AsyncStream<OwnBrowserEvent> { AsyncStream { _ in } }
+    func tell(browser frame: [String: Any]) -> Bool { !isLive }
     func olderHistory(than date: Date) async -> [Message]? { nil }
     func searchHistory(_ words: String) async -> [Message]? { nil }
     func release() async -> Release? { nil }

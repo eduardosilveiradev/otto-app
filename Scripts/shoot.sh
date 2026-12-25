@@ -217,6 +217,18 @@ shot chat browser-tile-idle 6 "Tile still up after the reply ended (done comes 2
 shot media browser-full 6 "Browser tile tapped: the page full screen" $B -demoThread -thinking -browserTile -browserOpen
 shot media browser-take-over 6 "A page the Mac will hand over: Take over, behind Face ID" $B -demoThread -thinking -browserTile control -browserOpen
 shot media browser-holding 6 "The page in your hands: taps go to it, with typing, keys and Hand back" $B -demoThread -thinking -browserTile control -browserOpen -browserHold
+# Otto's own browser (OwnBrowser.swift): its card, the page full screen, and the form for a login or a code.
+shot chat own-browser 6 "Otto's own browser: the card with the address, who has the page, the live picture, Open and Take control" $B -demoThread -ownBrowser working
+shot chat own-browser-idle 6 "The same with nobody using it" $B -demoThread -ownBrowser idle
+shot chat own-browser-control 6 "The card while you have control: Open and Hand back" $B -demoThread -ownBrowser warning
+shot chat own-browser-elsewhere 6 "Your other device has control: only Open" $B -demoThread -ownBrowser other
+shot chat login-form 6 "Otto needs a login: the site's real address, the fields, and that Otto doesn't see it" $B -demoThread -loginForm login
+shot chat login-code 6 "Otto needs a code" $B -demoThread -loginForm code
+shot media own-browser-watch 6 "The page full screen, one big Take control" $B -demoThread -ownBrowser working -ownBrowserOpen
+shot media own-browser-taking 6 "Taking control: the page blurred until it's yours" $B -demoThread -ownBrowser taking -ownBrowserOpen
+shot media own-browser-yours 6 "You're in control: keyboard, back, paste and Hand back" $B -demoThread -ownBrowser control -ownBrowserOpen
+shot media own-browser-warning 6 "Control is about to end: the time left and Still here" $B -demoThread -ownBrowser warning -ownBrowserOpen
+shot media own-browser-choice 7 "A drop-down of the page, as a list" $B -demoThread -ownBrowser ask -ownBrowserOpen
 shot chat voice-speed 6 "A voice reply paused part-way: the speed button (1x, 1.5x, 2x) beside its length" $B -demoThread -voicePaused
 shot chat draft-unnamed 6 "A draft the Mac sent without saying who it goes to: the card says so above Send" $B -demoThread -draftBare
 shot chat offline 9 "Server unreachable: Otto asleep, reconnecting" $B -demoThread -offline

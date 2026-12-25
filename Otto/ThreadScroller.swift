@@ -17,6 +17,9 @@ import SwiftUI
     private(set) var farFromEnd = false
     /// The row `watch` names is on screen (the newest of Otto's, for the read receipt).
     private(set) var watchedVisible = false
+    /// The card of Otto's own browser is on screen: only then does the server make pictures of the page (OwnBrowser.swift).
+    private(set) var browserCardVisible = false
+    static let browserCard = "own-browser"
 
     @ObservationIgnored let view = ThreadScrollView()
     /// The thread pulled left to show when each message was sent (TimeReveal). Sideways only: never moves the scroll.
@@ -274,11 +277,12 @@ import SwiftUI
         if aimsAtRow, link != nil, let t = target, let g = goal(t) { left = g - view.contentOffset.y }
         // A jump waiting for its row (not before the thread has a height: its goal would be clamped to the top).
         if case .row(let t) = target, t == id, old == nil, contentHeight > 0 { follow(.row(id)) }
-        if id == watch { updateVisibility() }
+        if id == watch || id == Self.browserCard { updateVisibility() }
     }
 
     func rowGone(_ id: String) {
         rows[id] = nil
+        if id == Self.browserCard { updateVisibility() }
         if anchor?.id == id { anchor = nil; pickAnchor() }
     }
 
@@ -495,10 +499,11 @@ import SwiftUI
     }
 
     private func updateVisibility() {
-        guard let watch, let r = rows[watch] else { if watchedVisible { watchedVisible = false }; return }
         let top = view.contentOffset.y + view.contentInset.top, bottom = view.contentOffset.y + view.bounds.height - cover
-        let on = r.maxY > top && r.minY < bottom
+        func shows(_ id: String?) -> Bool { id.flatMap { rows[$0] }.map { $0.maxY > top && $0.minY < bottom } ?? false }
+        let on = shows(watch), card = shows(Self.browserCard)
         if watchedVisible != on { watchedVisible = on }
+        if browserCardVisible != card { browserCardVisible = card }
     }
 
     // MARK: Touches
