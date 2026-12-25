@@ -1,5 +1,6 @@
 #!/bin/bash
-# Run the real delivery/reconcile methods and wire decoder without an iOS test host.
+# Run the real delivery/reconcile methods and wire decoder without an iOS test host. And the write of the thread's file,
+# with what is never in it: a sign-in link.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 T=$(mktemp -d)
@@ -24,7 +25,7 @@ struct OTPCode: Codable, Hashable { var code = "" }
 struct CallRecord: Codable, Hashable {}
 enum KeyboardCode { nonisolated(unsafe) static var cleared: [String] = []; static func clear(_ code: String) { cleared.append(code) } }
 struct Card: Codable, Hashable { var actions: [ActionButton]? }
-enum ImageStore { static func data(_ id: UUID) -> Data? { nil } }
+enum ImageStore { static func data(_ id: UUID) -> Data? { nil }; static func save(_ data: Data, for id: UUID) -> Bool { true } }
 enum VoiceStore { static var audio: Data? = Data([1]); static func data(_ id: UUID) -> Data? { audio } }
 enum Notifier {
     static let shared = NotifierStub()
@@ -58,7 +59,9 @@ struct NotifierStub { func post(_ message: Message) {} }
 ''', pathlib.Path('Otto/DesktopSync.swift').read_text(), '''
 @MainActor final class Store {
     let backend: FakeBackend
-    var messages: [Message] = []
+    /// Each change is a save of the whole thread.
+    var changes = 0
+    var messages: [Message] = [] { didSet { changes += 1 } }
     var foreground = true
     var ottoTyping = false
     var ottoStatus: String?
@@ -84,6 +87,16 @@ if 'func reconcileVoiceDelivery()' in store:
     parts.append(method(store, 'reconcileVoiceDelivery'))
 else:
     parts.append('func reconcileVoiceDelivery() {}')
+# The thread's file: the write itself, and what is taken off each message of one read back.
+for pattern in [r'let disk = ', r'var committed = ']:
+    parts.append(re.search(r'^    nonisolated.*' + pattern + r'.*$', store, re.M).group(0))
+start = store.index('    nonisolated private static func write(')
+parts.append(store[start:store.index('\n    }', start) + len('\n    }')].replace('private static func', 'static func'))
+parts.append('func load(_ saved: [Message]) -> [Message] { saved' + re.search(r'PipLeftovers\.clean\(.*name: backend\.name\)(\.map.*)$', store, re.M).group(1) + ' }')
+# What the tick does to the thread each second, whatever that is.
+each = re.search(r'^            expireVoiceWaits\(\)\n(?:            \w+\(\)\n)*', store, re.M).group(0)
+parts += [method(store, name) for name in re.findall(r'(\w+)\(\)', each) if name != 'markUndelivered']
+parts.append('func eachSecond() {\n' + each + '}')
 # Exercise the exact read-stream handler rather than a reimplementation.
 start = store.index('            for await ids in backend.reads {')
 end = store.index('\n        }', start)
@@ -313,6 +326,59 @@ cat >> "$T/check.swift" <<'SWIFT'
         backend.rows = [Message(from: .otto, text: "Shop: login link", date: t0, serverID: "l1", component: link)]
         await store.catchUp(notify: false)
         assert(store.messages[0].buttons.count == 1)
+        // That button is the link, and it's only ever in memory. Every case is run and named, so one can't hide another.
+        var wrong = 0
+        func check(_ what: String, _ ok: Bool) { if !ok { wrong += 1; print("FAIL \(what)") } }
+        let logIn = ActionButton(label: "log in", data: nil, url: "https://shop.example/in?token=only-once")
+        func signIn(_ id: String, minutes: Double, opens: String = "shop.example") -> Message {
+            let ends = ISO8601DateFormatter().string(from: .now.addingTimeInterval(minutes * 60))
+            return Message(from: .otto, text: "Shop: login link", buttons: [logIn], serverID: id,
+                           component: part(#"{"kind":"login","from":"Shop","opens":"\#(opens)","expiresAt":"\#(ends)"}"#))
+        }
+        // One whose site the server couldn't name has no card, only its words and the button: a link all the same.
+        let good = signIn("good", minutes: 9), past = signIn("past", minutes: -1), bare = signIn("bare", minutes: 9, opens: ""), barePast = signIn("bare past", minutes: -1, opens: "")
+        assert(good.component?.kind != nil && bare.component?.kind == nil)
+        // Any other message keeps its buttons, one that opens a page too.
+        let page = Message(from: .otto, text: "it's out", buttons: [ActionButton(label: "read", data: nil, url: "https://news.example/1")], serverID: "page")
+
+        let file = FileManager.default.temporaryDirectory.appending(path: "thread-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        assert(Store.write([good, bare, page], gen: 1, to: file, cursor: nil))
+        let onDisk = try! Data(contentsOf: file), readBack = try! JSONDecoder().decode([Message].self, from: onDisk)
+        check("saved: the link is not in the thread's file", !String(decoding: onDisk, as: UTF8.self).contains("only-once"))
+        check("saved: the card and every other button are", readBack.map(\.component) == [good.component, bare.component, nil] && readBack[2].buttons.count == 1)
+        check("saved: one an older build wrote down goes as the file is read", store.load([good, bare, page]).map(\.buttons.count) == [0, 0, 1])
+
+        store.messages = [past, barePast, good, page]
+        store.eachSecond()
+        check("ran out: the link goes from memory, with nothing heard from the server", store.messages.map(\.buttons.count) == [0, 0, 1, 1])
+        check("ran out: its card stays", store.messages.map(\.component) == [past, barePast, good, page].map(\.component))
+        let settled = store.changes
+        store.eachSecond()
+        check("ran out: once, not a save of the thread every second", store.changes == settled)
+
+        // Otto's own edit says only the new words; one that comes with buttons brings its own.
+        var said = good
+        said.rewrite(Rewrite(id: "good", text: "that link is no use, ask for another"))
+        check("edited: the link goes with its card", said.component == nil && said.buttons.isEmpty)
+        said = bare
+        said.rewrite(Rewrite(id: "bare", text: "that link is no use, ask for another"))
+        check("edited: and with no card to go with", said.buttons.isEmpty)
+        said = good
+        said.rewrite(Rewrite(id: "good", text: "another link", component: signIn("next", minutes: 5, opens: "other.example").component))
+        check("edited: a card for another link doesn't take over this one's", said.buttons.isEmpty)
+        said = good
+        said.rewrite(Rewrite(id: "good", text: "your link", component: good.component))
+        check("edited: the same card keeps it", said.buttons.count == 1)
+        said = good
+        said.rewrite(Rewrite(id: "good", text: "try this", buttons: [ActionButton(label: "again", data: "again")]))
+        check("edited: buttons that come with the edit are the ones there are", said.buttons.map(\.label) == ["again"])
+        // The same, from history, for a message older than the page.
+        store.messages = [good]
+        backend.rows = [Message(from: .otto, text: "that link is no use, ask for another", serverID: "good", patch: "edit")]
+        await store.catchUp(notify: false)
+        check("edited: while the phone was away, the same", store.messages.count == 1 && store.messages[0].component == nil && store.messages[0].buttons.isEmpty)
+        if wrong > 0 { exit(1) }
         print("voice delivery checks passed")
     }
 }

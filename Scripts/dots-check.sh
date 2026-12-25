@@ -147,6 +147,13 @@ extension Store {
                 await wait(0.2)
                 if s.messages.map(\.buttons.count) != [1, 0] { failed += 1; print("FAIL the link's button comes with the live copy, and one already used doesn't come back: \(s.messages.map(\.buttons.count))") }
             } }
+            g.addTask { await run("a live copy whose card has moved on takes a sign-in link's button with the old one", []) { s in
+                let link = Component(["kind": .string("login"), "from": .string("Shop"), "opens": .string("shop.example"), "expiresAt": .string("2026-01-01T12:10:00Z")])
+                s.messages = [Message(from: .otto, text: "l", buttons: [ActionButton(label: "log in", data: nil, url: "https://shop.example/in")], serverID: "l", component: link)]
+                s.backend.say.yield(Message(from: .otto, text: "l", serverID: "l", component: Component(["kind": .string("done"), "what": .string("Signed in")])))
+                await wait(0.2)
+                if !s.messages[0].buttons.isEmpty { failed += 1; print("FAIL the link's button is still under a card that isn't its own") }
+            } }
             g.addTask { await run("you send while the first is held", ["dots", "a", "b", "no dots"], rest: 2.4) { s in
                 s.heardComposing(true); s.otto("a"); s.otto("b"); s.heardComposing(false)
                 await wait(0.2); s.send("mine")

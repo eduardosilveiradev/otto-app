@@ -505,9 +505,9 @@ final class OttoStore {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         file = dir.appending(path: "chat-\(backend.name.lowercased().replacing(" ", with: "-")).json")
         if let data = try? Data(contentsOf: file) {
-            // A code never outlives the launch it came in: a live one comes back from the server on connect.
+            // A code or a sign-in link never outlives the launch it came in: a live one comes back from the server on connect.
             if let saved = try? JSONDecoder().decode([Message].self, from: data) {
-                messages = PipLeftovers.clean(saved, from: data, file: file, name: backend.name).map { var m = $0; m.otp = nil; return m }
+                messages = PipLeftovers.clean(saved, from: data, file: file, name: backend.name).map(\.kept)
             }
             // Unreadable (a bad row, a schema it doesn't know): kept aside, not overwritten by the next save.
             else { try? FileManager.default.moveItem(at: file, to: file.appendingPathExtension("unreadable-\(Int(Date().timeIntervalSince1970))")) }
@@ -556,9 +556,8 @@ final class OttoStore {
         disk.sync {
             guard gen > committed else { return true }
             // Photos go to their own files; the thread keeps a flag. One whose file can't be written stays inline.
-            // A login code goes nowhere: it's only ever in memory.
             let lean = snapshot.map { m -> Message in
-                var c = m; c.otp = nil
+                var c = m.kept
                 guard let jpeg = m.image, ImageStore.save(jpeg, for: m.id) else { return c }
                 c.image = nil; c.photo = true; return c
             }
@@ -593,6 +592,11 @@ final class OttoStore {
         }
     }
 
+    /// A sign-in link past its time. The server deletes the message then; a phone it can't reach lets go of the link by itself.
+    private func dropDeadLinks() {
+        for i in messages.indices where messages[i].holdsDeadLink { messages[i].buttons = [] }
+    }
+
     /// isLive isn't observable, so re-read it every second.
     private func tick() async {
         var seen = backend.connections
@@ -614,6 +618,7 @@ final class OttoStore {
                 Task { await reportHealth("connect") }
             }
             expireVoiceWaits()
+            dropDeadLinks()
             markUndelivered()
             ApprovalPresenter.shared.sync(self)   // again each second: a sheet that couldn't go up mid-transition goes up now
             // An approval past its time is gone on the Mac too: off the screen, unless it's showing its receipt.
@@ -1300,9 +1305,9 @@ final class OttoStore {
                 // History already brought a code's masked line; the live copy carries the code.
                 if let otp = m.otp, messages[i].otp == nil { messages[i].otp = otp; otpDrawer = messages[i]; offerToKeyboard(otp, sent: m.date) }
                 // The same message again with a component that has moved on (a service that's back): the row changes where it is.
-                if let c = m.component, messages[i].component != c { messages[i].text = m.text; messages[i].component = c }
+                if let c = m.component, messages[i].component != c { messages[i].text = m.text; messages[i].become(c) }
                 // History never has a sign-in link's button: only the live copy does.
-                if case .login? = m.component?.kind, messages[i].buttons.isEmpty { messages[i].buttons = m.buttons }
+                if m.component?.isSignInLink == true, messages[i].buttons.isEmpty { messages[i].buttons = m.buttons }
                 continue
             }
             add(m)

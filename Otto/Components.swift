@@ -74,6 +74,11 @@ struct Component: Codable, Equatable {
     }
     static func == (a: Component, b: Component) -> Bool { a.raw == b.raw }
 
+    /// A sign-in link, and when it stops working. By what it was sent as, not by `kind`: one whose fields can't be read is
+    /// drawn as its words, and its button is a link all the same.
+    var isSignInLink: Bool { raw["kind"] == .string("login") }
+    var linkEnds: Date? { raw.date("expiresAt") }
+
     /// A link somebody else wrote: only a web page.
     static func safe(_ s: String) -> URL? { URL(string: s).flatMap { ["http", "https"].contains($0.scheme?.lowercased()) && $0.host() != nil ? $0 : nil } }
 

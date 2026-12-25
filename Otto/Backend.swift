@@ -179,9 +179,27 @@ extension Message {
     /// Otto rewrote it: its words, and the component and buttons that go with them. One without a component takes it off,
     /// so a code that ran out, or a state that's only words now, never stays drawn as it was.
     mutating func rewrite(_ e: Rewrite) {
-        text = e.text; component = e.component; otp = nil
+        text = e.text; become(e.component); otp = nil
         if let b = e.buttons { buttons = b }
     }
+
+    /// Its component as it is now. A sign-in link's button is the link, so it goes with its card.
+    mutating func become(_ c: Component?) {
+        if component?.isSignInLink == true, c != component { buttons = [] }
+        component = c
+    }
+
+    /// As the thread's file may have it. A login code and a sign-in link are only ever in memory: one that's still good
+    /// comes back from the server on connect.
+    var kept: Message {
+        var m = self
+        m.otp = nil
+        if component?.isSignInLink == true { m.buttons = [] }
+        return m
+    }
+
+    /// It still holds a sign-in link that no longer works.
+    var holdsDeadLink: Bool { !buttons.isEmpty && component?.isSignInLink == true && (component?.linkEnds ?? .distantPast) <= .now }
 
     /// Takes over which cards history says were used. Never the other way: a tap still on its way isn't in history yet.
     mutating func heal(_ theirs: [RecordedCard]?) {
