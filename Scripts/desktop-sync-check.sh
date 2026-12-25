@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run the real sync journal and message models without an app/test host.
+# Run the real sync journal and message models without an app/test host, and what each connect asks the server for.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 T=$(mktemp -d)
@@ -12,6 +12,11 @@ trap 'rm -rf "$T"' EXIT
   sed -n '/^struct RecordedCard/,/^}/p' Otto/Recorded.swift
   sed '/^import/d' Otto/Components.swift
   cat Otto/DesktopSync.swift
+  # The address the connect loop makes, by its own lines: what is really sent, not what a helper would say.
+  echo 'func asked(_ base: URL, _ token: String, _ desktopSync: DesktopSync?) -> [String: String] {'
+  sed -n '/^            var url = URLComponents(url: base.appendingPathComponent("app")/,/^            var req = /p' Otto/LiveBackend.swift | sed '$d'
+  echo '    return Dictionary(uniqueKeysWithValues: (url.queryItems ?? []).map { ($0.name, $0.value ?? "") })'
+  echo '}'
   cat <<'SWIFT'
 struct CallRecord: Codable, Equatable {}
 struct DashTrigger: Codable, Equatable {}
@@ -140,6 +145,63 @@ healed.heal(theirs)
 assert(healed.recorded!.map(\.done) == [nil, "Done"] && healed.buttons.count == 1)
 legacy.heal(theirs)
 assert(legacy.recorded!.map(\.done) == ["Forget it", "Done"])
+// What a connect asks for (`?synced=`): everything until the server has said this pairing has it all, then what came since.
+// Every case is run and named, so one can't hide another.
+do {
+    var wrong = 0
+    func check(_ what: String, _ ok: Bool) { if !ok { wrong += 1; print("FAIL \(what)") } }
+    let mac = URL(string: "http://mac.example:4589")!, own = "desktop-sync-check-" + UUID().uuidString
+    func synced(_ ts: String) -> Data { Data(#"{"type":"synced","ts":\#(ts)}"#.utf8) }
+    func ask(_ sync: DesktopSync, _ token: String = "token-one") -> String? { asked(mac, token, sync)["synced"] }
+    func restarted() -> DesktopSync { DesktopSync(key: own) }
+
+    let phone = restarted()
+    check("the first connect asks for everything, and still for text before its voice", asked(mac, "token-one", phone) == ["voiceLater": "1", "synced": "0"])
+    assert(phone.receive(tap))
+    check("cut off before the server said synced, it asks for everything again", ask(phone) == "0" && ask(restarted()) == "0")
+    phone.receive(synced("1800000000123"))
+    check("from then on it asks for what came since", ask(phone) == "1800000000123")
+    check("after a restart too, with the marks it goes with", ask(restarted()) == "1800000000123" && restarted().snapshot.taps[op] != nil)
+    assert(phone.receive(read))
+    check("a mark that comes later leaves the time as the server said it", ask(restarted()) == "1800000000123" && restarted().snapshot.read.contains(source))
+    phone.receive(synced("1799999999000"))
+    check("always the last time it was told, an earlier one too", ask(restarted()) == "1799999999000")
+    for odd in [#""soon""#, "null", "0", "-5"] { phone.receive(synced(odd)) }
+    check("one that is no time changes nothing", ask(restarted()) == "1799999999000")
+    let idle = restarted()
+    idle.receive(synced("1799999999000"))
+    let idleWoke = await woke(idle)
+    check("it wakes nothing in the thread", !idleWoke)
+
+    // A new pairing, the same server's or not: found at a launch, or made while the app is open.
+    check("a new pairing asks for everything", ask(restarted(), "token-two") == "0" && ask(phone, "token-two") == "0")
+    assert(phone.receive(dismissed))
+    check("and again after a restart, until it has heard synced itself", ask(restarted(), "token-two") == "0")
+    phone.receive(synced("1800000000456"))
+    check("then from its own time, which is no other pairing's", ask(restarted(), "token-two") == "1800000000456" && ask(restarted()) == "0")
+    check("the marks from before are kept", restarted().snapshot.taps.count == 2 && restarted().snapshot.read.contains(source))
+    check("the token is not written beside them", !String(decoding: UserDefaults.standard.data(forKey: own)!, as: UTF8.self).contains("token-two"))
+
+    UserDefaults.standard.set(Data(#"{"read":["source-wire-id"],"taps":{}}"#.utf8), forKey: own)
+    check("what an earlier build saved is read, and asks for everything", ask(restarted()) == "0" && restarted().snapshot.read.contains(source))
+    UserDefaults.standard.set(Data(#"{"read":["source-wire-id"],"taps":{},"synced":18000"#.utf8), forKey: own)
+    let unread = restarted()
+    check("what can't be read asks for everything", ask(unread) == "0" && unread.snapshot.read.isEmpty)
+    unread.receive(synced("1800000000789"))
+    check("and is put right by the next synced", ask(restarted()) == "1800000000789")
+    UserDefaults.standard.removeObject(forKey: own)
+    check("a reinstall asks for everything", ask(restarted()) == "0")
+
+    // An older server: the whole journal on each connect, and never a word of synced.
+    for n in 1...2 {
+        let old = restarted()
+        check("an older server is asked for everything on connect \(n)", ask(old) == "0")
+        assert(old.receive(tap) && old.receive(read))
+        check("and what it sends still counts, connect \(n)", old.snapshot.taps[op] != nil && old.snapshot.read.contains(source))
+    }
+    UserDefaults.standard.removeObject(forKey: own)
+    if wrong > 0 { UserDefaults.standard.removeObject(forKey: key); exit(1) }
+}
 print("desktop sync checks passed")
 SWIFT
 } > "$T/check.swift"
