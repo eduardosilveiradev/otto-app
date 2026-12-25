@@ -38,6 +38,17 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     private var userWords: [String] = []
     /// A swiped word waits for its space until the next word starts, as on iOS.
     private var pendingSpace = false
+    /// The end of the text that space comes after.
+    private var owedAfter = ""
+    /// Whether that space still belongs here. Once the message is sent, or the cursor put somewhere else, it doesn't, and only
+    /// the text says so: the next message began with a space.
+    private var owesSpace: Bool {
+        guard pendingSpace, !hasSelection else { return false }
+        let t = textDocumentProxy
+        // No text to read: an empty field, or an app that doesn't show it to keyboards.
+        guard let ctx = t.documentContextBeforeInput else { return t.hasText && t.documentContextAfterInput == nil }
+        return ctx.hasSuffix(owedAfter)
+    }
     private var lastSpace: Date?
     /// What an Otto rewrite replaced, and what it put in, for Undo.
     private var ottoUndo: (removed: String, inserted: String)?
@@ -141,6 +152,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         shown = false
+        dictationLapse?.cancel()
         // Put away mid-dictation: tell the app to let the mic go. Not when this keyboard is opening Otto to start one.
         if handingOff { handingOff = false } else if model.dictation == .listening, let id = dictationID {
             DictationBridge.write(.init(action: .cancel, id: id))
@@ -310,9 +322,13 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
 
     private var before: String { textDocumentProxy.documentContextBeforeInput ?? "" }
 
+    /// Text is selected: the next key replaces it, so there's no word being typed. Correcting the word before it deleted the
+    /// selection with the first backspace, and then left the word's first letter behind.
+    private var hasSelection: Bool { textDocumentProxy.selectedText?.isEmpty == false }
+
     /// The word being typed: letters and apostrophes right before the cursor.
     private var currentWord: String {
-        String(before.reversed().prefix { $0.isLetter || $0 == "'" }.reversed())
+        hasSelection ? "" : String(before.reversed().prefix { $0.isLetter || $0 == "'" }.reversed())
     }
 
     private func refreshContext() {
@@ -344,21 +360,37 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     /// Leans the tap zones toward the letters likely next in the word being typed, from the word lists on the
     /// phone; nothing typed is kept. None where the text isn't words or can't be read.
     private func refreshLikely() {
+        guard model.otto == .closed, let lex = lexicon, let ctx = textDocumentProxy.documentContextBeforeInput, takesWords
+        else { board.likely = [:]; return }
+        // A swiped word's space is still to come, so the next letter starts a word.
+        board.likely = lex.nextLetters(after: owesSpace ? "" : String(ctx.reversed().prefix { $0.isLetter || $0 == "'" }.reversed()))
+    }
+
+    /// Whether the field is for words, and not an address, a user name or a code.
+    private var takesWords: Bool {
         let t = textDocumentProxy
         let words: Set<UIKeyboardType> = [.default, .asciiCapable, .twitter]
         let notWords: Set<UITextContentType> = [.URL, .emailAddress, .username, .password, .newPassword, .oneTimeCode]
-        guard model.otto == .closed, let lex = lexicon, let ctx = t.documentContextBeforeInput,
-              words.contains(t.keyboardType ?? .default), t.isSecureTextEntry != true,
-              (t.textContentType ?? nil).map({ !notWords.contains($0) }) ?? true else { board.likely = [:]; return }
-        // A swiped word's space is still to come, so the next letter starts a word.
-        board.likely = lex.nextLetters(after: pendingSpace ? "" : String(ctx.reversed().prefix { $0.isLetter || $0 == "'" }.reversed()))
+        return words.contains(t.keyboardType ?? .default) && t.isSecureTextEntry != true
+            && ((t.textContentType ?? nil).map { !notWords.contains($0) } ?? true)
+    }
+
+    /// The word autocorrect would put in for `w`, the one before the cursor, or nil to leave it. Nothing in a field that isn't
+    /// for words or asked for no corrections (a "." in an email address changed the name before it), nor for a word they
+    /// took back, a name from their contact card, or one they swiped or picked, which was a word already.
+    private func correction(for w: String) -> String? {
+        guard model.settings.autocorrect, takesWords, textDocumentProxy.autocorrectionType != .no, let lex = lexicon,
+              !keptAsTyped.contains(w.lowercased()), !userWords.contains(where: { $0.caseInsensitiveCompare(w) == .orderedSame }),
+              lastSwipe?.word != w else { return nil }
+        return lex.correction(for: w, before: before).map { matchCase($0, w) }
     }
 
     private func updateShift() {
         guard board.shift != .locked else { return }
         let type = textDocumentProxy.autocapitalizationType ?? .sentences
-        guard model.settings.autoCapitalize, type != UITextAutocapitalizationType.none, model.otto == .closed else {
-            if model.otto != .closed { board.shift = model.prompt.isEmpty ? .once : .off }
+        // Only while asking: with Otto's answer just in, the field's own text decides, or the next letter came out a capital.
+        guard model.settings.autoCapitalize, type != UITextAutocapitalizationType.none, model.otto != .composing else {
+            if model.otto == .composing { board.shift = model.prompt.isEmpty ? .once : .off }
             else { board.shift = .off }
             return
         }
@@ -380,9 +412,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
         let w = currentWord
         guard !w.isEmpty else { model.suggestions = liveCode().map { [$0] } ?? []; return }
         var out: [BoardModel.Suggestion] = [.init(text: w, literal: true)]
-        if model.settings.autocorrect, !keptAsTyped.contains(w.lowercased()), let fix = lex.correction(for: w) {
-            out.append(.init(text: matchCase(fix, w), primary: true))
-        }
+        if let fix = correction(for: w) { out.append(.init(text: fix, primary: true)) }
         for c in lex.completions(w, limit: 3) + lex.neighbors(w, limit: 3) where !out.contains(where: { $0.text.lowercased() == c }) {
             out.append(.init(text: matchCase(c, w)))
         }
@@ -411,7 +441,9 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     // MARK: typing
 
     private func insert(_ s: String) {
+        let owed = owesSpace   // an emoji or a paste after a swiped word: the space waits behind it now
         textDocumentProxy.insertText(s)
+        if owed { owedAfter = String(s.suffix(20)) }
         lastCorrection = nil
         lastSwipe = nil
         refreshContext()
@@ -419,10 +451,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
 
     /// Autocorrects the word just finished, before a space, return or punctuation.
     private func finishWord() {
-        guard model.settings.autocorrect, let lex = lexicon else { return }
         let w = currentWord
-        guard !w.isEmpty, !keptAsTyped.contains(w.lowercased()), let fix = lex.correction(for: w) else { return }
-        let fixed = matchCase(fix, w)
+        guard !w.isEmpty, let fixed = correction(for: w) else { return }
         for _ in w { textDocumentProxy.deleteBackward() }
         textDocumentProxy.insertText(fixed)
         lastCorrection = (w, fixed)
@@ -430,9 +460,9 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
 
     func typed(_ s: String) {
         if model.otto == .composing { model.prompt += s; updateShift(); return }
-        guard model.otto == .closed || isOttoAfterglow else { return }
+        // While Otto is thinking too: space, delete and swipes already typed then, and letters were dropped without a word.
         clearOttoAfterglow()
-        if pendingSpace, s.first?.isLetter == true || s.first?.isNumber == true { textDocumentProxy.insertText(" ") }
+        if owesSpace, s.first?.isLetter == true || s.first?.isNumber == true { textDocumentProxy.insertText(" ") }
         pendingSpace = false
         let punct = ".,!?;:".contains(s)
         if punct {
@@ -466,8 +496,16 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     private func space() {
         if model.otto == .composing { model.prompt += " "; return }
         clearOttoAfterglow()
-        if pendingSpace { pendingSpace = false; textDocumentProxy.insertText(" "); lastSwipe = nil; refreshContext(); return }
         let now = Date()
+        if owesSpace {
+            pendingSpace = false
+            textDocumentProxy.insertText(" ")
+            lastSwipe = nil
+            lastSpace = now   // the first of a double space, as after a typed word
+            refreshContext()
+            return
+        }
+        pendingSpace = false
         let ctx = before
         if model.settings.doubleSpacePeriod, let last = lastSpace, now.timeIntervalSince(last) < 0.45, ctx.hasSuffix(" "),
            let prev = ctx.dropLast().last, prev.isLetter || prev.isNumber {
@@ -487,6 +525,14 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     private func delete() {
         if model.otto == .composing { if !model.prompt.isEmpty { model.prompt.removeLast() }; updateShift(); return }
         clearOttoAfterglow()
+        if hasSelection {   // the selection goes, and nothing before it
+            textDocumentProxy.deleteBackward()
+            pendingSpace = false
+            lastSwipe = nil
+            lastCorrection = nil
+            refreshContext()
+            return
+        }
         if pendingSpace, undoRevision() { return }
         if pendingSpace { pendingSpace = false; deleteSwipedWord(); return }
         // Backspace right after an autocorrect: put back what they typed, as iOS does.
@@ -538,7 +584,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
         clearOttoAfterglow()
         // The second look: a swiped word still waiting for its space may read differently now the next word is here.
         var readings: [Lexicon.Reading]?
-        if pendingSpace, let last = lastSwipe, !last.readings.isEmpty, before.hasSuffix(last.word),
+        let owed = owesSpace
+        if owed, let last = lastSwipe, !last.readings.isEmpty, before.hasSuffix(last.word),
            let rev = lex.revise(previous: last.readings, before: last.before, swipe: swipe) {
             let fixed = matchCase(rev.previous, last.word)
             for _ in last.word { textDocumentProxy.deleteBackward() }
@@ -549,7 +596,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
             revision = nil
         }
         let ctx = before
-        if pendingSpace || (ctx.last.map { !$0.isWhitespace && $0 != "(" && $0 != "\"" } ?? false) { textDocumentProxy.insertText(" ") }
+        if owed || !lex.joins(ctx) { textDocumentProxy.insertText(" ") }
         let start = before
         let read = readings ?? lex.rank(swipe, before: start)
         guard let word = read.first.map({ cased($0.word) }) else { return false }
@@ -557,6 +604,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
         lastCorrection = nil
         lastSwipe = (word, read.dropFirst().map { cased($0.word) }, read, start)
         pendingSpace = true
+        owedAfter = word
         if board.shift == .once { board.shift = .off }
         // The bar spell-checks the alternatives: after the word has landed, not before.
         DispatchQueue.main.async { [weak self] in self?.refreshSuggestions() }
@@ -590,9 +638,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
         // Used once: gone for the app and every keyboard before it lands, and never into clip history.
         if let code = s.code { KeyboardCode.clear(code); insert(code); return }
         if s.literal, s.text == revision?.original, undoRevision() { return }
-        if let swipe = lastSwipe, before.hasSuffix(swipe.word) {
+        if let swipe = lastSwipe, before.hasSuffix(swipe.word), !hasSelection {
             for _ in swipe.word { textDocumentProxy.deleteBackward() }
             textDocumentProxy.insertText(s.text)
+            owedAfter = s.text
             lastSwipe = (s.text, swipe.others.filter { $0 != s.text } + [swipe.word], [], swipe.before)
             refreshSuggestions()
             return
@@ -632,7 +681,6 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
         UserDefaults.standard.set(UIPasteboard.general.changeCount, forKey: Self.seenKey)
         model.remember(clip: text)
         model.flash = "Copied"
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.model.flash = nil }
     }
 
     // MARK: dictation
@@ -669,10 +717,15 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
         }
     }
 
+    /// Runs out when the app has said nothing about a dictation for too long.
+    private var dictationLapse: DispatchWorkItem?
+
     private func dictationChanged() {
-        guard let id = dictationID else { return }
+        // Not on screen: there's no field to type into. The text stays where the app left it, for when this shows again.
+        guard shown, let id = dictationID else { return }
         let s = DictationBridge.readState()
         guard s.id == id else { return }
+        dictationLapse?.cancel()
         model.dictLevel = s.level
         switch s.phase {
         case .done:
@@ -687,9 +740,20 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
             dictationID = nil
             model.dictation = .idle
             model.flash = s.text
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.model.flash = nil }
         default:
             model.dictation = s.phase
+            guard s.phase != .idle else { break }
+            // The app says something every 1.5 s while it listens, and takes a while to write the words down. Closed or
+            // crashed, it says nothing more, and the bar stayed on "Listening", with no suggestions, mic or Otto.
+            let listening = s.phase == .listening
+            let lapse = DispatchWorkItem { [weak self] in
+                guard let self, dictationID == id else { return }
+                if listening { dictationID = nil }   // while it writes, the words may still come
+                model.dictation = .idle
+                model.flash = "Dictation stopped"
+            }
+            dictationLapse = lapse
+            DispatchQueue.main.asyncAfter(deadline: .now() + (listening ? 8 : 60), execute: lapse)
         }
         // On screen and listening: tell the app someone is still dictating, or it lets the mic go.
         if shown, model.dictation == .listening { DictationBridge.post(DictationBridge.seen) }
@@ -736,7 +800,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
             model.otto = .failed("Open the Otto app once, so the keyboard knows where to reach it.")
             return
         }
-        let field = before
+        // Selected text is what they mean, and what a rewrite replaces. The text before it went instead, and the answer
+        // then took the selection's place: gone, and not in Undo.
+        let picked = textDocumentProxy.selectedText ?? ""
+        let field = picked.isEmpty ? before : picked
         let rewrite = instruction.hasPrefix("Rewrite") && !field.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         model.otto = .thinking
         lastAsk = (instruction, id)
@@ -767,8 +834,9 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
                       let reply = json["reply"] as? [String: Any], let text = reply["text"] as? String, !text.isEmpty
                 else { model.otto = .failed("Otto didn't answer in time. It'll be in the app."); return }
                 // Typed into while it worked: pasting the answer whole would land text where it wasn't asked for.
-                guard before == field else { model.otto = .failed("The text changed while Otto was writing. It's in the app."); return }
-                apply(text, replacing: rewrite ? field : nil)
+                let now = textDocumentProxy.selectedText ?? ""
+                guard picked.isEmpty ? now.isEmpty && before == field : now == picked else { model.otto = .failed("The text changed while Otto was writing. It's in the app."); return }
+                apply(text, replacing: rewrite ? field : nil, selected: picked)
             } catch {
                 if mine() { fail(ServerProblem(status: nil, error: error) ?? .unreachable) }
             }
@@ -788,8 +856,15 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
         model.otto = .failed(why, retry: problem != .refused)
     }
 
-    private func apply(_ text: String, replacing old: String?) {
-        if let old, before.hasSuffix(old) {
+    /// `selected`: the selected text, if any; what's typed takes its place.
+    private func apply(_ text: String, replacing old: String?, selected: String) {
+        if !selected.isEmpty {
+            // Not a rewrite: the answer goes after the selection, which stays.
+            let added = selected.last?.isWhitespace == true ? text : " " + text
+            textDocumentProxy.insertText(old != nil ? text : selected + added)
+            ottoUndo = old != nil ? (selected, text) : ("", added)
+            model.otto = .done(old != nil ? "Rewritten" : "Added")
+        } else if let old, before.hasSuffix(old) {
             for _ in old { textDocumentProxy.deleteBackward() }
             textDocumentProxy.insertText(text)
             ottoUndo = (old, text)

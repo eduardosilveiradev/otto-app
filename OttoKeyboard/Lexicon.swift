@@ -143,6 +143,16 @@ final class Lexicon {
         return e.rank < 3_000 || knows(e)
     }
 
+    /// Whether a word swiped after `text` goes right on from it, with no space: at the start, after an opening mark or a sign
+    /// that belongs to the next word, and after an Italian elision ("l'" + "amico"). A word cut short ends in a vowel ("po'
+    /// di") and keeps its space.
+    func joins(_ text: String) -> Bool {
+        guard let c = text.last, !c.isWhitespace, !"(\"“«@#/_".contains(c) else { return true }
+        guard c == "'" || c == "’" else { return false }
+        guard let prev = text.dropLast().last, prev.isLetter else { return true }   // an opening quote
+        return langs.contains(.it) && !"aeiou".contains(Layout.base(prev))
+    }
+
     /// Up to `limit` common words starting with `prefix`.
     func completions(_ prefix: String, limit: Int = 3) -> [String] {
         let p = prefix.lowercased()
@@ -157,12 +167,15 @@ final class Lexicon {
         return found.filter { $0.rank < 8_000 }.sorted { $0.rank < $1.rank }.prefix(limit).map(\.word)
     }
 
-    /// The word they most likely meant, or nil when what they typed is fine.
+    /// The word they most likely meant, or nil when what they typed is fine. `before`: the text up to and with that word.
     /// Conservative on purpose: a wrong autocorrect costs more than a missed one.
-    func correction(for typed: String) -> String? {
+    func correction(for typed: String, before: String = "") -> String? {
         let lower = typed.lowercased()
         guard lower.count >= 1, lower.allSatisfy({ $0.isLetter || $0 == "'" }) else { return nil }
-        if langs.contains(.en), lower == "i" { return "I" }
+        if langs.contains(.en), lower == "i" { return italianArticle(before) ? nil : "I" }
+        // An apostrophe is typed on purpose, and the lists have no word with one ("don't", "l'amico", "po'"): looked up,
+        // each came back as its nearest word without it ("dont", "amico", "po").
+        if lower.contains("'") { return nil }
         // "dont" → "don't", "perche" → "perché": the same letters, only marks missing.
         if let e = byWord[Self.fold(lower)], e.word != lower, !exact.contains(lower) { return e.word }
         if lower.count < 2 { return nil }
@@ -188,6 +201,18 @@ final class Lexicon {
         if lower.count >= 4, let done = completions(lower, limit: 1).first, let e = byWord[Self.fold(done)],
            e.rank < 5_000, best == nil || e.rank < best!.rank { best = e }
         return best?.word
+    }
+
+    /// Whether a lone "i" at the end of `text` is Italian's article ("vedo i bambini") and not English's "I". The word
+    /// before it says, when only one of the two lists has it; else the text so far.
+    private func italianArticle(_ text: String) -> Bool {
+        guard let en = langs.firstIndex(of: .en), let it = langs.firstIndex(of: .it) else { return false }
+        if let prev = word(before: String(text.dropLast())), let e = byWord[prev] {
+            let inEn = e.langs & (1 << en) != 0, inIt = e.langs & (1 << it) != 0
+            if inEn != inIt { return inIt }
+        }
+        let odds = languageOdds(text)
+        return odds[it] > odds[en]
     }
 
     /// Common words one edit away, best first: fills the suggestion slots.
