@@ -1963,8 +1963,10 @@ final class OttoStore {
 
     /// Downscaled to 1600px so the upload is quick and the saved thread stays small.
     static func jpeg(_ image: UIImage) -> Data? {
-        let scale = min(1, 1600 / max(image.size.width, image.size.height))
-        let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+        let w = image.size.width * image.scale, h = image.size.height * image.scale, scale = min(1, 1600 / max(w, h, 1))
+        // From the box it's that size already (UIImage.downsampled): only the JPEG is left to make.
+        if scale == 1, image.imageOrientation == .up { return image.jpegData(compressionQuality: 0.7) }
+        let size = CGSize(width: w * scale, height: h * scale)
         // Scale 1: the default format multiplies by the screen scale, which made "1600px" 4800.
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1

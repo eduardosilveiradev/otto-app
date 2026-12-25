@@ -921,7 +921,11 @@ struct Composer: View {
     /// One the Mac let lapse before an answer: said once, in the same place, until tapped away.
     private var lapsed: ApprovalRequest? { recorder.started == nil ? store.lapsedApproval : nil }
 
-    struct Attachment: Identifiable { let id = UUID(); let image: UIImage }
+    /// `image` is nil while it's still coming (from iCloud, or being drawn): Send waits for it.
+    struct Attachment: Identifiable { let id = UUID(); var image: UIImage? }
+    /// Pictures that couldn't be had, said rather than left out without a word.
+    @State private var lost = 0
+    @State private var noCamera = false
 
     /// A long press on the field while it's down (or VoiceOver's "Record voice note", with no finger on it): the voice
     /// button's own start, then the same bar with send and cancel (and its one haptic). The draft, a reply and photos wait
@@ -955,6 +959,8 @@ struct Composer: View {
                                                        removal: .opacity.animation(.easeOut(duration: 0.06)))
 
     private var canSend: Bool { !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty }
+    /// A picture is still on its way into the strip.
+    private var loading: Bool { attachments.contains { $0.image == nil } }
 
     var body: some View {
         GlassEffectContainer(spacing: 8) {
@@ -978,7 +984,7 @@ struct Composer: View {
                             .transition(still ? .opacity : PlusGlyph.turn(-45))
                     } else {
                         Menu {
-                            Button("Camera", systemImage: "camera") { showCamera = true }
+                            Button("Camera", systemImage: "camera") { Task { await openCamera() } }
                                 .disabled(!UIImagePickerController.isSourceTypeAvailable(.camera))   // none (a restriction, the simulator): UIKit raises on presenting it
                             Button("PDF", systemImage: "doc") { pickingPDF = true }
                             Button("Photos", systemImage: "photo.on.rectangle") { showLibrary = true }
@@ -995,7 +1001,7 @@ struct Composer: View {
                     // Taken away, its press went with it. (Not quite 0, which SwiftUI needn't draw at all; UIKit gives no
                     // touch to a view this faint.)
                     ComposerTextView(text: $draft, focused: $focused, placeholder: "Message", onHold: holdToRecord, finger: finger) { images in
-                        withAnimation(.snappy) { attachments += images.map { Attachment(image: $0) } }
+                        Task { await attach(images.count) { await images[$0].shrunk() } }
                     }
                     .opacity(recording ? 0.001 : 1)
                     // What was there is gone before what comes in shows over it (swap).
@@ -1023,6 +1029,7 @@ struct Composer: View {
                 } else if !recording {
                     Button(action: send) { SendArrow() }
                         .buttonStyle(.press)
+                        .disabled(loading).opacity(loading ? 0.4 : 1)   // a picture is still coming: it would be left out
                         .padding(SendArrow.margin)   // all round: the bar's height, so one line centres it rather than the field
                         .accessibilityLabel("Send")
                         .transition(still ? .opacity.animation(.easeOut(duration: 0.15)) : .scale(scale: 0.6).combined(with: .opacity))
@@ -1132,22 +1139,14 @@ struct Composer: View {
         #endif
         .sensoryFeedback(trigger: recorder.started != nil) { _, on in on ? nil : .impact(weight: .medium) }   // its start is felt from the recorder
         .micProblem(recorder)
+        .modifier(AttachProblems(lost: $lost, noCamera: $noCamera))
         .fullScreenCover(isPresented: $showCamera) {
             CameraPicker { img in withAnimation(.snappy) { attachments.append(Attachment(image: img)) } }.ignoresSafeArea()
         }
         // A PDF goes as its pages, drawn (PDFPages): they land in the strip like photos, with its name in the box.
         .fileImporter(isPresented: $pickingPDF, allowedContentTypes: [.pdf]) { result in
             guard let url = try? result.get() else { return }
-            let scoped = url.startAccessingSecurityScopedResource()
-            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            let read = (try? Data(contentsOf: url)).map { PDFPages.images($0) }
-            guard let read, !read.pages.isEmpty else { unreadablePDF = true; return }
-            withAnimation(.snappy) { attachments += read.pages.map { Attachment(image: $0) } }
-            // Its name and page count go along as words. Cut to its first pages, that is always said: on a line
-            // of its own under words already in the box, and in an alert, since Otto won't see the rest.
-            let caption = PDFPages.caption(url.lastPathComponent, shown: read.pages.count, total: read.total)
-            if draft.isEmpty { draft = caption } else if read.pages.count < read.total { draft += "\n" + caption }
-            if read.pages.count < read.total { cutPDF = (read.pages.count, read.total) }
+            Task { await attachPDF(url) }
         }
         .alert("Only the first \(cutPDF?.shown ?? 0) of \(cutPDF?.total ?? 0) pages are attached",
                isPresented: Binding(get: { cutPDF != nil }, set: { if !$0 { cutPDF = nil } })) { Button("OK") {} } message: {
@@ -1170,12 +1169,53 @@ struct Composer: View {
             guard !items.isEmpty else { return }
             picked = []
             Task {
-                for item in items {
-                    if let data = try? await item.loadTransferable(type: Data.self), let img = UIImage(data: data) {
-                        withAnimation(.snappy) { attachments.append(Attachment(image: img)) }
-                    }
+                await attach(items.count) { i in
+                    guard let data = try? await items[i].loadTransferable(type: Data.self) else { return nil }
+                    return await Task.detached { UIImage.downsampled(data) }.value
                 }
             }
+        }
+    }
+
+    /// A place in the strip for each at once, filled as they come: at the size they're sent, never whole.
+    private func attach(_ count: Int, _ load: (Int) async -> UIImage?) async {
+        let places = (0..<count).map { _ in Attachment() }
+        withAnimation(still ? nil : .snappy) { attachments += places }
+        var missed = 0
+        for (i, place) in places.enumerated() where attachments.contains(where: { $0.id == place.id }) {
+            let image = await load(i)
+            guard let at = attachments.firstIndex(where: { $0.id == place.id }) else { continue }   // taken out meanwhile
+            if image == nil { missed += 1 }
+            withAnimation(still ? nil : .snappy) { if let image { attachments[at].image = image } else { attachments.remove(at: at) } }
+        }
+        if missed > 0 { lost = missed }
+    }
+
+    /// Read and drawn off the main thread: one still in iCloud downloads first.
+    private func attachPDF(_ url: URL) async {
+        let place = Attachment()
+        withAnimation(still ? nil : .snappy) { attachments.append(place) }
+        let read = await Task.detached { () -> (pages: [UIImage], total: Int)? in
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            return (try? Data(contentsOf: url)).map { PDFPages.images($0) }
+        }.value
+        guard let at = attachments.firstIndex(where: { $0.id == place.id }) else { return }   // taken out meanwhile
+        withAnimation(still ? nil : .snappy) { attachments.replaceSubrange(at...at, with: (read?.pages ?? []).map { Attachment(image: $0) }) }
+        guard let read, !read.pages.isEmpty else { unreadablePDF = true; return }
+        // Its name and page count go along as words. Cut to its first pages, that is always said: on a line
+        // of its own under words already in the box, and in an alert, since Otto won't see the rest.
+        let caption = PDFPages.caption(url.lastPathComponent, shown: read.pages.count, total: read.total)
+        if draft.isEmpty { draft = caption } else if read.pages.count < read.total { draft += "\n" + caption }
+        if read.pages.count < read.total { cutPDF = (read.pages.count, read.total) }
+    }
+
+    /// Without the permission the camera opens black, and its shutter waits for a photo that never comes.
+    private func openCamera() async {
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .denied, .restricted: noCamera = true
+        case .notDetermined: if await AVCaptureDevice.requestAccess(for: .video) { showCamera = true }
+        default: showCamera = true
         }
     }
 
@@ -1207,7 +1247,10 @@ struct Composer: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(attachments) { a in
-                    Image(uiImage: a.image).resizable().scaledToFill()
+                    Group {
+                        if let image = a.image { Image(uiImage: image).resizable().scaledToFill() }
+                        else { Color.raised.overlay { ProgressView() }.accessibilityElement().accessibilityLabel("Loading photo") }
+                    }
                         .frame(width: 72, height: 72)
                         .clipShape(.rect(cornerRadius: 16, style: .continuous))
                         .overlay(alignment: .topTrailing) {
@@ -1232,12 +1275,13 @@ struct Composer: View {
     /// Photos go first, each its own bubble; the text rides on the last one as its caption.
     private func send() {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        let photos = attachments
+        guard !loading else { return }
+        let photos = attachments.compactMap(\.image)
         guard !text.isEmpty || !photos.isEmpty else { return }
         // A reply goes with the first photo; the text rides on the last as its caption.
         let reply = photos.isEmpty ? nil : store.takeReply()
         for (i, a) in photos.enumerated() {
-            store.sendPhoto(a.image, caption: i == photos.count - 1 ? text : "", replyTo: i == 0 ? reply : nil)
+            store.sendPhoto(a, caption: i == photos.count - 1 ? text : "", replyTo: i == 0 ? reply : nil)
         }
         if photos.isEmpty { store.send(text) }
         withAnimation(still ? nil : .snappy) { attachments = [] }
@@ -3583,6 +3627,22 @@ private struct EmptyChat: View {
     }
 }
 
+/// What kept a picture out of the box: it couldn't be had, or the camera is switched off for Otto.
+private struct AttachProblems: ViewModifier {
+    @Binding var lost: Int
+    @Binding var noCamera: Bool
+    func body(content: Content) -> some View {
+        content
+            .alert(lost == 1 ? "A photo couldn’t be loaded" : "\(lost) photos couldn’t be loaded", isPresented: Binding(get: { lost > 0 }, set: { if !$0 { lost = 0 } })) {
+                Button("OK") {}
+            } message: { Text("They may still be in iCloud. Check your connection, then pick them again.") }
+            .alert("Otto can’t use the camera", isPresented: $noCamera) {
+                Button("Open Settings") { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }
+                Button("Not Now", role: .cancel) {}
+            } message: { Text("Turn on Camera for Otto in Settings to take photos here.") }
+    }
+}
+
 /// The system camera, for the composer's + menu. Shoots in a burst: each tap of the shutter
 /// lands in the composer as an attachment, Done goes back to the box to send them together.
 private struct CameraPicker: UIViewControllerRepresentable {
@@ -3676,6 +3736,13 @@ private struct CameraPicker: UIViewControllerRepresentable {
             haptic.prepare()
             flash.alpha = 0.8
             UIView.animate(withDuration: 0.25) { self.flash.alpha = 0 }
+            // No photo came of it (the camera was taken away): Done is never out of reach for good.
+            let taken = shots
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+                guard let self, shots == taken else { return }
+                shutter.isEnabled = true
+                done.isEnabled = true
+            }
         }
         @objc private func finish() { parent.dismiss() }
 
