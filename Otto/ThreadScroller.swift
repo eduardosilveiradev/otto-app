@@ -598,6 +598,13 @@ extension ThreadScroller: UIScrollViewDelegate, UIGestureRecognizerDelegate {
         if near, !nearTop, !pagingPaused { onNearTop() }
     }
 
+    /// The page asked for near the top didn't come, and the zone only speaks up on the way in: it does once more, if the
+    /// thread is still there.
+    func nearTopAgain() {
+        nearTop = false
+        nearTopCheck()
+    }
+
     func scrollViewWillEndDragging(_ v: UIScrollView, withVelocity velocity: CGPoint, targetContentOffset: UnsafeMutablePointer<CGPoint>) {
         if v.contentOffset.y + v.contentInset.top < -50 { onPullDown() }
     }
@@ -627,8 +634,7 @@ extension ThreadScroller: UIScrollViewDelegate, UIGestureRecognizerDelegate {
         pagingPaused = false
         toTop = false
         handle(.moved(distance: distance))
-        nearTop = false
-        nearTopCheck()
+        nearTopAgain()
     }
 
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }

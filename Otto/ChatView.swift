@@ -84,6 +84,9 @@ struct ChatView: View {
     /// go (`trim`). A message rather than a count from the end: what lands joins the window without a state change
     /// (one made in the update that inserts a row took the row's insertion animation) and without sliding it.
     @State private var windowTop: Message.ID?
+    /// The next ask for an older page that didn't come (`pageUp`), and how many haven't in a row.
+    @State private var olderAgain: Task<Void, Never>?
+    @State private var olderMisses = 0
     private func windowStart(_ messages: [Message]) -> Int {
         windowTop.flatMap { id in messages.firstIndex { $0.id == id } } ?? max(0, messages.count - Self.page)
     }
@@ -551,10 +554,23 @@ struct ChatView: View {
 
     /// Near the top of what's laid out: another page goes in above it, from the Mac once the phone holds no more.
     private func pageUp() {
+        olderAgain?.cancel()
         let start = windowStart(store.messages)
         if start > 0 { windowTop = store.messages[max(0, start - Self.page)].id; return }
         Task {
-            guard await store.loadOlder() else { return }
+            guard let went = await store.loadOlder() else {
+                // No answer: asked for again after 2, 5 and then every 15 seconds, while the reader is still up here.
+                let wait = [2, 5, 15][min(olderMisses, 2)]
+                olderMisses += 1
+                olderAgain?.cancel()
+                olderAgain = Task {
+                    try? await Task.sleep(for: .seconds(wait))
+                    if !Task.isCancelled { scroller.nearTopAgain() }
+                }
+                return
+            }
+            olderMisses = 0
+            guard went else { return }
             if scroller.pinned { scroller.trimming = true }   // back at the end by now: it stays where it is on screen
             windowTop = store.messages[max(0, windowStart(store.messages) - Self.page)].id
         }

@@ -1676,14 +1676,16 @@ final class OttoStore {
         catchUpMisses += 1
     }
 
-    /// The reader is at the top of what the phone holds: the page before it, from the Mac. False when nothing went in.
-    func loadOlder() async -> Bool {
-        guard !loadingOlder, let oldest = messages.first?.date else { return false }
+    /// The reader is at the top of what the phone holds: the page before it, from the Mac. False when nothing went in, nil
+    /// when no answer came.
+    func loadOlder() async -> Bool? {
+        guard !(backend is MockBackend), !loadingOlder, let oldest = messages.first?.date else { return false }
         loadingOlder = true
         defer { loadingOlder = false }
         // From just past the oldest one here: a reply's bubbles share one time, and one that came in live is stamped later
         // than history has it. What's here already is left out by its id.
-        guard let page = await backend.olderHistory(than: oldest.addingTimeInterval(1)), let first = messages.first?.date else { return false }
+        guard let page = await backend.olderHistory(than: oldest.addingTimeInterval(1)) else { return nil }
+        guard let first = messages.first?.date else { return false }
         let here = Set(messages.map(\.wireID))
         let older = page.filter { !here.contains($0.wireID) && ($0.serverID == nil ? $0.date < first : $0.date <= first) }
         guard !older.isEmpty else { return false }

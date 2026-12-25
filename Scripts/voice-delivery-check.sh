@@ -538,14 +538,14 @@ cat >> "$T/check.swift" <<'SWIFT'
         page[3].date = page[4].date
         backend.older = page
         let went = await store.loadOlder()
-        assert(went && backend.olderThan! > rows(5...5)[0].date.addingTimeInterval(0.4))
+        assert(went == true && backend.olderThan! > rows(5...5)[0].date.addingTimeInterval(0.4))
         assert(store.messages.map(\.wireID) == ["r1", "r2", "tap-2", "r3", "r4", "r5", "r6", "r7", "r8"], "\(store.messages.map(\.wireID))")
         assert(store.messages[1].buttons.isEmpty && store.syncCursor == rows(8...8)[0].date)
-        // Nothing further back, a Mac that answers with its newest page instead, and no answer: nothing goes in.
+        // Nothing further back, a Mac that answers with its newest page instead, and no answer: nothing goes in. Only the last is worth asking again.
         for page in [[], rows(3...9), nil] as [[Message]?] {
             backend.older = page
             let went = await store.loadOlder()
-            assert(!went && store.messages.count == 9)
+            assert((page == nil ? went == nil : went == false) && store.messages.count == 9)
         }
     }
 }
