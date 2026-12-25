@@ -306,6 +306,7 @@ struct BoardingPass: View {
     @State private var picking = false
     @State private var item: PhotosPickerItem?
     @State private var adding = false
+    @State private var unread = false
     @Environment(\.colorScheme) private var scheme
 
     private var action: PassAction { adding ? .adding : watch.pass == nil ? .add : .show }
@@ -335,13 +336,14 @@ struct BoardingPass: View {
                 let data = try? await item.loadTransferable(type: Data.self)
                 try? await Task.sleep(for: .milliseconds(450))   // long enough to read the spinner
                 withAnimation(.smooth(duration: 0.3)) {
-                    if let data { _ = watch.setPass(data) }
+                    if let data, watch.setPass(data) {} else { unread = true }
                     adding = false
                 }
                 self.item = nil
             }
         }
         .sensoryFeedback(.success, trigger: watch.pass != nil)
+        .passUnread($unread)
     }
 
     // MARK: Top: flight, status, route
@@ -562,12 +564,20 @@ private struct Spinner: View {
     }
 }
 
+private extension View {
+    /// A picture picked for the pass that couldn't be had (still in iCloud) or read.
+    func passUnread(_ on: Binding<Bool>) -> some View {
+        alert("Couldn’t use that picture", isPresented: on) { Button("OK") {} } message: { Text("It didn’t load. Try again, or pick a screenshot of the pass.") }
+    }
+}
+
 /// The saved pass, full screen on white with the brightness up for the scanner; put back on close.
 private struct PassView: View {
     let watch: GateWatch
     @Environment(\.dismiss) private var dismiss
     @State private var before: CGFloat?
     @State private var replacing = false
+    @State private var unread = false
     @State private var item: PhotosPickerItem?
 
     private var screen: UIScreen? {
@@ -605,8 +615,13 @@ private struct PassView: View {
         .photosPicker(isPresented: $replacing, selection: $item, matching: .images)
         .onChange(of: item) {
             guard let item else { return }
-            Task { if let data = try? await item.loadTransferable(type: Data.self) { _ = watch.setPass(data) }; self.item = nil }
+            Task {
+                let data = try? await item.loadTransferable(type: Data.self)
+                if let data, watch.setPass(data) {} else { unread = true }
+                self.item = nil
+            }
         }
+        .passUnread($unread)
         .preferredColorScheme(.light)
     }
 }

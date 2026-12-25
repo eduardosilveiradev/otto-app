@@ -87,7 +87,7 @@ private struct MemoryList: View {
                                 .buttonStyle(.press)
                         }
                     }
-                    Text("Indexed \(ago(m.generatedAt))").font(.subheadline).foregroundStyle(Color.quietInk)
+                    Text("Updated \(ago(m.generatedAt))").font(.subheadline).foregroundStyle(Color.quietInk)
                 }
             }
         }
@@ -105,7 +105,7 @@ private struct MemoryList: View {
                     Text("Memories").tag("durable")
                     Text("Notes").tag("notes")
                 }
-                Toggle("Never recalled or stale", isOn: $needsLook)
+                Toggle("Not used yet, or may be outdated", isOn: $needsLook)
                 if let cs = m.graph.clusters, !cs.isEmpty {
                     Picker("Topic", selection: $cluster) {
                         Text("All topics").tag(Int?.none)
@@ -114,7 +114,7 @@ private struct MemoryList: View {
                     .pickerStyle(.menu)
                 }
                 Divider()
-                Button("Rebuild the index", systemImage: "arrow.clockwise") { Task { await rebuild() } }
+                Button("Refresh the list", systemImage: "arrow.clockwise") { Task { await rebuild() } }
             } label: {
                 Image(systemName: "line.3.horizontal.decrease")
                     .symbolVariant(source != "all" || cluster != nil || needsLook ? .circle.fill : .none)   // filled while something is left out
@@ -182,7 +182,7 @@ private struct MemoryList: View {
     private func rebuild() async {
         struct Started: Decodable { let started: Bool }
         let r: Started? = await store.backend.dash("memory/rebuild", method: "POST")
-        note = r == nil ? "Already rebuilding, or the Mac didn’t take it." : "Rebuilding. Pull to refresh in a minute."
+        note = r == nil ? "Already refreshing, or your Mac didn’t take it." : "Refreshing. Pull down in a minute to see it."
     }
 }
 
@@ -197,7 +197,7 @@ struct MemoryTile: View {
             Text(item.description).font(size: 16, weight: .medium, relativeTo: .callout).lineLimit(5)
             Spacer(minLength: 0)
             VStack(alignment: .leading, spacing: 4) {
-                if item.badge == "never" { NeedsMark(text: String(localized: "Never recalled")) }
+                if item.badge == "never" { NeedsMark(text: String(localized: "Not used yet")) }
                 else if item.badge == "stale" { NeedsMark(text: String(localized: "May be outdated")) }
                 Text(asked ? "Asked Otto to forget" : [item.kind.prefix(1).uppercased() + item.kind.dropFirst(), item.status, item.due.map { "due \(day($0))" }, ago(item.updated)].compactMap { $0 }.joined(separator: ", "))
                     .font(size: 14, relativeTo: .subheadline).foregroundStyle(Color.quietInk).lineLimit(2)
@@ -233,7 +233,7 @@ struct MemoryDetailScreen: View {
                     Fact("Kind", item.kind.prefix(1).uppercased() + item.kind.dropFirst())
                     Fact("Scope", item.scope.prefix(1).uppercased() + item.scope.dropFirst())
                     Fact("Updated", ago(item.updated))
-                    Fact("Recalled", item.hits == 0 ? "Never" : item.hits == 1 ? "Once" : "\(item.hits) times")
+                    Fact("Used", item.hits == 0 ? "Never" : item.hits == 1 ? "Once" : "\(item.hits) times")
                     if let s = item.status { Fact("Status", s) }
                     if let due = item.due { Fact("Due", day(due)) }
                     if let r = item.closedReason { Fact("Closed because", r) }

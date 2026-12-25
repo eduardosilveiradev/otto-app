@@ -271,7 +271,12 @@ struct StatusScreen: View {
                     Rows {
                         PartRow(name: "Live connection", detail: store.connected ? "Connected" : "Not connected", ink: store.connected ? .greenInk : .redInk)
                         if let drop = (store.backend as? LiveBackend)?.lastDrop {
-                            Text("Last drop \(drop)").font(.subheadline).foregroundStyle(Color.quietInk).textSelection(.enabled).padding(.vertical, 12)
+                            // When, in words; what the system said about it, behind a tap.
+                            let part = drop.split(separator: ": ", maxSplits: 1).map(String.init)
+                            DisclosureGroup {
+                                Text(part.last ?? drop).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6)
+                            } label: { Text("Last disconnected \(part[0])") }
+                            .font(.subheadline).foregroundStyle(Color.quietInk).tint(Color.faintInk).padding(.vertical, 12)
                         }
                         // What decides whether this phone can alert you and catch up on its own: the same three
                         // things the Mac is told (Notifier.health), said here too.
@@ -410,7 +415,7 @@ struct DevicesScreen: View {
                             }
                         }
                     }
-                } footer: { Text("Swipe a dashboard to sign it out. App tokens are revoked on the Mac.").font(.subheadline).foregroundStyle(Color.quietInk).padding(.top, 6) }
+                } footer: { Text("Swipe a dashboard to sign it out. Sign a phone out from your Mac.").font(.subheadline).foregroundStyle(Color.quietInk).padding(.top, 6) }
             }
             .pageList()
             .refreshable { await reload() }

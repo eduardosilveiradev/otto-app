@@ -198,7 +198,10 @@ struct Loaded<T: Decodable, Content: View>: View {
     var query: [String: String] = [:]
     @ViewBuilder let content: (T, @escaping () async -> Void) -> Content
     @Environment(OttoStore.self) private var store
+    @Environment(\.scenePhase) private var phase
     @State private var value: T?
+    /// The question `value` answers: one month's total is never shown under another's name.
+    @State private var asked: [String: String]?
     @State private var failed = false
     /// When what's on screen was read, and whether a later read failed: it's then old, and the page says how old.
     @State private var loadedAt = Date.now
@@ -206,7 +209,7 @@ struct Loaded<T: Decodable, Content: View>: View {
 
     var body: some View {
         Group {
-            if let value {
+            if let value, asked == query {
                 content(value, load)
                     .safeAreaInset(edge: .bottom) {
                         if stale {
@@ -225,7 +228,7 @@ struct Loaded<T: Decodable, Content: View>: View {
                     }
                     .animation(.easeOut(duration: 0.2), value: stale)
             }
-            else if failed {
+            else if failed, asked == query {
                 NothingHere(title: why.title, line: why.detail, asleep: store.asleep || store.noNetwork) {
                     // Sample data has no Mac to try again: the line above says what the page needs.
                     if !(store.backend is MockBackend) { Button("Try again") { failed = false; Task { await load() } }.quietButton() }
@@ -237,7 +240,24 @@ struct Loaded<T: Decodable, Content: View>: View {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.ground)
             }
         }
+        .onChange(of: query, initial: true) {
+            guard asked != query else { return }
+            asked = query; failed = false; stale = false
+            // Another question than the one on screen: what it answered last time, or a spinner, until the Mac says.
+            guard value != nil else { return }
+            let kept: (value: T, at: Date)? = store.backend.dashKept(path, query: query)
+            value = kept?.value
+            loadedAt = kept?.at ?? .now
+        }
         .task(id: query) { await load() }
+        // Left open: read again on coming back to it, and once the Mac is back.
+        .onChange(of: phase) { if phase == .active { catchUp() } }
+        .onChange(of: store.connected) { if store.connected { catchUp() } }
+    }
+
+    private func catchUp() {
+        guard phase == .active, failed || stale || Date.now.timeIntervalSince(loadedAt) > 60 else { return }
+        Task { await load() }
     }
 
     /// What went wrong, told apart by the Mac's answer (otto/dash.ts): the thing asked for is gone (a 404 for
@@ -248,6 +268,8 @@ struct Loaded<T: Decodable, Content: View>: View {
         switch store.backend.dashFailure(path) {
         case 404? where !query.isEmpty: ("No longer on your Mac", "It may have been removed since.", "Your Mac no longer has this.")
         case 404?: ("Nothing here yet", "Your Mac has nothing for this page. If its Otto is older than this app, update it there.", "Your Mac has nothing for this page now.")
+        // It answered, in words this build can't read.
+        case nil where !(store.backend is MockBackend): ("This page needs an update", "Your Mac answered in a way this app can’t read. Update the app, or Otto on your Mac.", "This page needs a newer app, or a newer Otto on your Mac.")
         case 501?: ("Not set up on your Mac", "Otto on your Mac isn’t set up for this yet.", "This isn’t set up on your Mac any more.")
         case 401?, 403?: ("Your Mac didn’t accept this phone", "Its token doesn’t open this page. Pair again from the contact card.", "Your Mac didn’t accept this phone.")
         case let code? where code >= 400: ("Otto hit an error", "Your Mac answered with an error (\(code)). Try again in a moment.", "Otto hit an error (\(code)).")
@@ -263,7 +285,9 @@ struct Loaded<T: Decodable, Content: View>: View {
     }
 
     private func load() async {
-        if let v: T = await store.backend.dash(path, query: query) { value = v; failed = false; stale = false; loadedAt = .now }
+        let v: T? = await store.backend.dash(path, query: query)
+        guard asked == query, !Task.isCancelled else { return }   // another month was picked meanwhile, or the page left
+        if let v { value = v; failed = false; stale = false; loadedAt = .now }
         // No answer at all (not a refusal or a missing page): what this page showed last time, said to be old.
         else if value == nil, store.backend.dashFailure(path) == 0, let kept: (value: T, at: Date) = store.backend.dashKept(path, query: query) {
             value = kept.value; failed = false; stale = true; loadedAt = kept.at
