@@ -497,6 +497,8 @@ struct PackagesList: View {
     @Environment(\.openURL) private var openURL
     /// Off once the Mac refuses a write (a read-only token), so the action stops being offered.
     @State private var canWrite = true
+    /// The package the last "Mark delivered" didn't take for, and why.
+    @State private var missed: (id: String, why: String)?
 
     var body: some View {
         let active = p.packages.filter { $0.status != "delivered" }
@@ -555,6 +557,7 @@ struct PackagesList: View {
                 Button { Task { await markDelivered(pkg.id) } } label: { Text("Mark delivered").font(.headline).frame(maxWidth: .infinity) }
                     .quietButton().controlSize(.large)
             }
+            if let missed, missed.id == pkg.id { Text(missed.why).font(.subheadline).foregroundStyle(Color.redInk) }
         }
         .panelBox(18)
     }
@@ -593,8 +596,13 @@ struct PackagesList: View {
 
     private func markDelivered(_ id: String) async {
         let body = try? JSONSerialization.data(withJSONObject: ["id": id])
-        if await store.backend.dashData("POST", "packages/done", query: [], body: body) != nil { await reload(); await store.syncArriving() }
-        else { canWrite = false }
+        missed = nil
+        if await store.backend.dashData("POST", "packages/done", query: [], body: body) != nil { await reload(); await store.syncArriving(); return }
+        if let code = store.backend.dashFailure("packages/done"), (400..<500).contains(code) {
+            canWrite = false
+            missed = (id, String(localized: "Your Mac doesn’t let this phone change packages."))
+        } else { missed = (id, OttoStore.loopMissedLine) }
+        if let missed { AccessibilityNotification.Announcement(missed.why).post() }
     }
 }
 

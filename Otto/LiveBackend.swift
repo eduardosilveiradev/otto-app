@@ -855,7 +855,7 @@ final class LiveBackend: OttoBackend {
     }
 
     func snooze(_ change: SnoozeChange?) async -> Snooze? {
-        var req = URLRequest(url: base.appendingPathComponent("app/snooze"))
+        var req = URLRequest(url: base.appendingPathComponent("app/snooze"), timeoutInterval: 20)   // someone is looking at the moon
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         if let change {
             req.httpMethod = "POST"

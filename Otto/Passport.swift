@@ -34,6 +34,8 @@ struct StampsReply: Decodable { let stamps: [TravelStamp] }
 struct PassportScreen: View {
     @Environment(OttoStore.self) private var store
     @State private var stamps: [TravelStamp]?
+    /// The Mac didn't answer, and there's nothing to show meanwhile: said, never taken for an empty passport.
+    @State private var failed = false
     @State private var open: TravelStamp?
 
     private let columns = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
@@ -61,16 +63,33 @@ struct PassportScreen: View {
                     }
                 }
                 .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 32)
-            } else {
+            } else if !failed {
                 ProgressView().padding(.top, 80)
+            }
+        }
+        .overlay {
+            if stamps == nil && failed {
+                NothingHere(title: store.noNetwork ? "You’re offline" : "Can’t reach your Mac",
+                            line: store.noNetwork ? "Connect to Wi-Fi or mobile data."
+                                : store.backend.isLive ? "Otto didn’t answer. Try again in a moment." : "Check it’s awake and on Tailscale.", asleep: true) {
+                    Button("Try again") { failed = false; Task { await load() } }.quietButton()
+                }
             }
         }
         .background(PaperBackground())
         .scrollEdgeEffectStyle(.soft, for: .top)
         .pageTitle("Passport")
-        .task { stamps = await store.backend.stamps()?.stamps ?? stamps ?? [] }
-        .refreshable { if let s = await store.backend.stamps()?.stamps { stamps = s } }
+        .task { await load() }
+        .refreshable { await load() }
+        .onChange(of: store.connected) { if store.connected && failed { Task { await load() } } }
         .sheet(item: $open) { StampDetail(stamp: $0) }
+    }
+
+    private func load() async {
+        let s = await store.backend.stamps()?.stamps
+        guard !Task.isCancelled else { return }
+        if let s { stamps = s }
+        failed = s == nil
     }
 
     private func total(_ n: Int, _ what: String) -> some View {

@@ -2084,10 +2084,14 @@ final class OttoStore {
         if !same { Task { await backend.react(to: wire, emoji: emoji) } }
     }
 
-    /// Keeps the last one when the Mac can't be reached (an unread brief is stamped `.distantPast`).
+    /// The last read of the brief got no answer: there may be a day the phone doesn't know of.
+    private(set) var briefMissed = false
+
+    /// Keeps the last one when the Mac can't be reached (an unread brief is stamped `.distantPast`, and never kept as one).
     func refreshBrief() async {
         let b = await backend.brief()
-        guard brief == nil || b.asOf > .distantPast else { return }
+        briefMissed = b.asOf == .distantPast
+        guard !briefMissed else { return }
         brief = b
         loopMarks = loopMarks.filter { $0.value.at > b.asOf }
         loopMissed = nil
@@ -2112,9 +2116,13 @@ final class OttoStore {
         return false
     }
 
-    /// Nil just reads it. Keeps the last known state when the Mac can't be reached.
+    /// The Mac didn't take the last change to the snooze.
+    private(set) var snoozeMissed = false
+
+    /// Nil just reads it. Keeps the last known state when the Mac can't be reached, and says so of a change.
     func setSnooze(_ change: SnoozeChange?) async {
-        if let s = await backend.snooze(change) { snooze = s }
+        if let s = await backend.snooze(change) { snooze = s; snoozeMissed = false }
+        else if change != nil { snoozeMissed = true; AccessibilityNotification.Announcement(Self.loopMissedLine).post() }
     }
 }
 

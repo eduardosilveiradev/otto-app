@@ -80,9 +80,11 @@ struct DetailsView: View {
                     CardHero(look: look, act: act).listRowInsets(EdgeInsets()).listRowBackground(Color.clear).listRowSeparator(.hidden)
                 }
                 Group {
+                    if store.snoozeMissed { Section { MissedLine() } }
                     if let s = store.snooze, let until = s.until, until > .now { SnoozedPart(s: s, until: until) }
                     NeedsYouPart(job: $openJob, zoom: zoom)
-                    if let b = store.brief, b.asOf > .distantPast { TodayPart(b: b); StillOpenPart(loops: b.loops) }   // .distantPast: none came, not a clear day
+                    if store.brief != nil || store.briefMissed { TodayPart(b: store.brief) }
+                    if let b = store.brief { StillOpenPart(loops: b.loops) }
                     PagesPart(hasTasks: hasTasks, tasks: tasks, loops: loops, spent: spent, parcels: parcels, hasHealth: hasHealth, zoom: zoom)
                     if let b = store.brief { InboxPart(b: b); ComingUpPart(triggers: b.triggers) }
                     OttoPart(rules: hasRules || rulesSeen, changes: hasChangelog, changelog: changelog, zoom: zoom)
@@ -555,11 +557,15 @@ private struct NeedsYouPart: View {
 }
 
 private struct TodayPart: View {
-    let b: Brief
+    @Environment(OttoStore.self) private var store
+    let b: Brief?
     var body: some View {
+        // Only a brief from today knows what's on today: without one it's not a clear day, and yesterday's isn't today's.
+        let now = b.flatMap { Calendar.current.isDateInToday($0.asOf) ? $0 : nil }
         Section {
-            if b.events.isEmpty { Text("Nothing on the calendar").foregroundStyle(Color.quietInk) }
-            ForEach(b.events.sorted { $0.start < $1.start }) { e in
+            if let now { if now.events.isEmpty { Text("Nothing on the calendar").foregroundStyle(Color.quietInk) } }
+            else { Text(store.briefMissed ? "Can’t reach your Mac" : "Checking your calendar").foregroundStyle(Color.quietInk) }
+            ForEach((now?.events ?? []).sorted { $0.start < $1.start }) { e in
                 TimelineView(.everyMinute) { tl in
                     let now = tl.date, over = e.over(now)
                     // How soon, once that's a matter of minutes; before that its hours say it all.
@@ -569,7 +575,7 @@ private struct TodayPart: View {
                         .accessibilityValue(over ? "Over" : "")
                 }
             }
-        } header: { aside("Today") } footer: { aside("As of \(b.asOf.formatted(date: .omitted, time: .shortened))") }
+        } header: { aside("Today") } footer: { if let now { aside("As of \(now.asOf.formatted(date: .omitted, time: .shortened))") } }
     }
 }
 
@@ -623,9 +629,10 @@ private struct InboxPart: View {
 private struct ComingUpPart: View {
     let triggers: [Trigger]
     var body: some View {
-        if !triggers.isEmpty {
+        let next = triggers.filter { $0.next > .now }.sorted { $0.next < $1.next }.prefix(5)   // an old brief's have run by now
+        if !next.isEmpty {
             Section {
-                ForEach(triggers.sorted { $0.next < $1.next }.prefix(5)) { t in
+                ForEach(next) { t in
                     LabeledContent { value(t.next.formatted(.relative(presentation: .named))) } label: { Text(t.title).lineLimit(2) }
                 }
             } header: { aside("Coming up") }
@@ -649,7 +656,7 @@ private struct PagesPart: View {
             // Counted from the page's own list: the brief names only the loops that matter today.
             let open = loops?.open.filter { store.loopMarks[$0.id]?.done != true }.count
             page("Loops", "checklist", open.map { $0 == 0 ? "None open" : "\($0) open" })
-            let next = store.brief?.triggers.map(\.next).min()
+            let next = store.brief?.triggers.map(\.next).filter { $0 > .now }.min()
             page("Schedules", "calendar.badge.clock", next.map { Calendar.current.isDateInToday($0) ? $0.formatted(date: .omitted, time: .shortened) : $0.formatted(.relative(presentation: .named)) })
             page("Money", "creditcard", spent?.byCurrency.first.map { "\(money($0.total, $0.currency)) this month" })
             let arriving = parcels?.arriving().parcels.count ?? 0, coming = parcels?.packages.count { $0.status != "delivered" } ?? 0
@@ -695,6 +702,11 @@ private struct OttoPart: View {
     }
 }
 
+/// Under what you changed, when the Mac didn't take it.
+private struct MissedLine: View {
+    var body: some View { Text(OttoStore.loopMissedLine).font(.subheadline).foregroundStyle(Color.redInk) }
+}
+
 private struct PhonePart: View {
     @Environment(OttoStore.self) private var store
     @Binding var speakReplies: Bool?
@@ -706,6 +718,8 @@ private struct PhonePart: View {
     @State private var ringFlip: Bool?
     /// The Mac didn't answer the last flip, so the switch slid back: said under it.
     @State private var ringUnchanged = false
+    /// The same for "Speak replies".
+    @State private var speakUnchanged = false
     var body: some View {
         Section {
             Group {
@@ -719,8 +733,7 @@ private struct PhonePart: View {
                             .font(.subheadline).foregroundStyle(Color.quietInk)
                             .accessibilityHidden(true)   // the switch's hint
                         if ringUnchanged {
-                            Text("Didn’t change: your Mac didn’t answer. Try again.").font(.subheadline).foregroundStyle(Color.redInk)
-                                .transition(.opacity)
+                            MissedLine().transition(.opacity)
                         }
                     }
                     .animation(.spring(duration: 0.3, bounce: 0), value: ringUnchanged)
@@ -729,12 +742,21 @@ private struct PhonePart: View {
                 }
                 // Only once the server has said: a guessed "on" that can't be changed is worse than no row.
                 if let speak = speakReplies {
-                    Toggle("Speak replies when I speak", isOn: Binding(
-                        get: { speak },
-                        set: { on in
-                            speakReplies = on
-                            Task { speakReplies = await store.backend.speakReplies(set: on) ?? !on }
-                        }))
+                    VStack(alignment: .leading, spacing: 4) {
+                        Toggle("Speak replies when I speak", isOn: Binding(
+                            get: { speak },
+                            set: { on in
+                                speakReplies = on
+                                Task {
+                                    let said = await store.backend.speakReplies(set: on)
+                                    speakReplies = said ?? !on
+                                    speakUnchanged = said == nil
+                                    if said == nil { AccessibilityNotification.Announcement(OttoStore.loopMissedLine).post() }
+                                }
+                            }))
+                        if speakUnchanged { MissedLine().transition(.opacity) }
+                    }
+                    .animation(.spring(duration: 0.3, bounce: 0), value: speakUnchanged)
                 }
                 Toggle("Talk sounds", isOn: $talkSounds)
                 Toggle("Stay connected in background", isOn: $stayAwake)

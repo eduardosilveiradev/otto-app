@@ -256,7 +256,7 @@ struct CallSheet: View {
                     if !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         Menu {
                             Button { Task { await say("say") } } label: { Label("Say it word for word", systemImage: "speaker.wave.2") }
-                            Button { Task { await say("tell") } } label: { Label("Tell the bot", systemImage: "text.bubble") }
+                            Button { Task { await say("tell") } } label: { Label("Tell Otto what to do", systemImage: "text.bubble") }
                         } label: { SendArrow() } primaryAction: { Task { await say("say") } }
                         .padding(8)
                         .accessibilityLabel("Say it. Hold for more.")
@@ -291,7 +291,7 @@ struct CallSheet: View {
             return false
         }
         if r.ok {
-            note = ["say": "Said on the call.", "tell": "Passed to the bot.", "end": "Hanging up.", "takeover": "Ringing your phone."][action]
+            note = ["say": "Said on the call.", "tell": "Told Otto.", "end": "Hanging up.", "takeover": "Ringing your phone."][action]
             if action == "end" || action == "takeover" { handedOff = true; listener.stop() }
         } else {
             note = r.error ?? "Otto couldn’t do that."
