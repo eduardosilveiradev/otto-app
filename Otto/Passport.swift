@@ -144,20 +144,20 @@ struct InkStamp: View {
     var body: some View {
         ZStack {
             outline
-            VStack(spacing: 3) {
+            VStack(spacing: 2) {
                 if let c = stamp.countryName {
-                    Text(c).font(.system(size: 9, weight: .bold, design: .monospaced)).tracking(1.5).lineLimit(1).minimumScaleFactor(0.6)
+                    Text(c).font(.system(size: 11, weight: .bold, design: .monospaced)).tracking(1).lineLimit(1).minimumScaleFactor(0.6)
                 }
                 Text(stamp.code ?? String(stamp.headline.prefix(3)).uppercased())
                     .font(.system(size: 30, weight: .black, design: .rounded))
                 if stamp.code != nil, let city = stamp.city {
-                    Text(city.uppercased()).font(.system(size: 9, weight: .semibold)).tracking(1).lineLimit(1).minimumScaleFactor(0.6)
+                    Text(city.uppercased()).font(.system(size: 11, weight: .semibold)).tracking(0.5).lineLimit(1).minimumScaleFactor(0.6)
                 } else if stamp.code == nil {
-                    Text(stamp.headline.uppercased()).font(.system(size: 9, weight: .semibold)).tracking(1).lineLimit(1).minimumScaleFactor(0.6)
+                    Text(stamp.headline.uppercased()).font(.system(size: 11, weight: .semibold)).tracking(0.5).lineLimit(1).minimumScaleFactor(0.6)
                 }
-                Text(Self.date(stamp.first)).font(.system(size: 10, weight: .bold, design: .monospaced))
+                Text(Self.date(stamp.first)).font(.system(size: 11, weight: .bold, design: .monospaced))
                 if stamp.visits > 1 {
-                    Text("× \(stamp.visits)").font(.system(size: 9, weight: .bold, design: .monospaced))
+                    Text("× \(stamp.visits)").font(.system(size: 11, weight: .bold, design: .monospaced))
                 }
             }
             .padding(.horizontal, 18)

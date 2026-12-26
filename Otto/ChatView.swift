@@ -4048,7 +4048,8 @@ private struct SelectableText: UIViewRepresentable {
         let v = UITextView()
         v.isEditable = false
         v.isSelectable = true
-        v.font = .systemFont(ofSize: 17)
+        v.font = UIFontMetrics(forTextStyle: .body).scaledFont(for: .systemFont(ofSize: 17))   // 17 at the default text size
+        v.adjustsFontForContentSizeCategory = true
         v.textContainerInset = UIEdgeInsets(top: 28, left: 16, bottom: 16, right: 16)
         v.dataDetectorTypes = [.link, .phoneNumber]
         context.coordinator.web = web

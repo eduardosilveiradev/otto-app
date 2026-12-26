@@ -362,13 +362,13 @@ struct EmojiPanel: View {
 
     var body: some View {
         let s = m.style
-        let sets = [("clock", recents)] + Emoji.categories.map { ($0.icon, $0.items) }
+        let sets = [Emoji.Category(icon: "clock", name: "Recently used", items: recents)] + Emoji.categories
         VStack(spacing: 0) {
             ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHGrid(rows: Array(repeating: GridItem(.fixed(38), spacing: 2), count: 5), spacing: 2) {
                         ForEach(sets.indices, id: \.self) { i in
-                            ForEach(Array(sets[i].1.enumerated()), id: \.offset) { j, e in
+                            ForEach(Array(sets[i].items.enumerated()), id: \.offset) { j, e in
                                 Button { pick(e) } label: { Text(e).font(.system(size: 30)).frame(width: 42, height: 38) }
                                     .id(j == 0 ? "cat\(i)" : "\(i)-\(j)")
                             }
@@ -384,10 +384,12 @@ struct EmojiPanel: View {
                 ForEach(sets.indices, id: \.self) { i in
                     if i > 0 || !recents.isEmpty {
                         Button { cat = i; jump += 1 } label: {
-                            Image(systemName: sets[i].0).font(.system(size: 15))
+                            Image(systemName: sets[i].icon).font(.system(size: 15))
                                 .frame(maxWidth: .infinity, minHeight: 44)
                                 .background(cat == i ? Circle().fill(s.specialKey.color).frame(width: 30, height: 30) : nil)
                         }
+                        .accessibilityLabel(sets[i].name)
+                        .accessibilityAddTraits(cat == i ? .isSelected : [])
                     }
                 }
                 Button { m.deleteBackward() } label: { Image(systemName: "delete.left").frame(width: 46, height: 44) }
