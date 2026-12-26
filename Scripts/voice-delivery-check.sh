@@ -26,6 +26,7 @@ struct CallRecord: Codable, Hashable {}
 enum KeyboardCode { nonisolated(unsafe) static var cleared: [String] = []; static func clear(_ code: String) { cleared.append(code) } }
 struct Card: Codable, Hashable { var actions: [ActionButton]? }
 enum ImageStore { static func data(_ id: UUID) -> Data? { nil }; static func save(_ data: Data, for id: UUID) -> Bool { true } }
+enum MediaCache { nonisolated(unsafe) static var forgotten: [String] = []; static func forget(_ files: [RemoteFile]) { forgotten += files.map(\.id) } }
 enum VoiceStore { static var audio: Data? = Data([1]); static func data(_ id: UUID) -> Data? { audio } }
 enum Notifier {
     static let shared = NotifierStub()
@@ -313,6 +314,23 @@ cat >> "$T/check.swift" <<'SWIFT'
         let both = await HistoryDecoder(spoken).history(background: false, limit: 50, since: nil) ?? []
         assert(both.count == 2 && both[0].isVoice && both[0].audio?.id == "f1" && both[0].text == "call the plumber" && both[0].wireID == mac)
         assert(!both[1].isVoice && both[1].audio == nil && both[1].text == "typed")
+        // A photo of yours from another device comes with its files: they say it, not the words the server puts there for one
+        // that had none. Yours stay, and so does the word where there's no file to show (gone from the Mac).
+        let shot: [String: Any] = ["id": "p1", "name": "photo 1", "kind": "image"]
+        func own(_ text: String, _ rest: [String: Any]) -> [String: Any] { ["dir": "in", "text": text, "ts": "2026-01-01T12:00:00Z", "id": text].merging(rest) { $1 } }
+        let shots = try! JSONSerialization.data(withJSONObject: [
+            own("(photo)", ["files": [shot]]), own("(2 photos)", ["files": [shot, shot]]), own("the view (photo)", ["files": [shot]]), own("(photo) ", [:]), own("(voice message)", ["voice": shot]),
+        ])
+        let pictures = await HistoryDecoder(shots).history(background: false, limit: 50, since: nil) ?? []
+        assert(pictures.map(\.text) == ["", "", "the view (photo)", "(photo) ", ""] && pictures.map { $0.files?.count ?? 0 } == [1, 2, 1, 0, 0])
+        // One kept as the word from before becomes the photo; one sent from here keeps its own copy and its own words.
+        var here = Message(from: .me, text: "", serverID: "(2 photos)"); here.photo = true
+        store.messages = [Message(from: .me, text: "(photo)", serverID: "(photo)"), here]
+        backend.rows = pictures.filter { ["(photo)", "(2 photos)"].contains($0.wireID) }
+        await store.catchUp(notify: false)
+        assert(store.messages.count == 2 && store.messages[0].files?.first?.id == "p1" && store.messages[0].text.isEmpty && store.messages[1].files == nil)
+        store.drop(["(photo)"])
+        assert(MediaCache.forgotten == ["p1"], "taken back, its photo leaves the phone too")
         // The live echo frame: same, with and without the object.
         let live = Sink()
         let frames = HistoryDecoder(Data())
@@ -320,6 +338,8 @@ cat >> "$T/check.swift" <<'SWIFT'
         frames.echo(Data(#"{"type":"echo","id":"e2","text":"hi","ts":"2026-01-01T12:00:00Z"}"#.utf8), live)
         assert(live.got.count == 2 && live.got[0].isVoice && live.got[0].audio?.id == "f2" && live.got[0].wireID == "e1")
         assert(!live.got[1].isVoice && live.got[1].audio == nil)
+        frames.echo(Data(#"{"type":"echo","id":"e3","text":"(photo)","ts":"2026-01-01T12:00:00Z","files":[{"id":"p1","name":"photo 1","kind":"image"}]}"#.utf8), live)
+        assert(live.got[2].from == .me && live.got[2].files?.first?.id == "p1" && live.got[2].text.isEmpty)
         // A note already stored as text (from before the server said so) turns into voice on the merge;
         // a typed one next to it is left alone.
         VoiceStore.audio = nil

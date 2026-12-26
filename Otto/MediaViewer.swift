@@ -10,22 +10,53 @@ final class MediaViewer {
     var start: String? = ProcessInfo.processInfo.arguments.contains("-media") ? "" : nil
 }
 
-/// Photo bytes Otto sent, fetched once and shared by the bubble and the viewer.
+/// The files of the thread, Otto's photos and voice notes above all: fetched once, kept in Caches (iOS empties it when
+/// space runs low, and then they're fetched again), and shared by the bubble and the viewer.
 /// Like `OttoBackend.file`: nil when the file is gone, a throw when it couldn't be fetched.
 @MainActor enum MediaCache {
     static var data: [String: Data] = [:]
     static func load(_ file: RemoteFile, from backend: any OttoBackend) async throws -> Data? {
         if let hit = data[file.id] { return hit }
-        let d = try await backend.file(file.id)
+        // A video has its own copy, with the ending a player needs (`url`); sample files aren't worth one.
+        let kept = file.kind == "video" || backend is MockBackend ? nil : Self.kept(file.id)
+        var d: Data?
+        if let kept { d = await Task.detached { try? Data(contentsOf: kept) }.value }
+        if d == nil {
+            d = try await backend.file(file.id)
+            if let kept, let bytes = d { Task.detached { try? bytes.write(to: kept, options: .atomic) } }
+        }
         if let d {
             data[file.id] = d
-            if file.kind == "image" && tints[file.id] == nil { tints[file.id] = average(d) }
+            if file.kind == "image" {
+                if tints[file.id] == nil { tints[file.id] = average(d) }
+                if shapes[file.id] == nil, let s = UIImage(data: d)?.size, s.height > 0 { shapes[file.id] = s.width / s.height }
+            }
         }
         return d
     }
+    private static func kept(_ id: String) -> URL { .cachesDirectory.appending(path: "media-\(id)") }
 
-    /// Each photo's average colour (0xRRGGBB), kept across launches: the bytes live in memory only,
-    /// so every launch fetches the thread's photos again, and each one loads into its own colour.
+    /// Their message was taken back: nothing of them stays on the phone.
+    static func forget(_ files: [RemoteFile]) {
+        for f in files {
+            data[f.id] = nil; thumbs[f.id] = nil; tints[f.id] = nil; shapes[f.id] = nil
+            for url in [kept(f.id), video(f)] { try? FileManager.default.removeItem(at: url) }
+        }
+    }
+
+    /// Each photo's width over its height, kept across launches: the box that waits for it is the size it will be, so
+    /// the thread doesn't move when it lands.
+    static var shapes: [String: Double] = UserDefaults.standard.dictionary(forKey: "otto.photoShapes") as? [String: Double] ?? [:] {
+        didSet { UserDefaults.standard.set(shapes, forKey: "otto.photoShapes") }
+    }
+    /// The room a photo takes in the thread (`RemoteFileView`: 280 by 340 at most), or a square while its shape isn't known.
+    static func box(_ id: String) -> CGSize {
+        guard let shape = shapes[id], shape > 0 else { return CGSize(width: 220, height: 220) }
+        let width = min(280, 340 * shape)
+        return CGSize(width: width, height: width / shape)
+    }
+
+    /// Each photo's average colour (0xRRGGBB), kept across launches: one that has to be fetched loads into its own colour.
     // ponytail: one entry per photo ever shown, never pruned; trim to the thread's files if it grows.
     static var tints: [String: Int] = UserDefaults.standard.dictionary(forKey: "otto.photoTints") as? [String: Int] ?? [:] {
         didSet { UserDefaults.standard.set(tints, forKey: "otto.photoTints") }
@@ -47,12 +78,16 @@ final class MediaViewer {
 
     /// A video needs a file to play from: the bytes written once to caches, named by id.
     static func url(_ file: RemoteFile, from backend: any OttoBackend) async throws -> URL? {
-        let ext = (file.name as NSString).pathExtension
-        let url = URL.cachesDirectory.appending(path: "media-\(file.id).\(ext.isEmpty ? "mp4" : ext)")
+        let url = video(file)
         if FileManager.default.fileExists(atPath: url.path) { return url }
         guard let d = try await load(file, from: backend), (try? d.write(to: url)) != nil else { return nil }
         data[file.id] = nil   // the file holds it now; don't keep a second copy in memory
         return url
+    }
+
+    private static func video(_ file: RemoteFile) -> URL {
+        let ext = (file.name as NSString).pathExtension
+        return .cachesDirectory.appending(path: "media-\(file.id).\(ext.isEmpty ? "mp4" : ext)")
     }
 
     static var thumbs: [String: UIImage] = [:]
@@ -88,7 +123,7 @@ extension Text {
     static var couldntLoad: Text { Text("Couldn’t load. ").foregroundStyle(Color.quietInk) + Text("Try again").fontWeight(.semibold).foregroundStyle(Color.actionInk) }
 }
 
-/// One photo in the thread, yours (the JPEG you sent) or Otto's (fetched on demand).
+/// One photo in the thread, yours (the JPEG you sent) or one the Mac has (fetched on demand).
 struct MediaItem: Identifiable {
     let id: String
     let date: Date
@@ -122,6 +157,7 @@ struct MediaViewerView: View {
     @State private var chrome = true
     @State private var drop: CGFloat = 0
     @State private var sharing: Any?
+    @State private var unshared = false
 
     var body: some View {
         ZStack {
@@ -163,6 +199,7 @@ struct MediaViewerView: View {
         .sheet(item: Binding(get: { sharing.map(Shared.init) }, set: { _ in sharing = nil })) {
             ShareSheet(items: [$0.item]).presentationDetents([.medium, .large])
         }
+        .alert("Couldn’t load it", isPresented: $unshared) { Button("OK") {} } message: { Text("Your Mac didn’t answer, or doesn’t have it any more.") }
     }
 
     private struct Shared: Identifiable { let id = UUID(); let item: Any }
@@ -191,8 +228,9 @@ struct MediaViewerView: View {
                     guard let i else { return }
                     let item = items[i]
                     Task {
-                        if item.isVideo, let f = item.file { sharing = try? await MediaCache.url(f, from: store.backend) }
-                        else { sharing = await MediaPage.image(item, store: store) }
+                        if item.isVideo, let f = item.file {
+                            if let url = try? await MediaCache.url(f, from: store.backend) { sharing = url } else { unshared = true }
+                        } else if let image = try? await MediaPage.image(item, store: store) { sharing = image } else { unshared = true }
                     }
                 } label: {
                     Image(systemName: "square.and.arrow.up").font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44)
@@ -214,14 +252,20 @@ private struct MediaPage: View {
     let store: OttoStore
     @Binding var zoomed: Bool
     @State private var image: UIImage?
+    /// Couldn't be fetched: tap to try again, and it tries again once the connection is back.
+    @State private var failed = false
+    /// The Mac no longer has it.
+    @State private var gone = false
+    @State private var tries = 0
     @State private var scale: CGFloat = 1
     @State private var base: CGFloat = 1
     @State private var pan: CGSize = .zero
     @State private var panBase: CGSize = .zero
 
-    static func image(_ item: MediaItem, store: OttoStore) async -> UIImage? {
+    /// Nil when it's gone, a throw when it couldn't be fetched, as `OttoBackend.file`.
+    static func image(_ item: MediaItem, store: OttoStore) async throws -> UIImage? {
         if let load = item.local { return load().flatMap(UIImage.init(data:)) }
-        guard let f = item.file, let d = try? await MediaCache.load(f, from: store.backend) else { return nil }
+        guard let f = item.file, let d = try await MediaCache.load(f, from: store.backend) else { return nil }
         return UIImage(data: d)
     }
 
@@ -232,6 +276,13 @@ private struct MediaPage: View {
                     Image(uiImage: image).resizable().scaledToFit()
                         .scaleEffect(scale)
                         .offset(pan)
+                } else if gone {
+                    Label("No longer available", systemImage: "exclamationmark.triangle").foregroundStyle(.white)
+                } else if failed {
+                    VStack(spacing: 12) {
+                        Label("Couldn’t load this photo", systemImage: "exclamationmark.triangle").foregroundStyle(.white)
+                        Button("Try again") { tries += 1 }.buttonStyle(.bordered).tint(.white)
+                    }
                 } else {
                     ProgressView().tint(.white)
                 }
@@ -240,12 +291,12 @@ private struct MediaPage: View {
             .contentShape(.rect)
             .gesture(
                 MagnifyGesture()
-                    .onChanged { scale = max(1, base * $0.magnification) }
+                    .onChanged { scale = min(max(1, base * $0.magnification), 6); pan = held(pan, in: geo.size) }
                     .onEnded { _ in settle() }
             )
             .simultaneousGesture(
                 DragGesture()
-                    .onChanged { pan = CGSize(width: panBase.width + $0.translation.width, height: panBase.height + $0.translation.height) }
+                    .onChanged { pan = held(CGSize(width: panBase.width + $0.translation.width, height: panBase.height + $0.translation.height), in: geo.size) }
                     .onEnded { _ in panBase = pan; settle() },
                 including: scale > 1 ? .all : .subviews
             )
@@ -256,7 +307,19 @@ private struct MediaPage: View {
                 base = scale; panBase = pan; zoomed = scale > 1
             }
         }
-        .task(id: item.id) { image = await Self.image(item, store: store) }
+        .task(id: "\(item.id) \(tries)") {
+            guard image == nil else { return }
+            failed = false
+            do { image = try await Self.image(item, store: store); gone = image == nil } catch { failed = !Task.isCancelled }
+        }
+        .onChange(of: store.connected) { if store.connected && failed { tries += 1 } }
+    }
+
+    /// The picture never leaves the place it had at 1×, however far it's dragged.
+    private func held(_ pan: CGSize, in room: CGSize) -> CGSize {
+        guard let s = image?.size, s.width > 0, s.height > 0 else { return .zero }
+        let fit = min(room.width / s.width, room.height / s.height)
+        return BrowserFullScreen.kept(pan, in: CGSize(width: s.width * fit, height: s.height * fit), zoom: scale)
     }
 
     private func settle() {

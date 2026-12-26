@@ -301,7 +301,7 @@ struct MessagePage: View {
                 }
                 ForEach(m.files ?? [], id: \.id) { f in
                     // A photo or video here is to look at: the full-screen viewer only knows the thread's.
-                    RemoteFileView(file: f).allowsHitTesting(f.kind != "image" && f.kind != "video")
+                    RemoteFileView(file: f, mine: m.from == .me).allowsHitTesting(f.kind != "image" && f.kind != "video")
                 }
                 if let card { CardView(card: card) { _ in } }
             }

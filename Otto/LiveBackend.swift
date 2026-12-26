@@ -38,7 +38,7 @@ import Foundation
 ///                   "scopes":["task","always"] with "rule":"…" (a yes that lasts) and "draft":{"channel","to","cc"?,"subject"?,"body"}
 ///                  {"type":"read","ids":["<uuid>"]}   your messages Otto has taken in
 ///                  {"type":"terminal","text":"first six words…","ts":"<ISO>"}   a prompt typed in Otto's terminal
-///                  {"type":"echo","id","text","ts","shared"?}   yours, from the share sheet or the dashboard
+///                  {"type":"echo","id","text","ts","shared"?,"files"?,"voice"?}   yours, from the share sheet or the dashboard
 ///                  {"type":"todos","items":[{"text","status":"pending"|"in_progress"|"completed"}]}   Otto's to-do list while it works; [] when done
 ///                  {"type":"open_todos","items":[{"text","status":"pending"|"in_progress"}]}   its open to-dos, idle too; on connect and on change
 ///                  {"type":"browser","image":"data:image/jpeg;base64,…"|null,"caption":"example.com · clicks Generate","url","ts":<epoch ms>}
@@ -288,9 +288,9 @@ final class LiveBackend: OttoBackend {
         var m = r.kind == "terminal" ? terminal(r.text, ts: r.ts)
         : r.dir == "in"
             // Preserve the exact wire ID, including UUID casing from other devices.
-            // A voice note of yours from another device (the Mac) carries the server's copy of its audio.
-            ? Message(id: r.id.flatMap(UUID.init(uuidString:)) ?? UUID(), from: .me, text: r.text, date: date(r.ts) ?? Date(), isVoice: r.voice != nil,
-                      shared: r.shared, serverID: r.id, read: r.read, audio: r.voice)
+            // A voice note or a photo of yours from another device (the Mac) carries the server's copy.
+            ? Message(id: r.id.flatMap(UUID.init(uuidString:)) ?? UUID(), from: .me, text: Message.typed(r.text, files: r.files, voice: r.voice), date: date(r.ts) ?? Date(),
+                      isVoice: r.voice != nil, shared: r.shared, serverID: r.id, read: r.read, files: r.files, audio: r.voice)
             : Message(from: .otto, text: r.text, date: date(r.ts) ?? Date(),
                       buttons: (r.buttons ?? []).map(\.button),
                       isVoice: r.voice != nil || r.voicePending == true, serverID: r.id, replyTo: r.reply_to, files: r.files, audio: r.voice,
@@ -757,8 +757,8 @@ final class LiveBackend: OttoBackend {
         }
         // Yours, sent from somewhere other than this thread (the share sheet, the dashboard). Same id as /app/history gives it.
         if f.type == "echo", let text = f.text {
-            out.yield(Message(id: f.id.flatMap(UUID.init(uuidString:)) ?? UUID(), from: .me, text: text, date: Self.date(f.ts) ?? Date(),
-                              isVoice: f.voice != nil, shared: f.shared, serverID: f.id, audio: f.voice))
+            out.yield(Message(id: f.id.flatMap(UUID.init(uuidString:)) ?? UUID(), from: .me, text: Message.typed(text, files: f.files, voice: f.voice), date: Self.date(f.ts) ?? Date(),
+                              isVoice: f.voice != nil, shared: f.shared, serverID: f.id, files: f.files, audio: f.voice))
             return
         }
         guard f.type == "message", let text = f.text else { return }
