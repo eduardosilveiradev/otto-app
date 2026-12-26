@@ -8,7 +8,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 T=$(mktemp -d)/check.swift
-{ echo 'import Foundation'
+# CoreGraphics by name: with Foundation alone, CGSize has no `zero` and CGPoint can't be compared.
+{ printf 'import CoreGraphics\nimport Foundation\n'
   sed -n '/^struct BrowserTile:/,/^}/p' Otto/Backend.swift
   sed -n '/^enum BrowserFrame:/,/^}/p' Otto/Backend.swift
   for t in 'struct PageTold:' 'struct PageScrolled:' 'struct PageCaret:' 'struct PageAhead ' 'struct OwnPage:' 'struct PageQuestion:' 'struct PageAsk:' 'struct LoginForm:' 'enum OwnBrowserEvent:' 'enum OwnBrowserWords ' 'enum PageMath '; do
@@ -99,7 +100,10 @@ print("own browser ok")
 // what comes with a picture: whole, or not at all
 let told = #"{"type":"browser","source":"server","state":"idle","driver":"user","url":"https://a.example","image":null,"width":390,"height":700,"sharp":false,"after":1794500000001,"scroll":{"x":0,"y":40,"maxX":0,"maxY":900},"caret":{"x":10.5,"y":20,"right":200,"size":16,"weight":400,"color":"rgb(0, 0, 0)","kind":"mono","paper":"rgba(255, 255, 255, 0.5)"},"ts":1}"#
 guard case .page(let t)? = own(told), let mark = t.told.caret else { fatalError("nothing told") }
-assert(!t.sharp && t.told.after == 1794500000001 && t.told.scroll == PageScrolled(x: 0, y: 40, maxX: 0, maxY: 900) && mark.x == 10.5 && mark.kind == .mono && mark.paper?.alpha == 0.5)
+assert(!t.sharp && t.told.after == 1794500000001)
+assert(t.told.scroll == PageScrolled(x: 0, y: 40, maxX: 0, maxY: 900))
+assert(mark.x == 10.5 && mark.kind == PageCaret.Kind.mono)
+assert(mark.paper?.alpha == 0.5)
 guard case .page(let odd)? = own(told.replacingOccurrences(of: #""rgb(0, 0, 0)""#, with: #""url(x)""#)) else { fatalError("no page") }
 assert(odd.told.caret == nil && p.sharp && p.told == PageTold())
 for bad in ["", "red", "rgb(1, 2)", "rgb(1, 2, 300)", "rgb(a, b, c)", "rgb(1, 2, 3", "#fff"] { assert(PageCaret.Paint(bad) == nil, bad) }

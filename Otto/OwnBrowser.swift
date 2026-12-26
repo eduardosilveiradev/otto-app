@@ -33,7 +33,9 @@ struct PageTold: Equatable {
 }
 /// The room for the page on this screen, in points, and how many pixels one of them has.
 struct PageRoom: Equatable { let size: CGSize, scale: Double }
-struct PageScrolled: Equatable, Decodable { var x: Double, y: Double, maxX: Double, maxY: Double }
+struct PageScrolled: Equatable, Decodable {
+    var x: Double, y: Double, maxX: Double, maxY: Double
+}
 
 /// The page's cursor, in the page's own pixels, and how its letters look: `y` is the middle of the line, `right` the end of the
 /// field, and `paper` a colour to paint over the field's hint first.
