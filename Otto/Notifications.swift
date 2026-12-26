@@ -95,10 +95,11 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         // relevance score instead: it orders the scheduled summary, and may inform Priority Notifications.
         // One subject per stack, so an Apple Intelligence summary of the stack is about one thing.
         post(m.words, thread: m.thread ?? "otto", id: m.wireID,
-             relevance: m.level == "timeSensitive" ? 1 : m.thread == "chat" ? 0.8 : 0.5)
+             relevance: m.level == "timeSensitive" ? 1 : m.thread == "chat" ? 0.8 : 0.5, task: m.task?.id)
     }
 
-    func post(_ body: String, thread: String, id: String, relevance: Double = 0.7) {
+    /// `task`: the one it's about, which a tap on it opens.
+    func post(_ body: String, thread: String, id: String, relevance: Double = 0.7, task: String? = nil) {
         let content = UNMutableNotificationContent()
         content.title = "Otto"
         content.body = body
@@ -106,6 +107,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         content.categoryIdentifier = Self.category
         content.threadIdentifier = thread
         content.relevanceScore = relevance
+        if let task { content.userInfo["task"] = task }
         // The icon counts what came in while the app was away; opening it clears both (see clearAll).
         let unread = UserDefaults.standard.integer(forKey: Self.unreadKey) + 1
         UserDefaults.standard.set(unread, forKey: Self.unreadKey)
@@ -203,6 +205,11 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         if response.actionIdentifier == UNNotificationDefaultActionIdentifier {
             let named = response.notification.request.identifier   // the message's wire id (post)
             let id = named.hasPrefix(Self.unsent) ? String(named.dropFirst(Self.unsent.count)) : named
+            // About a task: its page, over the thread.
+            if let task = info["task"] as? String, OwnTask.isID(task) {
+                Task { @MainActor in OttoStore.shared.landOn = id; Doors.open("task", person: task); done() }
+                return
+            }
             Task { @MainActor in OttoStore.shared.landOn = id; Doors.open("chat"); done() }
             return
         }

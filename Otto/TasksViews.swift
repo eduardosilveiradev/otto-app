@@ -33,18 +33,33 @@ struct DashTasks: Decodable {
     let running: [Row], waiting: [Row], upcoming: [Row], done: [Row]
     /// What the Mac couldn't read just now: these lists may not be all there is.
     let missing: [String]
+    /// The tasks Otto works on by himself, with the coding jobs among them (OwnTasks.swift). Nil from an Otto before them: then
+    /// the four lists are all there is.
+    let own: [OwnTask]?, resolved: [OwnTask]
+    /// Show-off mode is on.
+    let hidden: Bool
 
-    private enum Key: String, CodingKey { case running, waiting, upcoming, done, missing }
+    /// Asks for those as well. An older Otto answers with the four lists alone.
+    static let query = ["v": "2"]
+
+    private enum Key: String, CodingKey { case running, waiting, upcoming, done, missing, tasks, resolved, hidden }
     init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: Key.self)
         func rows(_ k: Key) throws -> [Row] { try c.decode([Maybe<Row>].self, forKey: k).compactMap(\.value) }
         running = try rows(.running); waiting = try rows(.waiting); upcoming = try rows(.upcoming); done = try rows(.done)
         missing = (try? c.decode([String].self, forKey: .missing)) ?? []
+        own = (try? c.decodeIfPresent([Maybe<OwnTask>].self, forKey: .tasks))?.map { $0.compactMap(\.value) }
+        resolved = ((try? c.decodeIfPresent([Maybe<OwnTask>].self, forKey: .resolved)) ?? nil ?? []).compactMap(\.value)
+        hidden = ((try? c.decodeIfPresent(Bool.self, forKey: .hidden)) ?? nil) ?? false
     }
     var isEmpty: Bool { running.isEmpty && waiting.isEmpty && upcoming.isEmpty && done.isEmpty }
 
-    /// What stands at the end of its row on the contact card.
-    var news: String? { !waiting.isEmpty ? "\(waiting.count) waiting" : !running.isEmpty ? "\(running.count) running" : nil }
+    /// What stands at the end of its row on the contact card. `rows`: the tasks as the socket last had them.
+    func news(_ rows: [OwnTask]? = nil) -> String? {
+        let mine = OwnParts.live(own ?? [], rows)
+        let waits = waiting.count + mine.count(where: \.needsYou), runs = running.count + mine.count { $0.state == "working" }
+        return waits > 0 ? "\(waits) waiting" : runs > 0 ? "\(runs) running" : nil
+    }
 }
 
 /// GET /app/made, a page of it.
@@ -132,7 +147,7 @@ enum TaskWords {
 
 struct TasksScreen: View {
     var body: some View {
-        Loaded(path: "tasks") { (t: DashTasks, reload) in TasksList(t: t, reload: reload) }
+        Loaded(path: "tasks", query: DashTasks.query) { (t: DashTasks, reload) in TasksList(t: t, reload: reload) }
             .pageTitle("Tasks")
     }
 }
@@ -150,25 +165,28 @@ private struct TasksList: View {
     @State private var readAt = ContinuousClock.now
     @State private var seen: Pulse?
     @Namespace private var zoom
+    @State private var find = ""
+    @AppStorage("otto.tasks.sort") private var sort = OwnSort.state
+    @AppStorage("otto.tasks.resolved") private var unfolded = false
 
     /// What tells that the list has changed: the Mac sends no frame for it.
-    private struct Pulse: Equatable { var approvals: [String], jobs: [String], helpers: [String], todos: [TodoItem], form: String?, front: Bool, connected: Bool }
+    private struct Pulse: Equatable { var approvals: [String], jobs: [String], helpers: [String], todos: [TodoItem], form: String?, own: Int?, front: Bool, connected: Bool }
     private var pulse: Pulse {
         Pulse(approvals: store.approvals.map(\.id), jobs: store.jobs.byID.values.map { "\($0.id) \($0.state)" }.sorted(), helpers: store.helpers.map { "\($0.id) \($0.state)" },
-              todos: store.openTodos, form: store.own.form?.id, front: phase == .active, connected: store.connected)
+              todos: store.openTodos, form: store.own.form?.id, own: store.work.rows?.count, front: phase == .active, connected: store.connected)
     }
 
+    /// The open ones: the jobs as the Mac listed them, and the tasks as the socket has them, which is newer.
+    private var mine: [OwnTask] { OwnParts.live(t.own ?? [], store.work.rows) }
+
     var body: some View {
-        List {
-            if let words = TaskWords.missing(t.missing) { Section { Text(words).font(.subheadline).foregroundStyle(Color.quietInk).openRows(0) } }
-            part("Running now", t.running)
-            part("Waiting for you", t.waiting)
-            part("Coming up", t.upcoming)
-            part("Done in the last week", t.done)
-        }
+        List { if t.own == nil { lists } else { whole } }
         .pageList()
+        .modifier(FindTasks(on: t.own != nil && !t.hidden, find: $find, sort: $sort))
         // With something missing it isn't "nothing": the line above says what couldn't be read.
-        .emptyState(t.isEmpty && t.missing.isEmpty, "Nothing on the go", "What Otto is doing, what waits for you and what’s coming up show here.")
+        .emptyState(t.own == nil && t.isEmpty && t.missing.isEmpty, "Nothing on the go", "What Otto is doing, what waits for you and what’s coming up show here.")
+        .emptyState(t.hidden, "Hidden for now", "Show-off mode is on, so what Otto works on stays off screen.")
+        .onChange(of: t.own, initial: true) { if let own = t.own, !t.hidden { store.work.tell(own) } }
         .refreshable { await read() }
         .sheet(isPresented: Binding(get: { job != nil }, set: { if !$0 { job = nil } })) {
             if let id = job { JobSheet(id: id).environment(store).navigationTransition(.zoom(sourceID: id, in: zoom)) }
@@ -186,6 +204,85 @@ private struct TasksList: View {
     }
 
     private func read() async { over = nil; await reload(); readAt = .now }
+
+    /// As an Otto from before the tasks answers.
+    @ViewBuilder private var lists: some View {
+        gaps
+        part("Running now", t.running)
+        part("Waiting for you", t.waiting)
+        part("Coming up", t.upcoming)
+        part("Done in the last week", t.done)
+    }
+    @ViewBuilder private var gaps: some View {
+        if let words = TaskWords.missing(t.missing) { Section { Text(words).font(.subheadline).foregroundStyle(Color.quietInk).openRows(0) } }
+    }
+
+    /// What needs you, what works, what's queued or stopped, what's coming up, and what's done, folded. A box on top hands him more.
+    @ViewBuilder private var whole: some View {
+        let open = OwnParts.sorted(mine.filter { hit($0) }, by: sort), out = store.work.waiting(for: nil)
+        let waiting = t.waiting.filter { hit($0) }, running = t.running.filter { hit($0) }, upcoming = t.upcoming.filter { hit($0) }
+        let closed = t.resolved.filter { hit($0) && !store.work.gone.contains($0.id) && store.work.row($0.id) == nil }, done = t.done.filter { hit($0) }
+        Section {
+            TaskBox(prompt: "Give Otto something to work on", send: "Start on it", draft: "") { store.work.say($0) }.openRows(0)
+            ForEach(out) { s in VStack(alignment: .leading, spacing: 4) { Text(verbatim: s.text).lineLimit(3); TaskWaits(s: s) }.openRows(6) }
+        }
+        gaps
+        if sort == .state {
+            mixed("Needs you", open.filter { OwnParts.part($0) == 0 }, waiting, in: open)
+            mixed("Working", open.filter { OwnParts.part($0) == 1 }, running, in: open)
+            mixed("Queued and stopped", open.filter { OwnParts.part($0) == 2 }, [], in: open)
+        } else {
+            part("Needs you", waiting)   // these come first however the rest is sorted
+            mixed("Open", open, running, in: open)
+        }
+        part("Coming up", upcoming)
+        if !closed.isEmpty || !done.isEmpty {
+            let shown = unfolded || !find.isEmpty
+            Section {
+                if shown { ForEach(closed) { own($0, in: closed) }.openRows(6); ForEach(done) { row($0) }.openRows(6) }
+            } header: {
+                Button { withAnimation(.easeOut(duration: 0.2)) { unfolded.toggle() } } label: {
+                    HStack(spacing: 8) {
+                        PartTitle("Resolved", count: closed.count + done.count)
+                        Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Color.quietInk).rotationEffect(.degrees(shown ? 90 : 0)).accessibilityHidden(true)
+                        Spacer(minLength: 0)
+                    }
+                    .frame(minHeight: 36).contentShape(.rect)
+                }
+                .buttonStyle(.press).accessibilityValue(shown ? "Expanded" : "Collapsed").partHeader()
+            }
+        }
+        if t.missing.isEmpty, open.isEmpty, waiting.isEmpty, running.isEmpty, upcoming.isEmpty, closed.isEmpty, done.isEmpty, out.isEmpty {
+            Section {
+                Text(find.isEmpty ? "Nothing on the go. Write above what you’d like done, like “find three quiet hotels near the station”. Otto works on it by himself while you go on texting him." : "Nothing with “\(find)”.")
+                    .foregroundStyle(Color.quietInk).openRows(0)
+            }
+        }
+    }
+
+    private func hit(_ r: DashTasks.Row) -> Bool { find.isEmpty || OwnParts.holds(find, [r.title, r.text, r.detail]) }
+    private func hit(_ r: OwnTask) -> Bool { find.isEmpty || OwnParts.holds(find, [r.title, r.summary, r.words]) }
+
+    @ViewBuilder private func mixed(_ title: LocalizedStringKey, _ mine: [OwnTask], _ others: [DashTasks.Row], in open: [OwnTask]) -> some View {
+        if !mine.isEmpty || !others.isEmpty {
+            Section { ForEach(mine) { own($0, in: open) }.openRows(6); ForEach(others) { row($0) }.openRows(6) } header: { PartTitle(title, count: mine.count + others.count).partHeader() }
+        }
+    }
+
+    /// `list`: the ones it stands among, for the one before and the one after on its page.
+    private func own(_ r: OwnTask, in list: [OwnTask]) -> some View {
+        HStack(spacing: 12) {
+            GlyphTile(symbol: r.job != nil ? "apple.terminal" : r.symbol)
+            if let id = r.job {
+                Button { job = id } label: { OwnTaskRow(task: r) }.buttonStyle(.press).matchedTransitionSource(id: id, in: zoom)
+            } else {
+                NavigationLink { OwnTaskScreen(id: r.id, order: list.filter { $0.job == nil }.map(\.id)) } label: { OwnTaskRow(task: r) }
+            }
+        }
+        .swipeActions {
+            if r.job == nil, r.state == "ready" || r.state == "stopped" { Button("Done") { Task { if await store.work.act(r.id, "resolve") == nil { await read() } } }.tint(.green) }
+        }
+    }
 
     @ViewBuilder private func part(_ title: LocalizedStringKey, _ rows: [DashTasks.Row]) -> some View {
         if !rows.isEmpty {
@@ -270,6 +367,26 @@ private struct TasksList: View {
         await read()
         flipped.remove(row)
         return true
+    }
+}
+
+/// The search field and the way it's sorted, on a page that has them.
+private struct FindTasks: ViewModifier {
+    let on: Bool
+    @Binding var find: String
+    @Binding var sort: OwnSort
+    func body(content: Content) -> some View {
+        content
+            .searchable(if: on, text: $find, prompt: "Search tasks")
+            .toolbar {
+                if on {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Menu("Sort", systemImage: "arrow.up.arrow.down") {
+                            Picker("Sort", selection: $sort) { ForEach(OwnSort.allCases, id: \.self) { Text($0.words).tag($0) } }
+                        }
+                    }
+                }
+            }
     }
 }
 

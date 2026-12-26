@@ -181,10 +181,11 @@ struct DetailsView: View {
         async let m: DashMoney? = store.backend.dash("money", query: ["month": monthKey()])
         async let p: DashPackages? = store.backend.dash("packages")
         async let l: DashLoops? = store.backend.dash("loops")
-        async let t: DashTasks? = store.backend.dash("tasks")
+        async let t: DashTasks? = store.backend.dash("tasks", query: DashTasks.query)
         let (month, list, open, now) = await (m, p, l, t)
         withAnimation(.easeOut(duration: 0.2)) {
             spent = month; parcels = list; loops = open; tasks = now
+            if let own = now?.own { store.work.tell(own) }
             if now != nil { hasTasks = true } else if store.backend.dashFailure("tasks") == 404 { hasTasks = false }
         }
     }
@@ -657,7 +658,7 @@ private struct PagesPart: View {
     let zoom: Namespace.ID
     var body: some View {
         Section {
-            if hasTasks { page("Tasks", "tray.full", tasks?.news) }
+            if hasTasks { page("Tasks", "tray.full", tasks?.news(store.work.rows)) }
             // Counted from the page's own list: the brief names only the loops that matter today.
             let open = loops?.open.filter { store.loopMarks[$0.id]?.done != true }.count
             page("Loops", "checklist", open.map { $0 == 0 ? "None open" : "\($0) open" })

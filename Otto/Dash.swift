@@ -269,7 +269,7 @@ struct Loaded<T: Decodable, Content: View>: View {
     /// this phone offline or the Mac out of reach.
     private var why: (title: String, detail: String, stale: String) {
         switch store.backend.dashFailure(path) {
-        case 404? where !query.isEmpty: ("No longer on your Mac", "It may have been removed since.", "Your Mac no longer has this.")
+        case 404? where !query.isEmpty && query != DashTasks.query: ("No longer on your Mac", "It may have been removed since.", "Your Mac no longer has this.")
         case 404?: ("Nothing here yet", "Your Mac has nothing for this page. If its Otto is older than this app, update it there.", "Your Mac has nothing for this page now.")
         // It answered, in words this build can't read.
         case nil where !(store.backend is MockBackend): ("This page needs an update", "Your Mac answered in a way this app can’t read. Update the app, or Otto on your Mac.", "This page needs a newer app, or a newer Otto on your Mac.")

@@ -11,6 +11,7 @@ T=$(mktemp -d)/check.swift
   sed -n '/^func moment(/,/^}/p' Otto/ComponentViews.swift
   echo 'extension String { var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() } }'
   sed -n '/^private struct Maybe</,/^}/p; /^struct DashTasks:/,/^}/p; /^struct DashMade:/,/^}/p; /^enum TaskWords /,/^}/p' Otto/TasksViews.swift
+  sed -n '/^struct OwnTask:/,/^}/p; /^enum OwnSort:/,/^}/p; /^enum OwnParts /,/^}/p' Otto/OwnTasks.swift
   cat <<'SWIFT'
 func tasks(_ s: String) throws -> DashTasks { try JSONDecoder().decode(DashTasks.self, from: Data(s.utf8)) }
 let t = try tasks(#"""
@@ -18,8 +19,12 @@ let t = try tasks(#"""
  "waiting":[{"id":"loop:1","kind":"loop","state":"overdue","title":"Send it","day":"2026-12-20","open":{"type":"loop","id":"1"}},{"id":7}],
  "upcoming":[{"id":"x","kind":"comet","state":"glowing","title":"New here","open":{"type":"sky"}}],"done":[],"missing":["jobs"],"later":1}
 """#)
-assert(t.running.count == 1 && t.waiting.map(\.id) == ["loop:1"] && t.upcoming[0].open.id == nil && t.missing == ["jobs"] && !t.isEmpty && t.news == "1 waiting")
+assert(t.running.count == 1 && t.waiting.map(\.id) == ["loop:1"] && t.upcoming[0].open.id == nil && t.missing == ["jobs"] && !t.isEmpty && t.news() == "1 waiting" && t.own == nil && !t.hidden)
 assert((try? tasks(#"{"running":[]}"#)) == nil, "not the page at all")
+let two = try tasks(#"""
+{"running":[],"waiting":[],"upcoming":[],"done":[],"tasks":[{"id":"t0000000a","kind":"task","title":"A","state":"ready","rev":1},{"id":"job:j1","kind":"job","title":"J","state":"working"},{"id":"nope","title":"x","state":"ready"}],"resolved":[{"id":"t0000000b","title":"B","state":"resolved"}]}
+"""#)
+assert(two.own?.map(\.id) == ["t0000000a", "job:j1"] && two.resolved.count == 1 && two.news() == "1 waiting" && two.news([]) == "1 running", "the tasks, and the socket's word over the page's")
 assert(TaskWords.missing([]) == nil && TaskWords.missing(["jobs"])!.contains("coding jobs") && TaskWords.missing(["new"])!.hasPrefix("This may not be everything."))
 
 func row(_ kind: String, _ state: String, _ rest: String = "") throws -> DashTasks.Row {

@@ -42,9 +42,33 @@ enum MockDash {
     private static func at(_ hours: Double) -> String { Date.now.addingTimeInterval(hours * 3600).formatted(.iso8601) }
     private static func day(_ days: Int) -> String { (Calendar.current.date(byAdding: .day, value: days, to: .now) ?? .now).formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day()) }
 
+    /// The tasks Otto works on, invented, one in each state.
+    private struct Own { let id: String, title: String, state: String, summary: String; var more = "", page = "" ; var row: String { #"{"id":"\#(id)","kind":"task","title":"\#(title)","state":"\#(state)","summary":"\#(summary)","by":"user","rev":1\#(more)}"# } }
+    private static var own: [Own] { [
+        Own(id: "t00000001", title: "Hotels near the conference", state: "ready", summary: "Three fit the budget, and all have rooms on the 12th. Which one to book is left for you.",
+            more: #","priority":"high","createdAt":"\#(at(-1))","updatedAt":"\#(at(-0.07))""#,
+            page: #","goal":"find three quiet hotels near the conference centre, under 120 a night","steps":[{"id":"s1","text":"Read the conference page","result":"It runs 12 to 14 March, at the old harbour"},{"id":"s2","text":"Searched for hotels within a short walk","result":"14 of them, 9 under 120 euro"},{"id":"s3","text":"Checked the 12th to the 14th","result":"One is full, three have rooms"}],"talk":[{"id":"a","who":"user","text":"breakfast matters too","read":true},{"id":"b","who":"task","text":"Noted. Two of the four have it in the price, so those come first."},{"id":"c","who":"task","kind":"result","text":"**Harbour House** is the one I’d take: 104 euro a night with breakfast, eight minutes on foot.\n\n- The Old Mill: 98 euro, 11 minutes\n- Pier 9: 117 euro, 4 minutes"}],"result":"c","links":[{"title":"Harbour House, rooms","url":"https://example.com/harbour-house"}],"files":[{"name":"hotels.md","size":2140}]"#),
+        Own(id: "t00000002", title: "Dinner with the running club", state: "ready", summary: "Two places can take nine. It needs the day.",
+            more: #","question":{"text":"Friday or Saturday? Both places have a long table on either evening.","options":["Friday","Saturday"]},"updatedAt":"\#(at(-0.2))""#,
+            page: #","goal":"find a place for dinner with the running club, nine people","steps":[{"id":"s1","text":"Looked for tables for nine","result":"Two places nearby"}],"talk":[{"id":"a","who":"task","kind":"question","text":"Friday or Saturday? Both places have a long table on either evening."}],"result":"a""#),
+        Own(id: "t00000003", title: "Compare the bike insurance offers", state: "working", summary: "Two of five read so far. Theft away from home is where they differ.",
+            more: #","now":"Reading a web page","updatedAt":"\#(at(-0.02))""#, page: #","goal":"which bike insurance is worth it for a 1,400 euro bike?","steps":[{"id":"s1","text":"Found five offers for this price","result":"7 to 16 euro a month"}],"talk":[]"#),
+        Own(id: "t00000005", title: "A weekend by train", state: "queued", summary: "", more: #","why":"place","updatedAt":"\#(at(-0.03))""#, page: #","goal":"where can we go by train for a weekend in April, under five hours?""#),
+        Own(id: "t00000006", title: "What the boiler service costs", state: "stopped", summary: "The fitter answers mail on Mondays. Everything else is ready.",
+            more: #","why":"waiting","priority":"low","updatedAt":"\#(at(-26))""#, page: #","goal":"how much is a boiler service with our fitter?","talk":[{"id":"a","who":"task","kind":"blocked","text":"The fitter has to say the price first."}],"result":"a""#),
+        Own(id: "t00000007", title: "Library books to give back", state: "resolved", summary: "All four are back.", more: #","updatedAt":"\#(at(-50))""#, page: #","goal":"which library books are due?""#),
+    ] }
+    /// Sample data has no Mac: a page reads, and nothing can be asked of it.
+    static func task(_ id: String?, _ verb: String?, body: [String: String]?) -> TaskAnswer {
+        guard body == nil else { return .refused("this is sample data, there’s no Mac to tell") }
+        guard let t = own.first(where: { $0.id == id }) else { return .gone }
+        return .done(Data(#"{"task":\#(t.row.dropLast())\#(t.page)}}"#.utf8))
+    }
+    static func taskFile(_ name: String) -> TaskAnswer { .done(Data("# Hotels\n\n- **Harbour House**: 104 euro with breakfast\n- **The Old Mill**: 98 euro\n".utf8)) }
+
     /// One of each sort, all of it invented.
     private static var tasks: String { """
-        {"asOf":"\(at(0))","running":[
+        {"asOf":"\(at(0))","tasks":[\(own.filter { $0.state != "resolved" }.map(\.row).joined(separator: ","))],"resolved":[\(own.filter { $0.state == "resolved" }.map(\.row).joined(separator: ","))],"running":[
           {"id":"job:j1","kind":"job","state":"working","title":"Add a dark theme to the recipe site","detail":"Running the tests","at":"\(at(-1))","open":{"type":"job","id":"j1"}},
           {"id":"todo:compare","kind":"todo","state":"queued","title":"Compare three boiler service plans","open":{"type":"chat"}}],
          "waiting":[
@@ -71,7 +95,7 @@ enum MockDash {
 
     #if DEBUG
     private static let empty: [String: String] = [
-        "tasks": #"{"asOf":"2026-11-15T12:00:00Z","running":[],"waiting":[],"upcoming":[],"done":[]}"#, "made": #"{"items":[]}"#,
+        "tasks": #"{"asOf":"2026-11-15T12:00:00Z","tasks":[],"resolved":[],"running":[],"waiting":[],"upcoming":[],"done":[]}"#, "made": #"{"items":[]}"#,
         "loops": #"{"open":[],"plan":{"close":[],"propose":[],"avoidance":[]},"recent":[]}"#,
         "jobs": #"{"jobs":[]}"#, "capabilities": #"{"entries":[]}"#, "triggers": #"{"triggers":[]}"#,
         "calls": #"{"calls":[]}"#, "health": #"{"connected":false}"#, "packages": #"{"packages":[]}"#, "rules": #"{"rules":[]}"#,

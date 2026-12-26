@@ -335,6 +335,8 @@ struct ChatView: View {
         .onChange(of: store.openPage, initial: true) { _, page in if page != nil { showDetails = true } }
         // A person tapped in iPhone Search: the card opens on them.
         .onChange(of: store.openPerson, initial: true) { _, name in if name != nil { showDetails = true } }
+        // A notification about a task: its page, over the thread.
+        .sheet(item: Binding(get: { store.openTask.map { TaskRef(id: $0, title: "", state: nil) } }, set: { store.openTask = $0?.id })) { OwnTaskSheet(id: $0.id).environment(store) }
         .fullScreenCover(isPresented: webCall) { CallView() }
         .fullScreenCover(isPresented: Binding(get: { MediaViewer.shared.start != nil }, set: { if !$0 { MediaViewer.shared.start = nil } })) {
             MediaViewerView(store: store).presentationBackground(.clear)
@@ -1935,6 +1937,7 @@ private struct Row: View {
                 .accessibilityHint(quote == nil ? "" : "Shows the original message")
             }
             if let held = message.held { HeldLine(held: held) }
+            if !mine, let about = message.task { AboutTask(about: about) }
             if let img = Thumbs.image(for: message) {
                 Image(uiImage: img).resizable().scaledToFit()
                     .frame(maxWidth: 280, maxHeight: 340)

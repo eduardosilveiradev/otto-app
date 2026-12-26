@@ -59,7 +59,10 @@ import Foundation
 ///                   and whenever one changes (Jobs.swift). A "message" (and its history row) may carry "jobs":["<job id>"]
 ///                   (or "job", the first of them): each draws as a card under that message. GET /app/jobs is the same list;
 ///                   POST /app/jobs/<answer|steer|stop|merge|resolve> {"id","text"?} acts on one and answers with it.
-///                  {"type":"helpers","helpers":[{"id","label","state":"working"|"done"|"failed","step"?,"startedAt","endedAt"?,"error"?,
+///                  {"type":"tasks","tasks":[Row],"resolved":N}   the tasks Otto works on, every open one: on connect and with every change.
+///                   A "message" (and its history row) may carry "task":{"id","title","state"}: the one it's about
+///     app -> otto  {"type":"task.look","id":"t…"|null}   which task's page is in front of you, so nothing is said in the chat about it
+///     otto -> app  {"type":"helpers","helpers":[{"id","label","state":"working"|"done"|"failed","step"?,"startedAt","endedAt"?,"error"?,
 ///                   "steps":[{"label","ts"}]}]}   Otto's helpers (subagents), whole: on connect, and on change during and after a turn.
 ///                   A done one leaves 6 s after it ended; a failed one stays until we send {"type":"helpers.seen","id"} (Helpers.swift)
 ///                  {"type":"voice","id":"<id>","voice":{"id","name","kind"}|null}   the spoken version of a message
@@ -101,7 +104,9 @@ import Foundation
 ///   POST <server>/app/crash  JSON {app: "ios", version, build, screen, reason, stack} -> 204: a crash iOS reported (Crashes.swift)
 ///   GET  <server>/app/pins      {"pins":[…]} as the frame; POST /app/pins {"id"} pins a message (404: history has no such id),
 ///                   POST /app/pins/unpin {"id"} unpins it; both answer {"pins"} and send every app the frame
-///   GET  <server>/app/tasks, /app/made   what's on the go and what Otto made, for their pages (TasksViews.swift); 404 on an older server
+///   GET  <server>/app/tasks?v=2, /app/made   what's on the go and what Otto made, for their pages (TasksViews.swift); 404 on an older server
+///   GET  <server>/app/tasks/<id>, POST /app/tasks and /app/tasks/<id>/<verb>, GET /app/tasks/<id>/files/<name>   the tasks Otto works on
+///                   by himself (OwnTasks.swift; app-api.md, "Tasks Otto works on"). A server from before them has no "tasks" in the first
 ///   <server>/app/dash/*         the web dashboard's API (otto/dash-types.ts), same token
 final class LiveBackend: OttoBackend {
     let name = "Otto server"
@@ -120,6 +125,7 @@ final class LiveBackend: OttoBackend {
     let ownBrowser: AsyncStream<OwnBrowserEvent>
     let jobLists: AsyncStream<[CodeJob]>
     let helperLists: AsyncStream<[Helper]>
+    let taskLists: AsyncStream<OwnTasksFrame>
     let pinLists: AsyncStream<[Pin]>
     let ringPhones: AsyncStream<RingPhone?>
     let desktopSync: DesktopSync?
@@ -146,6 +152,7 @@ final class LiveBackend: OttoBackend {
     private let ownOut: AsyncStream<OwnBrowserEvent>.Continuation
     private let jobsOut: AsyncStream<[CodeJob]>.Continuation
     private let helpersOut: AsyncStream<[Helper]>.Continuation
+    private let tasksOut: AsyncStream<OwnTasksFrame>.Continuation
     private let pinsOut: AsyncStream<[Pin]>.Continuation
     private let ringOut: AsyncStream<RingPhone?>.Continuation
     /// "Ring my phone" as this connection's server last said it, nil until it has; and how many times it has said.
@@ -215,6 +222,7 @@ final class LiveBackend: OttoBackend {
         (ownBrowser, ownOut) = AsyncStream.makeStream()
         (jobLists, jobsOut) = AsyncStream.makeStream()
         (helperLists, helpersOut) = AsyncStream.makeStream()
+        (taskLists, tasksOut) = AsyncStream.makeStream()
         (pinLists, pinsOut) = AsyncStream.makeStream()
         (ringPhones, ringOut) = AsyncStream.makeStream()
         (reads, readIDs) = AsyncStream.makeStream()
@@ -290,7 +298,7 @@ final class LiveBackend: OttoBackend {
                       isVoice: r.voice != nil || r.voicePending == true, serverID: r.id, replyTo: r.reply_to, files: r.files, audio: r.voice,
                       thread: r.thread, level: r.level, src: r.src, why: r.why, scheduled: r.scheduled, recorded: r.recorded, card: r.card,
                       component: r.component, held: Held(r.held, reason: r.reason),
-                      jobs: r.jobs ?? r.job.map { [$0] }, quiet: r.quiet)
+                      jobs: r.jobs ?? r.job.map { [$0] }, task: r.task, quiet: r.quiet)
         m.reaction = r.reaction
         // Rows of its component answered on another device: which, not how.
         for key in r.componentUsed ?? [] { if let row = m.component?.row(named: key) { m.spend(row, "") } }
@@ -706,6 +714,7 @@ final class LiveBackend: OttoBackend {
             }
             // The coding jobs, whole: on connect when the Mac has them, and whenever one changes.
             if k.type == "helpers" { if let f = try? JSONDecoder().decode(HelperFrame.self, from: data) { helpersOut.yield(f.helpers) }; return }
+            if k.type == "tasks" { if let f = try? JSONDecoder().decode(OwnTasksFrame.self, from: data) { tasksOut.yield(f) }; return }
             if k.type == "jobs" { if let list = heardJobs(data, from: base) { jobsOut.yield(list) }; return }
             if k.type == "pins" { if let list = Self.pins(from: data) { pinsOut.yield(list) }; return }
             if k.type == "ring.phone" {
@@ -762,7 +771,7 @@ final class LiveBackend: OttoBackend {
                           isVoice: f.voice != nil || f.voicePending == true, serverID: f.id, replyTo: f.reply_to,
                           files: f.files, audio: f.voice, thread: f.thread, level: f.level, src: f.src, why: f.why, scheduled: f.scheduled, recorded: f.recorded, card: f.card,
                           component: f.component, held: Held(f.held, reason: f.reason),
-                          jobs: f.jobs ?? f.job.map { [$0] }, otp: f.otp, quiet: f.quiet))
+                          jobs: f.jobs ?? f.job.map { [$0] }, task: f.task, otp: f.otp, quiet: f.quiet))
     }
 
     /// A talk frame, now or never: talk keeps its own copy of a turn (its voice note) for when the socket is down.
@@ -991,6 +1000,29 @@ final class LiveBackend: OttoBackend {
         return .failed((try? JSONDecoder().decode(Failure.self, from: data))?.error ?? String(localized: "Your Mac couldn’t do that."))
     }
 
+    func task(_ id: String?, _ verb: String?, body: [String: String]?) async -> TaskAnswer {
+        await askTask(["app", "tasks", id, verb].compactMap(\.self), body: body)
+    }
+    func taskFile(_ name: String, of id: String) async -> TaskAnswer { await askTask(["app", "tasks", id, "files", name]) }
+    /// Someone is looking at the answer, so a stalled Mac isn't waited on for long.
+    private func askTask(_ path: [String], body: [String: String]? = nil) async -> TaskAnswer {
+        var req = URLRequest(url: path.reduce(base) { $0.appending(component: $1) }, timeoutInterval: 15)
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        if let body {
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        }
+        guard let (data, resp) = try? await session.data(for: req), let code = (resp as? HTTPURLResponse)?.statusCode else { return .unreachable }
+        if (200..<300).contains(code) { return .done(data) }
+        if code == 404 { return .gone }
+        // Not yours to put right, and it may go through later: a token on its way out, a server that's starting or busy.
+        if code == 401 || code == 408 || code == 429 || code >= 500 { return .unreachable }
+        struct Failure: Decodable { let error: String }
+        return .refused((try? JSONDecoder().decode(Failure.self, from: data))?.error ?? String(localized: "Your Mac couldn’t do that."))
+    }
+    func look(task id: String?) { talkSend(["type": "task.look", "id": id ?? NSNull()]) }
+
     // MARK: HTTP
 
     private func get<T: Decodable>(_ path: String, background: Bool = false, query: [URLQueryItem] = []) async -> T? {
@@ -1042,7 +1074,7 @@ final class LiveBackend: OttoBackend {
         let voicePending: Bool?; let scheduled: [DashTrigger]?; let recorded: [RecordedCard]?; let shared: Bool?
         let card: Card?; let component: Component?; let held: JSON?; let reason: String?
         /// Coding jobs the reply started; `job` is the first of them, from a server that sends only one.
-        let jobs: [String]?; let job: String?
+        let jobs: [String]?; let job: String?; let task: TaskRef?
         let items: [TodoItem]?
         let otp: OTPCode?
         let quiet: Bool?; let count: Int?
@@ -1056,7 +1088,7 @@ final class LiveBackend: OttoBackend {
         let thread: String?; let level: String?; let src: String?; let why: String?; let scheduled: [DashTrigger]?; let recorded: [RecordedCard]?; let card: Card?
         let component: Component?; let componentUsed: [String]?; let held: JSON?; let reason: String?
         let shared: Bool?; let reaction: String?; let read: Bool?; let quiet: Bool?
-        let jobs: [String]?; let job: String?
+        let jobs: [String]?; let job: String?; let task: TaskRef?
     }
     private struct WireBrief: Decodable {
         struct Event: Decodable { let title: String; let start: String; let minutes: Int }
