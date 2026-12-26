@@ -121,7 +121,7 @@ private struct SummaryPage: View {
                 .accessibilityHint("Opens \(p.rawValue)")
             }
         }
-        if let s = h.today.sleep { Part("Last night") { NightBar(stages: s.stages).panelBox(18) } }
+        if let s = h.today.sleep { Part(h.stale ? "Night before \(day(h.day))" : "Last night") { NightBar(stages: s.stages).panelBox(18) } }
         let beats = h.beats
         if let low = beats.map(\.low).min(), let high = beats.map(\.high).max() {
             Part(h.stale ? "Heart rate, \(day(h.day))" : "Heart rate today") { BeatChart(beats: beats, low: low, high: high).panelBox(18) }
@@ -131,7 +131,7 @@ private struct SummaryPage: View {
     private func tile(_ p: HealthPage) -> some View {
         let t = h.today
         let (value, line, color): (String, String, Color) = switch p {
-        case .sleep: (t.sleep.map { hm($0.minutes) } ?? "None", t.sleep == nil ? "No sleep recorded" : h.sleepWord.map { "\($0.capitalized) night" } ?? "Last night", .healthSleep)
+        case .sleep: (t.sleep.map { hm($0.minutes) } ?? "None", t.sleep == nil ? "No sleep recorded" : h.sleepWord.map { "\($0.capitalized) night" } ?? (h.stale ? "Asleep" : "Last night"), .healthSleep)
         case .battery: (t.bodyBattery.map { "\($0.now)" } ?? "None", h.batteryWord ?? "No reading", .healthBattery)
         case .steps: (t.steps?.formatted() ?? "None", t.stepGoal > 0 ? "of \(t.stepGoal.formatted())" : "steps", .healthSteps)
         default: (t.restingHr.map { "\($0) bpm" } ?? "None", "Resting", .healthHeart)
@@ -243,7 +243,7 @@ private struct StepsPage: View {
             row {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(a.label).font(size: 17, weight: .medium, relativeTo: .body)
-                    Text("\(a.date == Date.now.formatted(.iso8601.year().month().day()) ? "Today" : day(a.date)), \(hm(a.minutes))")
+                    Text("\(a.date == dayKey() ? "Today" : day(a.date)), \(hm(a.minutes))")
                         .font(.subheadline).foregroundStyle(Color.quietInk)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
