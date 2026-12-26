@@ -12,6 +12,7 @@ T=$(mktemp -d)/check.swift
   echo 'extension String { var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() } }'
   sed -n '/^private struct Maybe</,/^}/p; /^struct DashTasks:/,/^}/p; /^struct DashMade:/,/^}/p; /^enum TaskWords /,/^}/p' Otto/TasksViews.swift
   sed -n '/^struct OwnTask:/,/^}/p; /^enum OwnSort:/,/^}/p; /^enum OwnParts /,/^}/p' Otto/OwnTasks.swift
+  grep -v '^import' Otto/Suggested.swift
   cat <<'SWIFT'
 func tasks(_ s: String) throws -> DashTasks { try JSONDecoder().decode(DashTasks.self, from: Data(s.utf8)) }
 let t = try tasks(#"""
@@ -25,6 +26,11 @@ let two = try tasks(#"""
 {"running":[],"waiting":[],"upcoming":[],"done":[],"tasks":[{"id":"t0000000a","kind":"task","title":"A","state":"ready","rev":1},{"id":"job:j1","kind":"job","title":"J","state":"working"},{"id":"nope","title":"x","state":"ready"}],"resolved":[{"id":"t0000000b","title":"B","state":"resolved"}]}
 """#)
 assert(two.own?.map(\.id) == ["t0000000a", "job:j1"] && two.resolved.count == 1 && two.news() == "1 waiting" && two.news([]) == "1 running", "the tasks, and the socket's word over the page's")
+let more = try tasks(#"""
+{"running":[],"waiting":[],"done":[],"upcoming":[{"id":"trigger:a","kind":"run","state":"scheduled","title":"Again","repeats":true,"open":{"type":"trigger","id":"a"}},{"id":"trigger:b","kind":"reminder","state":"scheduled","title":"Once","open":{"type":"trigger","id":"b"}}],
+ "tasks":[],"suggested":[{"id":"s0000000a","title":"A","goal":"g"},{"id":1}],"scheduled":[{"id":"a","title":"Again"}]}
+"""#)
+assert(more.suggested?.count == 1 && more.scheduled?.count == 1 && more.upcoming.map(\.title) == ["Once"] && two.suggested == nil && two.scheduled == nil, "what he suggests and what comes round again")
 assert(TaskWords.missing([]) == nil && TaskWords.missing(["jobs"])!.contains("coding jobs") && TaskWords.missing(["new"])!.hasPrefix("This may not be everything."))
 
 func row(_ kind: String, _ state: String, _ rest: String = "") throws -> DashTasks.Row {

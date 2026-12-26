@@ -35,6 +35,11 @@ what Otto knows about your day.
   you write with the Mac out of reach is kept and goes once. A message about a
   task has a line over it that opens it, and so does its notification. With an
   Otto from before them, the page is the four lists it was
+- What Otto suggests and what he does on a schedule, on two pages beside all the
+  tasks. A suggestion does nothing until you start it, says when it came from a
+  mail or a web page, and stays away once you turn it down. A scheduled one has
+  its next time and what came of its last 20 runs, and can be run now, paused
+  and resumed.
 - Otto's helpers (the subagents it hands parts of a job to): a row each in
   the typing bubble with what it's doing and for how long. If they're still
   going after Otto replies, a small "3 working" capsule over the composer

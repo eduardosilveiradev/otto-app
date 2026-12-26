@@ -714,7 +714,7 @@ final class LiveBackend: OttoBackend {
             }
             // The coding jobs, whole: on connect when the Mac has them, and whenever one changes.
             if k.type == "helpers" { if let f = try? JSONDecoder().decode(HelperFrame.self, from: data) { helpersOut.yield(f.helpers) }; return }
-            if k.type == "tasks" { if let f = try? JSONDecoder().decode(OwnTasksFrame.self, from: data) { tasksOut.yield(f) }; return }
+            if k.type == "tasks" || k.type == "scheduled" { if let f = try? JSONDecoder().decode(OwnTasksFrame.self, from: data) { tasksOut.yield(f) }; return }
             if k.type == "jobs" { if let list = heardJobs(data, from: base) { jobsOut.yield(list) }; return }
             if k.type == "pins" { if let list = Self.pins(from: data) { pinsOut.yield(list) }; return }
             if k.type == "ring.phone" {
@@ -1004,6 +1004,7 @@ final class LiveBackend: OttoBackend {
         await askTask(["app", "tasks", id, verb].compactMap(\.self), body: body)
     }
     func taskFile(_ name: String, of id: String) async -> TaskAnswer { await askTask(["app", "tasks", id, "files", name]) }
+    func ask(_ list: String, _ id: String, _ verb: String?) async -> TaskAnswer { await askTask(["app", list, id, verb].compactMap(\.self), body: verb == nil ? nil : [:]) }
     /// Someone is looking at the answer, so a stalled Mac isn't waited on for long.
     private func askTask(_ path: [String], body: [String: String]? = nil) async -> TaskAnswer {
         var req = URLRequest(url: path.reduce(base) { $0.appending(component: $1) }, timeoutInterval: 15)

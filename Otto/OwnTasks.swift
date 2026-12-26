@@ -162,15 +162,17 @@ struct OwnTaskPage: Decodable, Equatable {
     var outcome: Say? { talk.first { $0.id == result && $0.who == "task" } }
 }
 
-/// The socket's "tasks" frame: every open one, whole.
+/// The socket's "tasks" frame, every open one, whole, with what Otto suggests; and its "scheduled" frame, which has what he does
+/// on a schedule and neither of those.
 struct OwnTasksFrame: Decodable {
-    let tasks: [OwnTask]
+    let tasks: [OwnTask]?, suggested: [Suggestion]?, scheduled: [ScheduledRun]?
     let hidden: Bool
-    private enum Key: String, CodingKey { case tasks, hidden }
-    private struct Maybe: Decodable { let value: OwnTask?; init(from d: any Decoder) throws { value = try? OwnTask(from: d) } }
+    private enum Key: String, CodingKey { case tasks, suggested, scheduled, hidden }
     init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: Key.self)
-        tasks = try c.decode([Maybe].self, forKey: .tasks).compactMap(\.value)
+        func rows<T: Decodable>(_ k: Key) -> [T]? { ((try? c.decodeIfPresent([Lenient<T>].self, forKey: k)) ?? nil)?.compactMap(\.value) }
+        tasks = rows(.tasks); suggested = rows(.suggested); scheduled = rows(.scheduled)
+        guard tasks != nil || scheduled != nil else { throw DecodingError.dataCorrupted(.init(codingPath: [Key.tasks], debugDescription: "neither of the two frames")) }
         hidden = ((try? c.decodeIfPresent(Bool.self, forKey: .hidden)) ?? nil) ?? false
     }
 }
@@ -235,6 +237,9 @@ enum TaskAnswer {
 final class OwnTasks {
     /// The open ones. Nil until the Mac has said, or when its Otto is from before them.
     private(set) var rows: [OwnTask]?
+    /// What he suggests and what he does on a schedule. Nil until the Mac has said, or from an Otto without them.
+    private(set) var suggested: [Suggestion]?
+    private(set) var scheduled: [ScheduledRun]?
     private(set) var pages: [String: OwnTaskPage] = [:]
     private(set) var gone: Set<String> = []
     private(set) var failed: Set<String> = []
@@ -261,9 +266,19 @@ final class OwnTasks {
         if list.isEmpty { try? FileManager.default.removeItem(at: file) } else { try? JSONEncoder().encode(list).write(to: file, options: .atomic) }
     }
     /// Another Mac, or none: nothing of this one's stays.
-    func forget() { put([]); drafts = [:]; rows = nil; pages = [:]; gone = []; failed = []; hidden = false }
+    func forget() { put([]); drafts = [:]; rows = nil; suggested = nil; scheduled = nil; pages = [:]; gone = []; failed = []; hidden = false }
 
-    func hear(_ f: OwnTasksFrame) { hidden = f.hidden; if f.hidden { rows = nil; pages = [:] } else { tell(f.tasks) } }
+    func hear(_ f: OwnTasksFrame) {
+        hidden = f.hidden
+        if f.hidden { rows = nil; suggested = nil; scheduled = nil; pages = [:]; return }
+        if let t = f.tasks { tell(t) }
+        tell(f.suggested, f.scheduled)
+    }
+    /// What there is of the two. One that isn't there says nothing about it.
+    func tell(_ ideas: [Suggestion]?, _ runs: [ScheduledRun]?) {
+        if let ideas, ideas != suggested { suggested = ideas }
+        if let runs, runs != scheduled { scheduled = runs }
+    }
     /// The open ones, as a frame or the page's own read has them.
     func tell(_ list: [OwnTask]) {
         hidden = false
@@ -301,6 +316,36 @@ final class OwnTasks {
         switch await backend?.task(id, verb, body: body) {
         case .done(let data)?: if verb == "delete" { lost(id) } else { keep(data) }; return nil
         case .gone?: lost(id); return verb == "delete" ? nil : "This task is gone."
+        case .refused(let why)?: return why
+        default: return "Can’t reach your Mac."
+        }
+    }
+
+    /// Starts what he suggested, or takes it off the list for good: the new task's id, or the words for why not.
+    func idea(_ id: String, _ verb: String) async -> (task: String?, why: String?) {
+        guard !busy.contains(id) else { return (nil, nil) }
+        busy.insert(id); defer { busy.remove(id) }
+        switch await backend?.ask("suggested", id, verb) {
+        case .done(let data)?:
+            suggested?.removeAll { $0.id == id }
+            guard verb == "start", let p = keep(data) else { return (nil, nil) }
+            if rows != nil, row(p.task.id) == nil { rows?.insert(p.task, at: 0) }
+            return (p.task.id, nil)
+        case .gone?: suggested?.removeAll { $0.id == id }; return (nil, verb == "dismiss" ? nil : "This suggestion is gone.")
+        case .refused(let why)?: return (nil, why)
+        default: return (nil, "Can’t reach your Mac.")
+        }
+    }
+    /// Runs one now, pauses it or lets it go on: nil when it went through, or the words for why not.
+    func schedule(_ id: String, _ verb: String) async -> String? {
+        guard !busy.contains(id) else { return nil }
+        busy.insert(id); defer { busy.remove(id) }
+        struct Answer: Decodable { let scheduled: ScheduledRun }
+        switch await backend?.ask("scheduled", id, verb) {
+        case .done(let data)?:
+            if let r = (try? JSONDecoder().decode(Answer.self, from: data))?.scheduled, let i = scheduled?.firstIndex(where: { $0.id == id }) { scheduled?[i] = r }
+            return nil
+        case .gone?: scheduled?.removeAll { $0.id == id }; return "This is gone."
         case .refused(let why)?: return why
         default: return "Can’t reach your Mac."
         }
