@@ -2,15 +2,17 @@
 # The live browser tile's frame (otto-core's browsertile.ts) decodes as the server sends it: a numeric
 # ts, a JPEG data URL or null, and {"done":true}. A picture that won't decode keeps the caption;
 # anything else is no browser frame at all. Then the frames of Otto's own browser (docs/app-api.md there: "Otto's own
-# browser", "Taking control", "Logins and codes"), the words made of them, and where a finger lands on the page.
+# browser", "Taking control", "Logins and codes"), the words made of them, where a finger lands on the page, and what shows of
+# what you do before the server has it: never a letter of a password or a code.
 # Runs BrowserFrame from Backend.swift and the plain types of OwnBrowser.swift as a script.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 T=$(mktemp -d)/check.swift
-{ echo 'import Foundation'
+# CoreGraphics by name: with Foundation alone, CGSize has no `zero` and CGPoint can't be compared.
+{ printf 'import CoreGraphics\nimport Foundation\n'
   sed -n '/^struct BrowserTile:/,/^}/p' Otto/Backend.swift
   sed -n '/^enum BrowserFrame:/,/^}/p' Otto/Backend.swift
-  for t in 'struct OwnPage:' 'struct PageQuestion:' 'struct PageAsk:' 'struct LoginForm:' 'enum OwnBrowserEvent:' 'enum OwnBrowserWords ' 'enum PageMath '; do
+  for t in 'struct PageTold:' 'struct PageScrolled:' 'struct PageCaret:' 'struct PageAhead ' 'struct OwnPage:' 'struct PageQuestion:' 'struct PageAsk:' 'struct LoginForm:' 'enum OwnBrowserEvent:' 'enum OwnBrowserWords ' 'enum PageMath '; do
     sed -n "/^$t/,/^}/p" Otto/OwnBrowser.swift
   done
   cat <<'SWIFT'
@@ -94,6 +96,58 @@ assert(spot(160, 100, 2) == CGPoint(x: 640, y: 400) && spot(0, 0, 2) == CGPoint(
 assert(PageMath.drag(.zero, by: CGSize(width: 0, height: -30), in: size, zoom: 1) == (.zero, CGSize(width: 0, height: -30)))
 assert(PageMath.drag(CGSize(width: 150, height: 0), by: CGSize(width: 30, height: 10), in: size, zoom: 2) == (CGSize(width: 160, height: 10), CGSize(width: 20, height: 0)))
 print("own browser ok")
+
+// what comes with a picture: whole, or not at all
+let told = #"{"type":"browser","source":"server","state":"idle","driver":"user","url":"https://a.example","image":null,"width":390,"height":700,"sharp":false,"after":1794500000001,"scroll":{"x":0,"y":40,"maxX":0,"maxY":900},"caret":{"x":10.5,"y":20,"right":200,"size":16,"weight":400,"color":"rgb(0, 0, 0)","kind":"mono","paper":"rgba(255, 255, 255, 0.5)"},"ts":1}"#
+guard case .page(let t)? = own(told), let mark = t.told.caret else { fatalError("nothing told") }
+assert(!t.sharp && t.told.after == 1794500000001)
+assert(t.told.scroll == PageScrolled(x: 0, y: 40, maxX: 0, maxY: 900))
+assert(mark.x == 10.5 && mark.kind == PageCaret.Kind.mono)
+assert(mark.paper?.alpha == 0.5)
+guard case .page(let odd)? = own(told.replacingOccurrences(of: #""rgb(0, 0, 0)""#, with: #""url(x)""#)) else { fatalError("no page") }
+assert(odd.told.caret == nil && p.sharp && p.told == PageTold())
+for bad in ["", "red", "rgb(1, 2)", "rgb(1, 2, 300)", "rgb(a, b, c)", "rgb(1, 2, 3", "#fff"] { assert(PageCaret.Paint(bad) == nil, bad) }
+
+// scrolling: the picture goes along, less so once a picture has some of it, and no further than the page goes
+var ahead = PageAhead(), now = 1000.0, n = 0
+let shape = CGSize(width: 390, height: 700), mid = CGPoint(x: 100, y: 300)
+func at(_ y: Double) -> PageScrolled { PageScrolled(x: 0, y: y, maxX: 0, maxY: 2000) }
+@discardableResult func does(_ a: PageAhead.Act) -> Int { n = ahead.next(now); ahead.did(a, n, now); return n }
+func drags(_ y: Double, _ p: CGPoint = mid) -> Int { does(.scroll(at: p, by: CGSize(width: 0, height: y))) }
+func shows(_ y: Double?, after: Int? = nil, _ caret: PageCaret? = nil, sharp: Bool = false, url: String = "a") {
+    ahead.shown(url: url, size: shape, sharp: sharp, PageTold(after: after, scroll: y.map(at), caret: caret))
+}
+assert(drags(50) >= 1000 && ahead.view == PageAhead.View(), "nothing moves that it knows nothing of")
+shows(100, after: n); _ = drags(50); let last = drags(30)
+assert(ahead.view.move.height == -80)
+shows(150, after: last - 1); assert(ahead.view.move.height == -30)
+shows(170); assert(ahead.view.move.height == -10, "a picture that only says where the page is")
+shows(170, after: last); assert(ahead.view.move.height == -10, "one that says it a moment too soon")
+shows(180, after: last); assert(ahead.view.move == .zero)
+_ = drags(5000); assert(ahead.view.move.height == -1820); _ = drags(-9000); assert(ahead.view.move.height == 180)
+now += 1600; assert(!ahead.tidy(now) && ahead.view.move == .zero, "what never came isn't waited for")
+// a list of the page's own scrolled there, so the picture stays; somewhere else it goes along again
+ahead = PageAhead(); shows(100, after: 1, sharp: true); shows(100, after: drags(50), sharp: true)
+_ = drags(50); assert(ahead.view.move == .zero); _ = drags(50, CGPoint(x: 100, y: 600)); assert(ahead.view.move.height == -50)
+shows(0, after: 1, url: "b"); assert(ahead.view.move == .zero, "another page starts afresh")
+
+// letters: only where the server says the next one goes, and none kept from before it did
+ahead = PageAhead(); shows(0, after: 1); does(.type("s")); assert(ahead.view == PageAhead.View())
+shows(0, after: 1, mark); assert(ahead.view.text.isEmpty, "not kept for when there is a place")
+does(.type("t")); assert(ahead.view.text.isEmpty, "nor one after it, whose place isn't known either")
+shows(0, after: does(.type("u")), mark); does(.type("a")); let two = does(.type("b")); does(.type("🙂")); does(.delete)
+assert(ahead.view.text == "ab" && ahead.view.caret == mark, "one it drew by itself it can take back")
+shows(0, after: two - 1, mark); assert(ahead.view.text == "b")
+shows(40); assert(ahead.view.text.isEmpty, "the page moved, and the cursor with it")
+for act in [PageAhead.Act.other, .type("a\nb"), .type("\t")] {
+    shows(0, after: does(.other), mark); does(.type("z")); assert(ahead.view.text == "z")
+    let then = does(act), late = does(.type("q")); assert(ahead.view == PageAhead.View(), "after that the cursor can be in a password")
+    shows(0, after: then - 1, mark); does(.type("q")); assert(ahead.view.text.isEmpty, "and until a picture has that")
+    shows(0, after: late + 1, sharp: true); does(.type("q")); assert(ahead.view.text.isEmpty, "with no place in it, as for a password")
+}
+shows(0, after: does(.other), mark); does(.type("z")); now += 1600; assert(!ahead.tidy(now)); does(.type("z")); assert(ahead.view.text.isEmpty, "a letter that never came back: nobody knows where the cursor is")
+shows(0, after: does(.other), mark); does(.type("z")); ahead.clear(); assert(ahead.view == PageAhead.View() && ahead.next(0) > n)
+print("ahead of the server ok")
 SWIFT
 } > "$T"
 swift "$T"

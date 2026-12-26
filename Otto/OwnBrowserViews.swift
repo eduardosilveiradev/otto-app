@@ -86,14 +86,59 @@ private struct PageHead: View {
 /// picture of the screen for the app switcher, and the page has no place in it.
 private struct LivePage: View {
     let own: OwnBrowser
+    /// On the card: always one shape, whatever screen the page is drawn for, so the thread doesn't move. It shows the top of the page.
+    var card = false
     var body: some View {
         Color.panel
-            .overlay {
-                if own.front, let shot = own.shot { Image(uiImage: shot).resizable() }
-                else { Image(systemName: "globe").font(.system(size: 24, weight: .regular)).foregroundStyle(.tertiary) }
+            .overlay(alignment: .top) {
+                if own.front, let shot = own.shot {
+                    if card { Image(uiImage: shot).resizable().aspectRatio(contentMode: .fill).allowsHitTesting(false) } else { PageNow(own: own, shot: shot) }
+                } else { globe }
             }
-            .aspectRatio((own.page?.width ?? 1280) / (own.page?.height ?? 800), contentMode: .fit)
+            .aspectRatio(shape, contentMode: .fit)
             .accessibilityHidden(true)
+    }
+    private var shape: CGFloat {
+        guard !card, let page = own.page else { return 1.6 }
+        return CGFloat(page.width / page.height)
+    }
+    private var globe: some View {
+        Image(systemName: "globe").font(.system(size: 24, weight: .regular)).foregroundStyle(.tertiary).frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// The picture with what you've just done to the page, before the server has it: moved as far as you scrolled, with the letters you
+/// typed where the page's cursor stands. The sharp picture fades in over the quick one.
+private struct PageNow: View {
+    let own: OwnBrowser
+    let shot: UIImage
+
+    var body: some View {
+        GeometryReader { g in
+            let k = Double(g.size.width) / max(own.page?.width ?? 1280, 1)
+            ZStack(alignment: .topLeading) {
+                if let under = own.under { Image(uiImage: under).resizable() }
+                Image(uiImage: shot).resizable().id(own.fades).transition(.opacity)
+                if let caret = own.early.caret { letters(caret, k) }
+            }
+            .animation(.easeOut(duration: 0.16), value: own.fades)
+            .offset(x: CGFloat(Double(own.early.move.width) * k), y: CGFloat(Double(own.early.move.height) * k))
+        }
+    }
+
+    private func letters(_ c: PageCaret, _ k: Double) -> some View {
+        let high = c.size * 1.25 * k
+        return Text(verbatim: own.early.text).font(font(c, c.size * k)).foregroundStyle(paint(c.color)).lineLimit(1).fixedSize()
+            .frame(width: CGFloat(max(0, c.right - c.x) * k), height: CGFloat(high), alignment: .leading)
+            .background(c.paper.map { paint($0) } ?? Color.clear)
+            .clipped()
+            .offset(x: CGFloat(c.x * k), y: CGFloat(c.y * k - high / 2))
+    }
+    private func paint(_ p: PageCaret.Paint) -> Color { Color(red: p.red, green: p.green, blue: p.blue, opacity: p.alpha) }
+    /// As near to the page's own as the phone has it, and its size: the letters are on the page, so they don't grow with the system's.
+    private func font(_ c: PageCaret, _ size: Double) -> Font {
+        let name = c.kind == .mono ? "Menlo" : c.kind == .serif ? "Times New Roman" : "Helvetica"
+        return Font.custom(name, fixedSize: CGFloat(size)).weight(c.weight >= 600 ? .bold : .regular)
     }
 }
 
@@ -107,7 +152,7 @@ private struct OwnBrowserCard: View {
         VStack(alignment: .leading, spacing: 14) {
             PageHead(own: own)
             Button { open() } label: {
-                LivePage(own: own)
+                LivePage(own: own, card: true)
                     .clipShape(.rect(cornerRadius: 12, style: .continuous))
                     // A hairline, so a white page doesn't melt into a light card.
                     .overlay { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(0.1), lineWidth: 1) }
@@ -166,6 +211,9 @@ private struct OwnBrowserFullScreen: View {
     /// The page was touched while Otto had it.
     @State private var asked = false
     @State private var keys = false
+    @Environment(\.displayScale) private var scale
+    /// What's above and under the page: the server draws it for the room between them.
+    private static let around: CGFloat = 144
 
     var body: some View {
         GeometryReader { g in
@@ -179,6 +227,13 @@ private struct OwnBrowserFullScreen: View {
             .scaleEffect(at.scale).offset(at.offset)
         }
         .background { Color.black.ignoresSafeArea() }
+        // Without the keyboard in it: the page keeps its shape when that comes up.
+        .background {
+            Color.clear.onGeometryChange(for: CGSize.self) { $0.size } action: { all in
+                own.room = PageRoom(size: CGSize(width: all.width.rounded(), height: max(240, all.height - Self.around).rounded()), scale: scale)
+            }
+            .ignoresSafeArea(.keyboard)
+        }
         .opacity(up ? 1 : 0)
         .background { PageKeys(up: $keys, own: own).frame(width: 1, height: 1).accessibilityHidden(true) }
         .environment(\.colorScheme, .dark)
@@ -425,12 +480,13 @@ private struct PageSurface: View {
     }
 }
 
-/// A drag makes a change every frame of the screen; the page gets them twenty times a second, none of it lost.
+/// A drag makes a change every frame of the screen, up to 120 a second; the page gets them sixty times, none of it lost. The picture
+/// moves with each that goes out, so it has to keep up with the finger.
 @MainActor private final class Wheel {
     private var owed = CGSize.zero, at = CGPoint.zero, last = Date.distantPast
     func turn(_ d: CGSize, at p: CGPoint, _ send: @MainActor (CGPoint, CGSize) -> Void) {
         owed.width += d.width; owed.height += d.height; at = p
-        if Date.now.timeIntervalSince(last) >= 0.05 { stop(send) }
+        if Date.now.timeIntervalSince(last) >= 0.015 { stop(send) }
     }
     func stop(_ send: @MainActor (CGPoint, CGSize) -> Void) {
         guard owed != .zero else { return }
