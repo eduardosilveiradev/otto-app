@@ -33,14 +33,45 @@ enum MockDash {
             }
         }
         #endif
+        if path == "tasks" { return Data(tasks.utf8) }
+        if path == "made" { return Data(made.utf8) }
         return json[path].map { Data($0.utf8) }
     }
+
+    /// A moment some hours from now, as the server writes one, and a calendar day some days from it.
+    private static func at(_ hours: Double) -> String { Date.now.addingTimeInterval(hours * 3600).formatted(.iso8601) }
+    private static func day(_ days: Int) -> String { (Calendar.current.date(byAdding: .day, value: days, to: .now) ?? .now).formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day()) }
+
+    /// One of each sort, all of it invented.
+    private static var tasks: String { """
+        {"asOf":"\(at(0))","running":[
+          {"id":"job:j1","kind":"job","state":"working","title":"Add a dark theme to the recipe site","detail":"Running the tests","at":"\(at(-1))","open":{"type":"job","id":"j1"}},
+          {"id":"todo:compare","kind":"todo","state":"queued","title":"Compare three boiler service plans","open":{"type":"chat"}}],
+         "waiting":[
+          {"id":"job:j2","kind":"job","state":"review","title":"Fix the broken links on the recipe site","detail":"Pull request #12","at":"\(at(-3))","open":{"type":"job","id":"j2"}},
+          {"id":"loop:l1","kind":"loop","state":"overdue","title":"Send the signed contract","day":"\(day(-2))","open":{"type":"loop","id":"l1"}}],
+         "upcoming":[
+          {"id":"trigger:t1","kind":"reminder","state":"scheduled","title":"Take the bread out","at":"\(at(2))","open":{"type":"trigger","id":"t1"}},
+          {"id":"trigger:t2","kind":"run","state":"scheduled","title":"Look for cheaper flights","at":"\(at(20))","repeats":true,"open":{"type":"trigger","id":"t2"}},
+          {"id":"loop:l2","kind":"loop","state":"due","title":"Renew the library card","day":"\(day(3))","reminder":{"id":"t3","at":"\(at(60))"},"open":{"type":"loop","id":"l2"}}],
+         "done":[
+          {"id":"job:j3","kind":"job","state":"merged","title":"Print view for recipes","detail":"Pull request #11","at":"\(at(-20))","open":{"type":"job","id":"j3"}},
+          {"id":"loop:l3","kind":"loop","state":"done","title":"Book the boiler service","at":"\(at(-30))","open":{"type":"loop","id":"l3"}}]}
+        """ }
+    private static var made: String { """
+        {"items":[
+          {"id":"file:f1","kind":"file","title":"boiler-plans.pdf","at":"\(at(-2))","size":48213,"open":{"type":"file","id":"f1"}},
+          {"id":"page:p1","kind":"page","title":"Weekend in the mountains","at":"\(at(-26))","open":{"type":"url","url":"https://claude.ai/"}},
+          {"id":"file:f2","kind":"image","title":"kitchen-plan.png","at":"\(at(-50))","size":812400,"open":{"type":"file","id":"f2"}},
+          {"id":"file:f3","kind":"audio","title":"bedtime-story.m4a","at":"\(at(-120))","size":2404100,"open":{"type":"file","id":"f3"}}]}
+        """ }
 
     /// The money screen's combined total without the network: EUR→USD at the ECB rate of 12 Nov 2026.
     static let rates = ECB.Rates(base: "EUR", date: "2026-11-12", rates: ["USD": 1.1081])
 
     #if DEBUG
     private static let empty: [String: String] = [
+        "tasks": #"{"asOf":"2026-11-15T12:00:00Z","running":[],"waiting":[],"upcoming":[],"done":[]}"#, "made": #"{"items":[]}"#,
         "loops": #"{"open":[],"plan":{"close":[],"propose":[],"avoidance":[]},"recent":[]}"#,
         "jobs": #"{"jobs":[]}"#, "capabilities": #"{"entries":[]}"#, "triggers": #"{"triggers":[]}"#,
         "calls": #"{"calls":[]}"#, "health": #"{"connected":false}"#, "packages": #"{"packages":[]}"#, "rules": #"{"rules":[]}"#,

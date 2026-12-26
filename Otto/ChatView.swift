@@ -4001,7 +4001,7 @@ private struct SelectableText: UIViewRepresentable {
 extension PKPass: @retroactive Identifiable { public var id: String { serialNumber } }
 
 /// The system Add to Wallet card for one pass.
-private struct AddPassSheet: UIViewControllerRepresentable {
+struct AddPassSheet: UIViewControllerRepresentable {
     let pass: PKPass
     func makeUIViewController(context: Context) -> PKAddPassesViewController { PKAddPassesViewController(pass: pass)! }
     func updateUIViewController(_ vc: PKAddPassesViewController, context: Context) {}
