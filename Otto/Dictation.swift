@@ -65,9 +65,12 @@ final class Dictation: ObservableObject {
     private func start(_ r: DictationBridge.Request) {
         guard file == nil else { return }
         request = r
+        // A talk or a call has the microphone: taking the session from under it would silence it.
+        guard !TalkSession.active, !CallManager.active else { return publish(.failed, text: "Otto is using the microphone.") }
         publish(.idle)   // taken: the keyboard, typing in Otto, needn't open it
         Task {
             guard await AVAudioApplication.requestRecordPermission() else { return publish(.failed, text: "Otto needs the microphone.") }
+            guard request?.id == r.id, file == nil else { return }   // called off, or another began, while iOS asked
             do {
                 try begin()
                 let url = FileManager.default.temporaryDirectory.appending(path: "dictation-\(r.id).m4a")
@@ -96,8 +99,10 @@ final class Dictation: ObservableObject {
         try s.setActive(true)
         started = Date()
         seen = started
-        let input = engine.inputNode
-        input.installTap(onBus: 0, bufferSize: 2048, format: input.outputFormat(forBus: 0)) { [weak self] buf, _ in
+        let input = engine.inputNode, format = input.outputFormat(forBus: 0)
+        // No microphone to be had right now: an error here, where tapping it would crash.
+        guard format.sampleRate > 0, format.channelCount > 0 else { throw CocoaError(.featureUnsupported) }
+        input.installTap(onBus: 0, bufferSize: 2048, format: format) { [weak self] buf, _ in
             let peak = (0..<Int(buf.frameLength)).reduce(Float(0)) { max($0, abs(buf.floatChannelData![0][$1])) }
             DispatchQueue.main.async {
                 guard let self, let f = self.file else { return }
@@ -145,9 +150,13 @@ final class Dictation: ObservableObject {
         file = nil            // closes the file
         fileURL = nil
         publish(.working)
+        // Usually from another app: with the microphone off iOS would stop Otto before the words are written down.
+        let time = Extra()
         Task {
+            defer { time.end() }
             let text = await Self.transcribe(url, preceding: r.preceding, langs: r.langs)
             try? FileManager.default.removeItem(at: url)
+            guard request?.id == r.id else { return }   // closed, or another dictation is on: these words aren't its
             if let text, !text.isEmpty { publish(.done, text: text) } else { publish(.failed, text: "Didn’t catch that.") }
             showListening = false
         }
@@ -159,6 +168,7 @@ final class Dictation: ObservableObject {
         if let url = fileURL { try? FileManager.default.removeItem(at: url) }
         fileURL = nil
         publish(.idle)
+        request = nil
         showListening = false
     }
 
@@ -221,6 +231,17 @@ final class Dictation: ObservableObject {
         #else
         return nil
         #endif
+    }
+}
+
+/// A little longer to run once the app isn't in front, until `end()` or until iOS says that's enough.
+@MainActor private final class Extra {
+    private var id = UIBackgroundTaskIdentifier.invalid
+    init() { id = UIApplication.shared.beginBackgroundTask(withName: "dictation") { MainActor.assumeIsolated { self.end() } } }
+    func end() {
+        guard id != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(id)
+        id = .invalid
     }
 }
 

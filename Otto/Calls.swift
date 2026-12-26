@@ -394,11 +394,21 @@ final class CallListener {
     @ObservationIgnored private var socket: URLSessionWebSocketTask?
     @ObservationIgnored private var task: Task<Void, Never>?
 
+    /// Asked for, and not yet playing: the sheet can close, or the button be tapped again, before it is.
+    @ObservationIgnored private var asked = 0
+    @ObservationIgnored private var asking = false
+
     func toggle(call id: String, backend: OttoBackend) async {
         if playing { stop(); return }
+        guard !asking else { return }
+        asking = true
+        asked += 1
+        let mine = asked
+        defer { if asked == mine { asking = false } }
         guard let t: ListenTicket = await backend.dash("calls/listen", method: "POST", body: ["id": id]),
-              let url = URL(string: t.url), !playing else { return }
+              let url = URL(string: t.url), asked == mine else { return }
         await Speaker.take(.call, mode: .spokenAudio)
+        guard asked == mine else { return Speaker.give(.call) }
         start(url)
     }
 
@@ -434,9 +444,12 @@ final class CallListener {
             let e = AVAudioEngine(), p = AVAudioPlayerNode()
             e.attach(p)
             e.connect(p, to: e.mainMixerNode, format: format)
-            try? e.start()
-            p.play()
             engine = e; player = p
+        }
+        // Stopped, or not started: headphones in or out, a phone call. Playing on it then would crash.
+        if let engine, !engine.isRunning {
+            guard (try? engine.start()) != nil, engine.isRunning else { return }
+            player?.play()
         }
         buf.frameLength = AVAudioFrameCount(frames)
         let out = buf.floatChannelData![0]
@@ -452,6 +465,7 @@ final class CallListener {
     }
 
     func stop() {
+        asked += 1; asking = false
         guard playing else { return }
         playing = false
         task?.cancel(); task = nil

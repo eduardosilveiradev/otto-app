@@ -108,6 +108,9 @@ final class CallManager {
             switch event {
             case .callDidStart:
                 phase = .live; startedAt = .now
+                // Pressed while it was still ringing, when there was no call to take them.
+                if muted { applyMute() }
+                if speaker { applySpeaker() }
                 // Daily reports no levels until asked to: without these both stay nil.
                 Task {
                     try? await vapi.startRemoteParticipantsAudioLevelObserver()
@@ -166,13 +169,22 @@ final class CallManager {
     /// Loudspeaker vs earpiece. The call's audio session is Vapi's; this only reroutes it.
     func toggleSpeaker() {
         speaker.toggle()
+        applySpeaker()
+    }
+
+    private func applySpeaker() {
         try? AVAudioSession.sharedInstance().overrideOutputAudioPort(speaker ? .speaker : .none)
     }
 
     func toggleMute() {
         muted.toggle()
-        let m = muted
-        Task { try? await vapi?.setMuted(m) }
+        if phase == .live { applyMute() }   // before that, once it's picked up
+    }
+
+    /// Shown muted only when it is: one the call refused is put back.
+    private func applyMute() {
+        let m = muted, vapi = vapi
+        Task { do { try await vapi?.setMuted(m) } catch { if self.vapi === vapi, muted == m { muted = !m } } }
     }
 }
 

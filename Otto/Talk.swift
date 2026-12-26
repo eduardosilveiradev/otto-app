@@ -508,6 +508,7 @@ final class TalkSession {
         observe()
         listen()
         await openMic()
+        guard !ended else { return }   // closed meanwhile
         if mic == .on { tone(.listening) }
         #if DEBUG
         if Self.fakeScreen { fakeSharing() }
@@ -533,6 +534,7 @@ final class TalkSession {
         // A turn already said goes on without the talk: the Mac saves it, and its answer lands in the thread, unspoken.
         if let o = outgoing, o.ended == nil { if o.abandoned == nil { live?.talkSend(["type": "talk.stop"]) } }
         else if outgoing?.abandoned != nil { settle(now: true) }   // a turn said and not yet sent: it still goes
+        else if let o = outgoing, o.turn == nil { fallBack() }   // the Mac never said it was listening, so it has none of it: as a note
         else if reply != nil { live?.talkSend(["type": "talk.cut"]) }
         turn = nil; outgoing = nil; reply = nil
         frames?.cancel(); frames = nil
@@ -1356,6 +1358,8 @@ final class TalkSession {
     private func play(frames: Double, gen g: Int) {
         playing = (frames, g)
         if engine?.isRunning == false { try? engine?.start() }
+        // Still stopped (a phone call just took the sound): playing on it would crash. Built again, or said as a problem.
+        guard engine?.isRunning == true else { Task { if g == gen, mic == .on { restart() } }; return }
         player.play()
         #if DEBUG
         if firstSpoke == nil { firstSpoke = .now }
