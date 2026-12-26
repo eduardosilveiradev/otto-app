@@ -68,13 +68,16 @@ struct DoneLine: View {
     let time: String
     /// Right under a Stamp, which already has the spacing above.
     let afterStamp: Bool
+    var symbol = "checkmark"
+    /// Whose doing, for VoiceOver; nil when the line says so.
+    var from: String? = "Otto"
     var body: some View {
-        Text("\(Text(Image(systemName: "checkmark")).fontWeight(.semibold)) \(Text(verbatim: what.capitalizedFirst))")
+        Text("\(Text(Image(systemName: symbol)).fontWeight(.semibold)) \(Text(verbatim: what.capitalizedFirst))")
             .font(size: 14, relativeTo: .subheadline).foregroundStyle(Color.quietInk)
             .multilineTextAlignment(.center).lineLimit(4)
             .frame(maxWidth: .infinity).padding(.horizontal, 24)
             .padding(.top, afterStamp ? 2 : 12).padding(.bottom, 8)
-            .accessibilityLabel("Otto: \(what), \(time)")
+            .accessibilityLabel("\(from.map { "\($0): " } ?? "")\(what), \(time)")
     }
 }
 
@@ -259,7 +262,7 @@ private struct Until<Content: View>: View {
 }
 
 /// How long something still holds.
-private struct TimeLeft: View {
+struct TimeLeft: View {
     let end: Date
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { c in

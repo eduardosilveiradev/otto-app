@@ -454,6 +454,8 @@ struct ChatView: View {
                         .transition(.asymmetric(insertion: still ? .opacity : .scale(scale: 0.96, anchor: .bottomLeading).combined(with: .opacity),
                                                 removal: .opacity))
                 }
+                // The page open in Otto's own browser, and the form for a login it needs (OwnBrowserViews.swift).
+                OwnBrowserRows(own: store.own, scroller: scroller)
                 if showTyping, typingAt == nil { typingRow(newest: !composing) }
                 // Otto writing its message, under whatever it's working through. The message takes its place; with more
                 // on the way it goes in above, and this row, the same one throughout, moves down on the spring the thread
@@ -1475,7 +1477,12 @@ private struct TerminalLine: View {
     /// Right under a Stamp, which already has the spacing above.
     let afterStamp: Bool
     @Environment(\.dynamicTypeSize) private var type
+    /// Not a prompt but something that happened on this phone: "You took control of the browser, 1 min".
+    private var event: Bool { message.serverID?.hasPrefix(OttoStore.controlPrefix) == true }
     var body: some View {
+        if event { DoneLine(what: message.text, time: message.date.formatted(date: .omitted, time: .shortened), afterStamp: afterStamp, symbol: "hand.tap", from: nil) } else { prompt }
+    }
+    private var prompt: some View {
         (Text(Image(systemName: "terminal")) + Text(" " + message.date.formatted(date: .omitted, time: .shortened)).fontWeight(.semibold)
             + Text(" \u{201C}\(message.text)\u{201D}").foregroundStyle(Color.quietInk))
             .font(size: 12, relativeTo: .caption)

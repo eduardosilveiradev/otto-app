@@ -45,7 +45,12 @@ import Foundation
 ///                   what Otto is doing in Chrome, whole each time (≤ 1/s; on connect only while live); {"type":"browser","done":true} ends it.
 ///                   From a server that can hand the page over it may carry "control":true, and "held":true while you have it:
 ///                   POST /app/browser/hold {"hold":bool} and POST /app/browser/input (server-contract.md, item 8)
-///                  a "message" (and its history row) may carry "quiet":true: a desktop was focused, so no banner
+///                  {"type":"browser","source":"server",…}, {"type":"browser.control",…} and {"type":"browser.login",…}   Otto's own
+///                   browser, who has control of it, and a form for a login or a code (OwnBrowser.swift; app-api.md, "Otto's own browser")
+///     app -> otto  {"type":"hello","logins":true}   first on every connection: this app has that form
+///                  {"type":"browser.look"}, {"type":"browser.take"}, {"type":"browser.input"}, {"type":"browser.handback"},
+///                  {"type":"browser.login.fill"}, {"type":"browser.login.cancel"}   no acks, and none is sent twice
+///     otto -> app  a "message" (and its history row) may carry "quiet":true: a desktop was focused, so no banner
 ///                  {"type":"notify","id":"<newest held id>","text":"...","count":N}   focus ended: one banner for what was held, no bubble
 ///                  {"type":"reminders","items":[{"id","at":"<ISO>","text"}]}   every upcoming reminder, on connect and on change:
 ///                   each becomes a local notification (Reminders.swift), so it fires with the Mac off; we answer
@@ -110,6 +115,7 @@ final class LiveBackend: OttoBackend {
     let todoLists: AsyncStream<[TodoItem]>
     let openTodoLists: AsyncStream<[TodoItem]>
     let browserTiles: AsyncStream<BrowserTile?>
+    let ownBrowser: AsyncStream<OwnBrowserEvent>
     let jobLists: AsyncStream<[CodeJob]>
     let helperLists: AsyncStream<[Helper]>
     let pinLists: AsyncStream<[Pin]>
@@ -135,6 +141,7 @@ final class LiveBackend: OttoBackend {
     private let todosOut: AsyncStream<[TodoItem]>.Continuation
     private let openTodosOut: AsyncStream<[TodoItem]>.Continuation
     private let browserOut: AsyncStream<BrowserTile?>.Continuation
+    private let ownOut: AsyncStream<OwnBrowserEvent>.Continuation
     private let jobsOut: AsyncStream<[CodeJob]>.Continuation
     private let helpersOut: AsyncStream<[Helper]>.Continuation
     private let pinsOut: AsyncStream<[Pin]>.Continuation
@@ -203,6 +210,7 @@ final class LiveBackend: OttoBackend {
         (todoLists, todosOut) = AsyncStream.makeStream()
         (openTodoLists, openTodosOut) = AsyncStream.makeStream()
         (browserTiles, browserOut) = AsyncStream.makeStream()
+        (ownBrowser, ownOut) = AsyncStream.makeStream()
         (jobLists, jobsOut) = AsyncStream.makeStream()
         (helperLists, helpersOut) = AsyncStream.makeStream()
         (pinLists, pinsOut) = AsyncStream.makeStream()
@@ -431,6 +439,7 @@ final class LiveBackend: OttoBackend {
         struct Held: Decodable { let held: Bool }
         return (await postJSON("app/browser/hold", ["hold": hold]).flatMap { try? JSONDecoder().decode(Held.self, from: $0) })?.held == hold
     }
+    func tell(browser frame: [String: Any]) -> Bool { talkSend(frame) }
     func browserInput(_ input: BrowserInput) async -> Bool {
         struct Done: Decodable { let ok: Bool }
         return (await postJSON("app/browser/input", input.body).flatMap { try? JSONDecoder().decode(Done.self, from: $0) })?.ok == true
@@ -589,6 +598,8 @@ final class LiveBackend: OttoBackend {
                 lock.withLock { socket = task; live = true; connects += 1; acksOn = nil; acked = []; appAlerts = []; canStopTurn = false; hearsWords = false }
                 // A live tile comes again right after connect; a `done` missed while away must not leave one up.
                 browserOut.yield(nil)
+                talkSend(["type": "hello", "logins": true])
+                ownOut.yield(.connected)
                 delay = 1; refusals = 0
                 // Not awaited: the flush waits on acks, which only the loop below reads.
                 Task { [weak self] in await self?.flush(task) }
@@ -608,6 +619,7 @@ final class LiveBackend: OttoBackend {
                     + (task.closeCode != .invalid ? " (close \(task.closeCode.rawValue))" : "")
                 refusals = Pairing.refused(status: (task.response as? HTTPURLResponse)?.statusCode, close: task.closeCode.rawValue) ? refusals + 1 : 0
                 lock.withLock { if socket === task { socket = nil }; live = false; drop = why }
+                ownOut.yield(.lost)
                 composingOn.yield(false)   // a span can't outlive the socket: the next connect says where it is
                 // Nor can "ring my phone": the Mac may turn it off while we can't hear, and the next connect says it again.
                 if lock.withLock({ defer { ring = nil }; return ring != nil }) { ringOut.yield(nil) }
@@ -692,7 +704,10 @@ final class LiveBackend: OttoBackend {
             if k.type == "approval" { if let a = try? JSONDecoder().decode(ApprovalRequest.self, from: data) { approvalOut.yield(.show(a)) }; return }
             if k.type == "approval_done", let id = k.id { approvalOut.yield(.done(id)); return }
             // Here, not below: its `ts` is a number, which WireMessage would refuse.
-            if k.type == "browser" { if let f = BrowserFrame(json: data) { browserOut.yield(f.tile) }; return }
+            if k.type == "browser" || k.type.hasPrefix("browser.") {
+                if let e = OwnBrowserEvent(json: data) { ownOut.yield(e) } else if let f = BrowserFrame(json: data) { browserOut.yield(f.tile) }
+                return
+            }
             // The coding jobs, whole: on connect when the Mac has them, and whenever one changes.
             if k.type == "helpers" { if let f = try? JSONDecoder().decode(HelperFrame.self, from: data) { helpersOut.yield(f.helpers) }; return }
             if k.type == "jobs" { if let list = heardJobs(data, from: base) { jobsOut.yield(list) }; return }
@@ -732,7 +747,8 @@ final class LiveBackend: OttoBackend {
         if f.type == "open_todos" { openTodosOut.yield(f.items ?? []); return }
         if f.type == "read", let ids = f.ids { readIDs.yield(ids); return }
         if f.type == "typing", let on = f.on { typingOn.yield(on); return }
-        if f.type == "composing", let on = f.on { composingOn.yield(on); return }
+        // On connect it comes after the state of Otto's own browser: what hasn't come by then is over.
+        if f.type == "composing", let on = f.on { composingOn.yield(on); ownOut.yield(.settled); return }
         if f.type == "terminal", let text = f.text, let ts = f.ts { out.yield(Self.terminal(text, ts: ts)); return }
         if f.type == "voice", let id = f.id { voiceOut.yield((id, f.voice)); return }
         if f.type == "notify", let id = f.id, let text = f.text {

@@ -333,6 +333,8 @@ final class OttoStore {
     /// What Otto is doing in Chrome: the tile over the thinking orb. Memory only, like the frames
     /// it comes from; the picture is decoded once here, not on every pass of the thread.
     var browser: LiveBrowser?
+    /// Otto's own browser, on the machine it runs on (OwnBrowser.swift).
+    @ObservationIgnored private(set) lazy var own = OwnBrowser(send: { [backend = self.backend] in backend.tell(browser: $0) }, said: { [weak self] in self?.logControl($0) })
     /// Approval screens waiting on you, newest last; `Later` moves one into the pill over the composer.
     var approvals: [ApprovalRequest] = [] { didSet { ApprovalPresenter.shared.sync(self) } }
     var hiddenApprovals: Set<String> = [] { didSet { ApprovalPresenter.shared.sync(self) } }
@@ -1179,6 +1181,8 @@ final class OttoStore {
                                                     url: "https://example.com/", ts: 1, control: kind == "control",
                                                     held: kind == "control" && ProcessInfo.processInfo.arguments.contains("-browserHold")), shot: shot)
         }
+        // `-ownBrowser`, `-ownBrowserOpen` and `-loginForm`: Otto's own browser and its form (OwnBrowser.demo).
+        own.demo(ProcessInfo.processInfo.arguments, shot: Self.fakePage())
         // `-openTodos`: two open to-dos for the pill in the header (`-todosOpen` opens it);
         // `-openTodos one` just one, `-openTodos many` the server's cap of 30, the one in progress at its 120 characters,
         // `-openTodos 9` that many.
@@ -1202,6 +1206,7 @@ final class OttoStore {
         Task { for await list in backend.pinLists { showPins(list) } }
         Task { for await r in backend.ringPhones { showRing(r) } }
         Task { for await tile in backend.browserTiles { browser = tile.map { LiveBrowser(tile: $0, shot: $0.image.flatMap(UIImage.init(data:))) } } }
+        Task { for await e in backend.ownBrowser { await own.hear(e) } }
         Task {
             for await u in backend.approvalUpdates {
                 switch u {
@@ -1841,6 +1846,13 @@ final class OttoStore {
         var line = Message(from: .terminal, text: "Call with Otto, \(record.length)", date: .now, serverID: "call|\(UUID().uuidString)")
         line.call = record
         messages.append(line)
+    }
+
+    static let controlPrefix = "control|"
+    /// You had control of Otto's own browser, on this phone or another device, and it's over: a quiet line. Only here: it
+    /// isn't in the server's history.
+    func logControl(_ seconds: Int?) {
+        messages.append(Message(from: .terminal, text: OwnBrowserWords.line(seconds), date: .now, serverID: Self.controlPrefix + UUID().uuidString))
     }
 
     /// Asks the Mac to end the turn Otto is on. It says so in the thread; the bubble goes when its typing does.
