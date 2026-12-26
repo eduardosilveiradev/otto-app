@@ -36,17 +36,24 @@ struct DashTasks: Decodable {
     /// The tasks Otto works on by himself, with the coding jobs among them (OwnTasks.swift). Nil from an Otto before them: then
     /// the four lists are all there is.
     let own: [OwnTask]?, resolved: [OwnTask]
+    /// What he suggests and what he does on a schedule (Suggested.swift). Nil from an Otto without them.
+    let suggested: [Suggestion]?, scheduled: [ScheduledRun]?
     /// Show-off mode is on.
     let hidden: Bool
 
     /// Asks for those as well. An older Otto answers with the four lists alone.
     static let query = ["v": "2"]
 
-    private enum Key: String, CodingKey { case running, waiting, upcoming, done, missing, tasks, resolved, hidden }
+    private enum Key: String, CodingKey { case running, waiting, upcoming, done, missing, tasks, resolved, suggested, scheduled, hidden }
     init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: Key.self)
         func rows(_ k: Key) throws -> [Row] { try c.decode([Maybe<Row>].self, forKey: k).compactMap(\.value) }
-        running = try rows(.running); waiting = try rows(.waiting); upcoming = try rows(.upcoming); done = try rows(.done)
+        suggested = ((try? c.decodeIfPresent([Lenient<Suggestion>].self, forKey: .suggested)) ?? nil)?.compactMap(\.value)
+        let runs = ((try? c.decodeIfPresent([Lenient<ScheduledRun>].self, forKey: .scheduled)) ?? nil)?.compactMap(\.value)
+        scheduled = runs
+        running = try rows(.running); waiting = try rows(.waiting); done = try rows(.done)
+        // What comes round again has a page of its own there.
+        upcoming = try rows(.upcoming).filter { runs == nil || $0.repeats != true || $0.open.type != "trigger" }
         missing = (try? c.decode([String].self, forKey: .missing)) ?? []
         own = (try? c.decodeIfPresent([Maybe<OwnTask>].self, forKey: .tasks))?.map { $0.compactMap(\.value) }
         resolved = ((try? c.decodeIfPresent([Maybe<OwnTask>].self, forKey: .resolved)) ?? nil ?? []).compactMap(\.value)
@@ -168,25 +175,43 @@ private struct TasksList: View {
     @State private var find = ""
     @AppStorage("otto.tasks.sort") private var sort = OwnSort.state
     @AppStorage("otto.tasks.resolved") private var unfolded = false
+    @State private var tab = TasksTab.all
+    /// The task a suggestion has just become.
+    @State private var started: String?
 
     /// What tells that the list has changed: the Mac sends no frame for it.
-    private struct Pulse: Equatable { var approvals: [String], jobs: [String], helpers: [String], todos: [TodoItem], form: String?, own: Int?, front: Bool, connected: Bool }
+    private struct Pulse: Equatable { var approvals: [String], jobs: [String], helpers: [String], todos: [TodoItem], form: String?, own: Int?, ideas: Int?, runs: [ScheduledRun]?, front: Bool, connected: Bool }
     private var pulse: Pulse {
         Pulse(approvals: store.approvals.map(\.id), jobs: store.jobs.byID.values.map { "\($0.id) \($0.state)" }.sorted(), helpers: store.helpers.map { "\($0.id) \($0.state)" },
-              todos: store.openTodos, form: store.own.form?.id, own: store.work.rows?.count, front: phase == .active, connected: store.connected)
+              todos: store.openTodos, form: store.own.form?.id, own: store.work.rows?.count, ideas: store.work.suggested?.count, runs: store.work.scheduled, front: phase == .active, connected: store.connected)
     }
 
     /// The open ones: the jobs as the Mac listed them, and the tasks as the socket has them, which is newer.
     private var mine: [OwnTask] { OwnParts.live(t.own ?? [], store.work.rows) }
 
+    /// The socket's word on the two is newer than the page's.
+    private var ideas: [Suggestion]? { t.suggested.map { store.work.suggested ?? $0 } }
+    private var runs: [ScheduledRun]? { t.scheduled.map { store.work.scheduled ?? $0 } }
+    private var tabs: [TasksTab] { t.hidden ? [] : TasksTab.allCases.filter { $0 == .all || ($0 == .suggested ? ideas != nil : runs != nil) } }
+
     var body: some View {
-        List { if t.own == nil { lists } else { whole } }
+        List {
+            switch tabs.contains(tab) ? tab : .all {
+            case .all: if t.own == nil { lists } else { whole }
+            case .suggested: gaps; SuggestedPart(list: ideas ?? []) { started = $0 }
+            case .scheduled: gaps; ScheduledPart(list: runs ?? [])
+            }
+        }
         .pageList()
-        .modifier(FindTasks(on: t.own != nil && !t.hidden, find: $find, sort: $sort))
+        .modifier(PickTab(tabs: tabs, tab: $tab))
+        .navigationDestination(item: $started) { OwnTaskScreen(id: $0) }
+        .modifier(FindTasks(on: t.own != nil && !t.hidden && (tab == .all || !tabs.contains(tab)), find: $find, sort: $sort))
         // With something missing it isn't "nothing": the line above says what couldn't be read.
         .emptyState(t.own == nil && t.isEmpty && t.missing.isEmpty, "Nothing on the go", "What Otto is doing, what waits for you and what’s coming up show here.")
         .emptyState(t.hidden, "Hidden for now", "Show-off mode is on, so what Otto works on stays off screen.")
         .onChange(of: t.own, initial: true) { if let own = t.own, !t.hidden { store.work.tell(own) } }
+        .onChange(of: t.suggested, initial: true) { if !t.hidden { store.work.tell(t.suggested, nil) } }
+        .onChange(of: t.scheduled, initial: true) { if !t.hidden { store.work.tell(nil, t.scheduled) } }
         .refreshable { await read() }
         .sheet(isPresented: Binding(get: { job != nil }, set: { if !$0 { job = nil } })) {
             if let id = job { JobSheet(id: id).environment(store).navigationTransition(.zoom(sourceID: id, in: zoom)) }
@@ -367,6 +392,20 @@ private struct TasksList: View {
         await read()
         flipped.remove(row)
         return true
+    }
+}
+
+/// All, Suggested and Scheduled, over the list. None where there's only the one.
+private struct PickTab: ViewModifier {
+    let tabs: [TasksTab]
+    @Binding var tab: TasksTab
+    func body(content: Content) -> some View {
+        if tabs.count > 1 {
+            content.safeAreaBar(edge: .top) {
+                Picker("Show", selection: $tab) { ForEach(tabs, id: \.self) { Text($0.words).tag($0) } }
+                    .pickerStyle(.segmented).controlSize(.large).padding(.horizontal, 16).padding(.bottom, 6)
+            }
+        } else { content }
     }
 }
 

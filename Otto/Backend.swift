@@ -483,6 +483,8 @@ protocol OttoBackend: AnyObject {
     func task(_ id: String?, _ verb: String?, body: [String: String]?) async -> TaskAnswer
     /// A file a task made, which the Mac only ever gives as plain text.
     func taskFile(_ name: String, of id: String) async -> TaskAnswer
+    /// GET /app/<list>/<id>, or POST /app/<list>/<id>/<verb>: what he suggests ("suggested") and what he does on a schedule ("scheduled").
+    func ask(_ list: String, _ id: String, _ verb: String?) async -> TaskAnswer
     /// Which task's page is in front of you, or none. Now or never: a new connection is told again.
     func look(task id: String?)
     /// Otto's helpers, whole each time (the socket's "helpers" frame); never sent by an older server.
@@ -568,6 +570,7 @@ extension OttoBackend {
     var taskLists: AsyncStream<OwnTasksFrame> { AsyncStream { _ in } }
     func task(_ id: String?, _ verb: String?, body: [String: String]?) async -> TaskAnswer { MockDash.task(id, verb, body: body) }
     func taskFile(_ name: String, of id: String) async -> TaskAnswer { MockDash.taskFile(name) }
+    func ask(_ list: String, _ id: String, _ verb: String?) async -> TaskAnswer { MockDash.ask(list, id, verb) }
     func look(task id: String?) {}
     var helperLists: AsyncStream<[Helper]> { AsyncStream { _ in } }
     func seen(helper id: String) async {}

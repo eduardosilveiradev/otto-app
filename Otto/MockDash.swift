@@ -66,9 +66,28 @@ enum MockDash {
     }
     static func taskFile(_ name: String) -> TaskAnswer { .done(Data("# Hotels\n\n- **Harbour House**: 104 euro with breakfast\n- **The Old Mill**: 98 euro\n".utf8)) }
 
+    private static var ideas: String { #"""
+        [{"id":"s00000001","title":"Ferries for the island weekend","goal":"compare the ferries to the island for 14 to 16 May","brief":"The weekend is in the calendar and has no way there yet. Two people, one bike. Morning ones are better.","why":"The weekend is in your calendar, and nothing takes you there yet.","expires":"\#(at(160))"},
+         {"id":"s00000002","title":"A cheaper phone plan","goal":"see whether a cheaper phone plan has the same coverage","brief":"The provider wrote that the price goes up in February.","why":"Your provider raises its price in February.","from":"mail","expires":"\#(at(110))"}]
+        """# }
+    private struct Round { let id: String, row: String, does: String, runs: String }
+    private static var rounds: [Round] { [
+        Round(id: "r1000001", row: #""title":"Morning brief","kind":"time","when":"Every day at 07:30","next":"\#(at(14))","last":{"at":"\#(at(-10))","how":"said"},"canRun":true"#, does: "Look at the calendar, the weather and the open loops, and write the day in a few lines.",
+              runs: #"{"id":"a","at":"\#(at(-10))","end":"\#(at(-9.99))","by":"schedule","how":"said","text":"Two meetings, the first at ten. Rain from four, so take the coat."},{"id":"b","at":"\#(at(-34))","end":"\#(at(-33.99))","by":"schedule","how":"said","text":"A quiet day: nothing before lunch."},{"id":"c","at":"\#(at(-58))","end":"\#(at(-58))","by":"schedule","how":"failed"}"#),
+        Round(id: "r1000002", row: #""title":"Concert tickets","kind":"time","when":"Every hour","next":"\#(at(0.4))","last":{"at":"\#(at(-0.6))","how":"same"},"canRun":true"#, does: "Look whether tickets for the spring concert are on sale, and say so once they are.",
+              runs: #"{"id":"a","at":"\#(at(-5.6))","end":"\#(at(-0.6))","by":"schedule","how":"same","times":6},{"id":"b","at":"\#(at(-7))","end":"\#(at(-7))","by":"user","how":"nothing"}"#),
+        Round(id: "r1000003", row: #""title":"Invoices to the folder","kind":"mail","when":"When this comes by mail: an invoice from a supplier","canRun":false"#, does: "Save the invoice in the folder of its month, and say which one it was.", runs: ""),
+        Round(id: "r1000004", row: #""title":"Water the plants","kind":"time","when":"Every Monday and Thursday at 18:00","last":{"at":"\#(at(-290))","how":"said"},"paused":true,"canRun":true"#, does: "Remind me to water the plants, the ones on the balcony too.", runs: ""),
+    ] }
+    static func ask(_ list: String, _ id: String, _ verb: String?) -> TaskAnswer {
+        guard verb == nil else { return .refused("this is sample data, there’s no Mac to tell") }
+        guard list == "scheduled", let r = rounds.first(where: { $0.id == id }) else { return .gone }
+        return .done(Data(#"{"scheduled":{"id":"\#(r.id)",\#(r.row),"does":"\#(r.does)","runs":[\#(r.runs)]}}"#.utf8))
+    }
+
     /// One of each sort, all of it invented.
     private static var tasks: String { """
-        {"asOf":"\(at(0))","tasks":[\(own.filter { $0.state != "resolved" }.map(\.row).joined(separator: ","))],"resolved":[\(own.filter { $0.state == "resolved" }.map(\.row).joined(separator: ","))],"running":[
+        {"asOf":"\(at(0))","suggested":\(ideas),"scheduled":[\(rounds.map { #"{"id":"\#($0.id)",\#($0.row)}"# }.joined(separator: ","))],"tasks":[\(own.filter { $0.state != "resolved" }.map(\.row).joined(separator: ","))],"resolved":[\(own.filter { $0.state == "resolved" }.map(\.row).joined(separator: ","))],"running":[
           {"id":"job:j1","kind":"job","state":"working","title":"Add a dark theme to the recipe site","detail":"Running the tests","at":"\(at(-1))","open":{"type":"job","id":"j1"}},
           {"id":"todo:compare","kind":"todo","state":"queued","title":"Compare three boiler service plans","open":{"type":"chat"}}],
          "waiting":[

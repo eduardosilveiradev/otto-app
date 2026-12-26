@@ -1,13 +1,15 @@
 #!/bin/bash
-# The tasks Otto works on (Otto/OwnTasks.swift): what the Mac sends is read as docs/app-api.md writes it, a row or an address
+# The tasks Otto works on (Otto/OwnTasks.swift), with what he suggests and does on a schedule (Otto/Suggested.swift): what the Mac sends is read as docs/app-api.md writes it, a row or an address
 # that isn't one costs only itself, every state has words, a late answer never takes a newer one back, and what you wrote
 # goes once, in order, and waits on disk while the Mac is out of reach. Runs the app's own file against a stand-in Mac.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 T=$(mktemp -d)
 { echo 'import Foundation'
-  echo '@preconcurrency protocol OttoBackend: AnyObject { func task(_ id: String?, _ verb: String?, body: [String: String]?) async -> TaskAnswer; func taskFile(_ name: String, of id: String) async -> TaskAnswer; func look(task id: String?) }'
+  echo '@preconcurrency protocol OttoBackend: AnyObject { func task(_ id: String?, _ verb: String?, body: [String: String]?) async -> TaskAnswer; func taskFile(_ name: String, of id: String) async -> TaskAnswer; func look(task id: String?); func ask(_ list: String, _ id: String, _ verb: String?) async -> TaskAnswer }'
   # Its observation and SwiftUI are only for drawing it.
+  echo 'func dashDate(_ s: String?) -> Date? { s.flatMap { ISO8601DateFormatter().date(from: $0) } }'
+  grep -v '^import' Otto/Suggested.swift
   grep -v '^import' Otto/OwnTasks.swift | sed 's/^@MainActor @Observable$/@MainActor/; s/@ObservationIgnored //'
 } > "$T/OwnTasks.swift"
 cat > "$T/main.swift" <<'SWIFT'
@@ -37,7 +39,20 @@ let p = try JSONDecoder().decode(OwnTaskPage.self, from: json(task(##"""
 "files":[{"name":"a.md","size":3},{"name":"../a"},{"name":".env"},{"name":"a/b"}],"jobs":["j1"]
 """##, state: "ready")))
 check(p.goal == "find it" && p.outcome?.text == "Done" && p.talk.map(\.id) == ["a", "b"] && p.steps.count == 1 && p.links.map(\.title) == ["ok", "example.com"] && p.files.map(\.name) == ["a.md"] && p.jobs == ["j1"], "a page: \(p)")
-check(try JSONDecoder().decode(OwnTasksFrame.self, from: json(#"{"type":"tasks","tasks":[\#(task("")),{"id":7},\#(task("", id: "nope"))],"resolved":3}"#)).tasks.count == 1, "a frame")
+check(try JSONDecoder().decode(OwnTasksFrame.self, from: json(#"{"type":"tasks","tasks":[\#(task("")),{"id":7},\#(task("", id: "nope"))],"resolved":3}"#)).tasks?.count == 1, "a frame")
+
+// What he suggests, and what he does on a schedule.
+func idea(_ id: String, _ rest: String = "") -> String { #"{"id":"\#(id)","title":"Ferries","goal":"compare them"\#(rest)}"# }
+func round(_ id: String, _ rest: String = "") -> String { #"{"id":"\#(id)","title":"Brief","when":"Every day at 07:30"\#(rest)}"# }
+let both = try JSONDecoder().decode(OwnTasksFrame.self, from: json(#"{"type":"tasks","tasks":[],"suggested":[\#(idea("s0000000a", #","from":"mail","why":" x ""#)),\#(idea("s0000000b", #","from":"moon""#)),\#(idea("s0000000c")),\#(idea("../a")),\#(idea("t0000000a")),{"id":"s0000000d","title":"no goal"},7]}"#))
+check(both.scheduled == nil && both.suggested?.map(\.origin) == ["From a mail", "From something he read", nil] && both.suggested?[0].why == "x", "what he suggests: \(both)")
+let when: (Date) -> String = { "Today at \(Int($0.timeIntervalSince1970) % 60)" }
+let runs = try JSONDecoder().decode(OwnTasksFrame.self, from: json(#"{"type":"scheduled","scheduled":[\#(round("a1", #","next":"2026-12-26T12:00:05Z","last":{"at":"2026-12-26T12:00:01Z","how":"nothing"},"canRun":true"#)),\#(round("a2", #","paused":true,"next":"2026-12-26T12:00:05Z","last":{"at":"2026-12-26T12:00:01Z","how":"dreamt"}"#)),\#(round("a3", #","working":true"#)),\#(round("a4", #","kind":"mail""#)),\#(round("a/b")),\#(round(""))]}"#))
+check(runs.tasks == nil && runs.suggested == nil && runs.scheduled?.map { $0.line(when) } == ["Next today at 5. Last ran today at 1, nothing to tell", "Last ran today at 1", "At it now", "Hasn’t run yet"], "on a schedule: \(runs.scheduled?.map { $0.line(when) } ?? [])")
+check((try? JSONDecoder().decode(OwnTasksFrame.self, from: json(#"{"type":"tasks"}"#))) == nil, "neither")
+let past = ScheduledPage.read(json(#"{"scheduled":{"id":"a1","title":"Brief","does":"Look","runs":[{"id":"r","at":"x","by":"user"},{"id":"q","at":"x","end":"y","how":"same","times":6},{"id":"p","at":"x","end":"y","how":"dreamt"},{"id":"o","at":"x","end":"y","how":"said","text":"Rain"},{"at":"x"}]}}"#))
+check(past?.does == "Look" && past?.runs.map(\.words) == ["At it now, started by you", "Nothing new, 6 checks in a row", "Ran", "Wrote to you"] && past?.runs.last?.text == "Rain", "its runs: \(String(describing: past))")
+check(ScheduledPage.read(json("{}")) == nil, "not a page")
 
 // The order, the search, and which of two is the newer.
 func one(_ n: Int, _ state: String, _ more: String = "") throws -> OwnTask { try read(#"{"id":"t0000000\#(n)","title":"T\#(n)","state":"\#(state)","updatedAt":"2026-12-26T12:0\#(9 - n):00.000Z"\#(more)}"#) }
@@ -58,6 +73,8 @@ final class Mac: OttoBackend, @unchecked Sendable {
     }
     func taskFile(_ name: String, of id: String) async -> TaskAnswer { .gone }
     func look(task id: String?) { looks.append(id) }
+    var asked: [String] = [], says: TaskAnswer = .unreachable
+    func ask(_ list: String, _ id: String, _ verb: String?) async -> TaskAnswer { asked.append("\(list)/\(id)/\(verb ?? "")"); return says }
 }
 let mac = Mac(), folder = URL(filePath: NSTemporaryDirectory()).appending(path: "own-tasks-\(ProcessInfo.processInfo.processIdentifier)")
 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -78,7 +95,15 @@ check(s.sent.first?.no == "it’s too long", "why it can’t go"); mac.answer = 
 mac.answer = .gone; await s.read("t0000000b"); check(s.gone == ["t0000000b"] && s.row("t0000000b") == nil, "gone is gone")
 mac.answer = .refused("no"); let why = await s.act("t0000000a", "pause"); check(why == "no", "why not")
 s.look("t0000000a"); s.left("t0000000b"); s.left("t0000000a"); s.lookAgain(); check(mac.looks == ["t0000000a", nil], "what you look at: \(mac.looks)")
-s.hear(try JSONDecoder().decode(OwnTasksFrame.self, from: json(#"{"tasks":[],"hidden":true}"#))); check(s.hidden && s.rows == nil && s.pages.isEmpty, "show-off mode")
+s.hear(both); s.hear(runs); check(s.suggested?.count == 3 && s.scheduled?.count == 4 && s.rows == [], "each frame says its own")
+var got = await s.idea("s0000000a", "start"); check(got.task == nil && got.why == "Can’t reach your Mac." && s.suggested?.count == 3, "it stays while the Mac is out of reach")
+mac.says = .done(json(#"{"task":\#(row(#","goal":"g""#, id: "t0000000c"))}"#)); got = await s.idea("s0000000a", "start"); check(got.task == "t0000000c" && got.why == nil && s.suggested?.count == 2 && s.row("t0000000c") != nil, "started, it’s a task")
+mac.says = .done(json(#"{"ok":true}"#)); got = await s.idea("s0000000b", "dismiss"); check(got.task == nil && got.why == nil && s.suggested?.map(\.id) == ["s0000000c"], "taken off")
+mac.says = .gone; got = await s.idea("s0000000c", "dismiss"); check(got.why == nil && s.suggested == [], "gone already is as good")
+mac.says = .done(json(#"{"scheduled":\#(round("a1", #","paused":true"#))}"#)); var no = await s.schedule("a1", "pause"); check(no == nil && s.scheduled?[0].paused == true, "paused")
+mac.says = .refused("it is at work already"); no = await s.schedule("a3", "run"); check(no == "it is at work already", "why not, in the Mac’s words")
+check(mac.asked == ["suggested/s0000000a/start", "suggested/s0000000a/start", "suggested/s0000000b/dismiss", "suggested/s0000000c/dismiss", "scheduled/a1/pause", "scheduled/a3/run"], "what was asked: \(mac.asked)")
+s.hear(try JSONDecoder().decode(OwnTasksFrame.self, from: json(#"{"tasks":[],"hidden":true}"#))); check(s.hidden && s.rows == nil && s.pages.isEmpty && s.suggested == nil && s.scheduled == nil, "show-off mode")
 try? FileManager.default.removeItem(at: folder)
 print("own tasks ok")
 SWIFT
