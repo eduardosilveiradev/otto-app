@@ -16,9 +16,154 @@ struct OwnPage: Equatable {
     /// The page's window in its own pixels, whatever size the picture has: taps are in these.
     let width: Double
     let height: Double
+    /// A quick picture comes first, and then the sharp one of the same.
+    var sharp = true
+    var told = PageTold()
 
     /// Where it is, as the card says it.
     var host: String { URLComponents(string: url)?.host.flatMap { $0.isEmpty ? nil : $0 } ?? (url.isEmpty ? "New page" : url) }
+}
+
+/// What comes with a picture: the last thing you did that's in it, how far the page is scrolled, and where the next letter goes.
+struct PageTold: Equatable {
+    var after: Int? = nil
+    var scroll: PageScroll? = nil
+    /// Never there on a page that shows a password or a code, and then no letter is drawn.
+    var caret: PageCaret? = nil
+}
+/// The room for the page on this screen, in points, and how many pixels one of them has.
+struct PageRoom: Equatable { let size: CGSize, scale: Double }
+struct PageScroll: Equatable, Decodable { var x: Double, y: Double, maxX: Double, maxY: Double }
+
+/// The page's cursor, in the page's own pixels, and how its letters look: `y` is the middle of the line, `right` the end of the
+/// field, and `paper` a colour to paint over the field's hint first.
+struct PageCaret: Equatable {
+    struct Paint: Equatable {
+        let red: Double, green: Double, blue: Double, alpha: Double
+        /// "rgb(0, 0, 0)" or "rgba(0, 0, 0, 0.5)", and nothing else.
+        init?(_ s: String?) {
+            guard let s, s.hasPrefix("rgb"), s.hasSuffix(")"), let open = s.firstIndex(of: "(") else { return nil }
+            let all = s[s.index(after: open)...].dropLast().split(separator: ",").map { Double($0.trimmingCharacters(in: .whitespaces)) }
+            let v = all.compactMap { $0 }
+            guard v.count == all.count, v.count == 3 || v.count == 4, v.allSatisfy({ $0 >= 0 && $0 <= 255 }) else { return nil }
+            red = v[0] / 255; green = v[1] / 255; blue = v[2] / 255
+            alpha = v.count == 4 ? min(v[3], 1) : 1
+        }
+    }
+    enum Kind: String { case sans, serif, mono }
+    var x: Double, y: Double, right: Double, size: Double, weight: Double
+    var color: Paint
+    var kind = Kind.sans
+    var paper: Paint? = nil
+}
+
+/// What you do on the page, shown before the picture of it is back from the server, a fifth of a second away: how far to move
+/// the picture there is, and the letters to draw where the cursor stands (docs/app-api.md, "Answering before the page does").
+///
+/// Never a letter of a password or a code. The server says where the next letter goes only on a page that shows no such field,
+/// and without that place a letter is neither drawn nor kept here. One that may be drawn is gone once a picture has it.
+struct PageAhead {
+    enum Act { case scroll(at: CGPoint, by: CGSize), type(String), delete, other }
+    struct View: Equatable { var move = CGSize.zero, text = "", caret: PageCaret? = nil }
+    /// In the page's own pixels.
+    private struct Spot { var x: Double, y: Double
+        func far(_ o: Spot) -> Double { ((x - o.x) * (x - o.x) + (y - o.y) * (y - o.y)).squareRoot() }
+        /// As much further, and no further than the page goes.
+        func along(_ dx: Double, _ dy: Double, _ s: PageScroll) -> Spot { Spot(x: min(max(0, x + dx), s.maxX), y: min(max(0, y + dy), s.maxY)) }
+    }
+    private struct Turn { let n: Int, at: Spot, dx: Double, dy: Double }
+    private struct Letter { let n: Int, at: Double, text: String? }
+
+    /// What hasn't come back by now, in milliseconds, isn't going to.
+    static let late = 1500.0
+    /// Around a list of the page's own, which scrolls while the page stays.
+    static let near = 80.0
+
+    private var count = 0
+    /// The last thing after which nobody knows where the cursor is, and the last that's known to be in a picture.
+    private var lost = 0, after = Int.min
+    /// The picture on screen: whose, how big, and where the page is in it. And where it was in the last one at rest.
+    private var url: String?, size = CGSize.zero, scroll: PageScroll?, rest: PageScroll?
+    private var caret: PageCaret?
+    private var turns: [Turn] = [], since: [Turn] = [], letters: [Letter] = []
+    /// Where you've scrolled to, and when.
+    private var to: Spot?, toAt = 0.0
+    private var stuck: Spot?
+
+    /// The count that goes with the next thing you do. It begins from the clock, so an app that was started again is still ahead.
+    mutating func next(_ now: Double) -> Int { count = max(Int(now), count + 1); return count }
+
+    /// You did it, and it has gone out as number `n`.
+    mutating func did(_ act: Act, _ n: Int, _ now: Double) {
+        let known = caret != nil && lost <= after
+        switch act {
+        case .scroll(let at, let by):
+            let turn = Turn(n: n, at: Spot(x: Double(at.x), y: Double(at.y)), dx: Double(by.width), dy: Double(by.height))
+            if let s = stuck, turn.at.far(s) > Self.near { stuck = nil }
+            guard let scroll, stuck == nil else { return }
+            to = (to ?? Spot(x: scroll.x, y: scroll.y)).along(turn.dx, turn.dy, scroll); toAt = now
+            turns.append(turn); since.append(turn)
+        case .type(let s) where known && !s.contains(where: \.isNewline) && !s.contains("\t"): letters.append(Letter(n: n, at: now, text: s))
+        case .delete where known && !text.isEmpty: letters.append(Letter(n: n, at: now, text: nil))
+        default: lost = n; letters = []
+        }
+    }
+
+    /// This picture is on screen from now on, or more is known of the one that is.
+    mutating func shown(url: String, size: CGSize, sharp: Bool, _ told: PageTold) {
+        if url != self.url || size != self.size { clear() }
+        let was = self.url == nil ? nil : scroll
+        self.url = url; self.size = size; scroll = told.scroll
+        guard let n = told.after else {
+            // It doesn't say what's in it: where you're going still holds, and where the cursor stood doesn't once the page has moved.
+            if scroll == nil || was == nil || scroll?.x != was?.x || scroll?.y != was?.y { caret = nil; letters = [] }
+            if scroll == nil { to = nil; turns = [] }
+            return
+        }
+        // At rest a picture has just what it says. Scrolled there and still where it was: a list of its own took it.
+        if sharp {
+            let had = since.filter { $0.n <= n }
+            if let s = scroll, let rest, let last = had.last {
+                let was = Spot(x: rest.x, y: rest.y), dx = had.reduce(0.0) { $0 + $1.dx }, dy = had.reduce(0.0) { $0 + $1.dy }
+                if was.along(dx, dy, s).far(was) > 8, Spot(x: s.x, y: s.y).far(was) < 1 { stuck = last.at }
+            }
+            since.removeAll { $0.n <= n }
+            rest = scroll
+        }
+        // A quick one that's of no later than what's known, and doesn't say, was taken before the page was asked.
+        if told.caret != nil || sharp || n > after { caret = told.caret }
+        after = n
+        turns.removeAll { $0.n <= n }
+        if caret == nil { letters = [] } else { letters.removeAll { $0.n <= n } }
+        // Where you're going stands until all of it is in. A quick picture can have more of it than it says, or say it a moment too soon.
+        var there = true
+        if let s = scroll, let to { there = to.far(Spot(x: s.x, y: s.y)) < 1 }
+        if stuck != nil { turns = [] }
+        if scroll == nil || stuck != nil || (turns.isEmpty && (sharp || there)) { to = nil }
+    }
+
+    /// Lets go of what's too late. True as long as something is still waited for.
+    mutating func tidy(_ now: Double) -> Bool {
+        if to != nil, now - toAt >= Self.late { to = nil; turns = [] }
+        if let first = letters.first, now - first.at >= Self.late { letters = []; caret = nil }
+        return to != nil || !letters.isEmpty
+    }
+
+    /// Control ended, the page went or the connection did. The count goes on.
+    mutating func clear() {
+        let kept = (count: count, lost: lost)
+        self = PageAhead()
+        count = kept.count; lost = kept.lost
+    }
+
+    /// How far the picture is moved, in the page's pixels, and the letters with where they go.
+    var view: View {
+        let words = text
+        guard let scroll, let to else { return View(text: words, caret: words.isEmpty ? nil : caret) }
+        return View(move: CGSize(width: scroll.x - to.x, height: scroll.y - to.y), text: words, caret: words.isEmpty ? nil : caret)
+    }
+
+    private var text: String { letters.reduce(into: "") { t, l in if let s = l.text { t += s } else { t = String(t.dropLast()) } } }
 }
 
 /// Something the browser asks that isn't in the picture. Its words are the page's, never Otto's.
@@ -95,8 +240,10 @@ enum OwnBrowserEvent: Equatable {
     init?(json data: Data) {
         struct Q: Decodable { let id: Int; let kind: String; let text: String?; let value: String?; let options: [String]?; let picked: Int? }
         struct Row: Decodable { let id: String; let kind: String; let label: String?; let length: Int? }
+        struct C: Decodable { let x: Double, y: Double, right: Double, size: Double, weight: Double?, color: String?, kind: String?, paper: String? }
         struct F: Decodable {
             let type: String, source: String?, done: Bool?
+            let sharp: Bool?, after: Double?, scroll: PageScroll?, caret: C?
             let state: String?, driver: String?, url: String?, icon: String?, image: String?, width: Double?, height: Double?
             let on: Bool?, ends: Double?, question: Q?, why: String?, seconds: Double?
             let id: String?, kind: String?, address: String?, fields: [Row]?, sent: Bool?, still: Bool?
@@ -108,7 +255,12 @@ enum OwnBrowserEvent: Equatable {
             if f.done == true { self = .closed; return }
             guard let url = f.url else { return nil }
             self = .page(OwnPage(working: f.state == "working", driver: f.driver, url: url, icon: Self.picture(f.icon), image: Self.picture(f.image),
-                                 width: max(1, f.width ?? 1280), height: max(1, f.height ?? 800)))
+                                 width: max(1, f.width ?? 1280), height: max(1, f.height ?? 800), sharp: f.sharp != false,
+                                 told: PageTold(after: f.after.flatMap { Int(exactly: $0) }, scroll: f.scroll, caret: f.caret.flatMap { c -> PageCaret? in
+                // What isn't whole isn't used: with no place, no letter is drawn.
+                guard let color = PageCaret.Paint(c.color), c.size > 0, c.size < 400 else { return nil }
+                return PageCaret(x: c.x, y: c.y, right: c.right, size: c.size, weight: c.weight ?? 400, color: color, kind: PageCaret.Kind(rawValue: c.kind ?? "") ?? .sans, paper: PageCaret.Paint(c.paper))
+            })))
         case "browser.control":
             guard f.on == true else { self = .ended(why: f.why ?? "", seconds: f.seconds.map { Int($0) }); return }
             // A kind this build doesn't know is left out: the page is still in your hands.
@@ -212,6 +364,11 @@ enum PageMath {
 
     private(set) var page: OwnPage?
     private(set) var shot: UIImage?
+    /// The quick picture under the sharp one while that fades in, and which of those it is.
+    private(set) var under: UIImage?
+    private(set) var fades = 0
+    /// What you've just done that the picture doesn't have yet.
+    private(set) var early = PageAhead.View()
     private(set) var icon: UIImage?
     /// This phone's: another device of yours in control shows in `page.driver`.
     private(set) var hold = Hold.none
@@ -233,6 +390,13 @@ enum PageMath {
     var full = false { didSet { look() } }
     var cardShows = false { didSet { look() } }
     var front = true { didSet { look() } }
+    /// The room the page has on the full screen, in points, and the pixels in one: the server draws it in that shape.
+    @ObservationIgnored var room: PageRoom? {
+        didSet {
+            guard room != oldValue else { return }
+            if oldValue == nil { look() } else { after(0.15, "room") { $0.look() } }
+        }
+    }
 
     @ObservationIgnored private let send: ([String: Any]) -> Bool
     @ObservationIgnored private let said: (Int?) -> Void
@@ -240,6 +404,7 @@ enum PageMath {
     @ObservationIgnored private var looking: String?
     /// What was there before this connection and hasn't come on it.
     @ObservationIgnored private var unheard = (page: false, control: false, form: false)
+    @ObservationIgnored private var ahead = PageAhead()
     @ObservationIgnored private var timers: [String: Task<Void, Never>] = [:]
 
     /// `said`: control was over after so many seconds, for the line in the thread.
@@ -263,19 +428,33 @@ enum PageMath {
             if unheard.control { release(); say("Control ended while you were offline."); said(nil) }
             if unheard.form { drop(form: nil) }
             unheard.control = false; unheard.form = false
-        case .lost: offline = true
-        case .page(let p):
+        case .lost: offline = true; ahead.clear(); showEarly()
+        case .page(var p):
             unheard.page = false
             let new = await Self.picture(p.image)
             if p.icon != page?.icon { icon = await Self.picture(p.icon) }
-            // No picture in this one: the last stays, unless the page has moved on from it.
-            shot = new ?? (p.url == page?.url ? shot : nil)
+            if let new {
+                // The sharp one of what's there already comes over the quick one: a fade, and nothing moves.
+                if p.sharp, let was = page, !was.sharp, let shot, was.url == p.url, was.width == p.width, was.height == p.height, was.told.scroll == p.told.scroll, early.move == .zero {
+                    under = shot; fades += 1
+                    after(0.25, "fade") { $0.under = nil }
+                } else { under = nil }
+                shot = new
+            } else if p.url == page?.url {
+                // No picture in this one: the last stays, with what was said of it.
+                if p.told == PageTold(), let page { p.told = page.told; p.sharp = page.sharp }
+            } else {
+                // The page has moved on from it. While we look the next one is on its way, and until then nothing said of the last holds.
+                p.told = PageTold()
+                if looking == nil { shot = nil; under = nil }
+            }
             page = p
+            showEarly()
             look()
         case .closed: close()
         case .control(let ends, let q):
             unheard.control = false
-            if hold != .on { hold = .on; note = nil; announce("You’re in control") }
+            if hold != .on { hold = .on; note = nil; announce("You’re in control"); showEarly() }
             handing = false
             self.ends = ends
             ask.hear(q)
@@ -303,11 +482,25 @@ enum PageMath {
     }
 
     private func close() {
-        page = nil; shot = nil; icon = nil; unheard.page = false
+        page = nil; shot = nil; under = nil; icon = nil; unheard.page = false
         if hold == .asking { hold = .none }
+        ahead.clear(); showEarly()
         look()
     }
-    private func release() { hold = .none; handing = false; ends = nil; ask = PageAsk() }
+    private func release() { hold = .none; handing = false; ends = nil; ask = PageAsk(); ahead.clear(); showEarly() }
+
+    /// The page as it's on screen, with what you've done to it since. Again in a moment, as long as something is waited for.
+    private func showEarly() {
+        if hold == .on, !offline, let page {
+            ahead.shown(url: page.url, size: CGSize(width: page.width, height: page.height), sharp: page.sharp, page.told)
+        }
+        tidy()
+    }
+    private func tidy() {
+        if ahead.tidy(Self.clock) { after(0.25, "early") { $0.tidy() } }
+        if early != ahead.view { early = ahead.view }
+    }
+    private static var clock: Double { (Date.now.timeIntervalSince1970 * 1000).rounded() }
     private func drop(form words: String?) {
         form = nil; answering = false
         if let words { say(form: words) }
@@ -331,10 +524,10 @@ enum PageMath {
         if hold == .on { handing = true } else { hold = .none }
     }
 
-    func tap(_ p: CGPoint) { act(["do": "tap", "x": Double(p.x), "y": Double(p.y)]) }
-    func scroll(at p: CGPoint, by d: CGSize) { act(["do": "scroll", "x": Double(p.x), "y": Double(p.y), "dx": Double(d.width), "dy": Double(d.height)]) }
-    func write(_ s: String) { act(["do": "type", "text": s]) }
-    func key(_ name: String) { act(["do": "key", "key": name]) }
+    func tap(_ p: CGPoint) { act(["do": "tap"], at: p) }
+    func scroll(at p: CGPoint, by d: CGSize) { act(["do": "scroll", "dx": Double(d.width), "dy": Double(d.height)], at: p, .scroll(at: p, by: d)) }
+    func write(_ s: String) { act(["do": "type", "text": s], .type(s)) }
+    func key(_ name: String) { act(["do": "key", "key": name], name == "Backspace" ? .delete : .other) }
     func paste(_ s: String) { for p in OwnBrowserWords.pieces(s) { act(["do": "paste", "text": p]) } }
     func back() { act(["do": "back"]) }
 
@@ -349,10 +542,17 @@ enum PageMath {
     }
 
     /// False when it didn't go.
-    @discardableResult private func act(_ what: [String: Any]) -> Bool {
+    @discardableResult private func act(_ what: [String: Any], at place: CGPoint? = nil, _ kind: PageAhead.Act = .other) -> Bool {
         guard hold == .on, !handing else { return false }
+        let now = Self.clock, n = ahead.next(now)
+        var what = what
+        what["type"] = "browser.input"; what["n"] = n
+        // A place goes with the size of the picture it's in: on one from before the phone was turned, it's another place now.
+        if let place, let page { what["x"] = Double(place.x); what["y"] = Double(place.y); what["width"] = page.width; what["height"] = page.height }
         // Not sent again later: by then the page may be another.
-        guard send(what.merging(["type": "browser.input"]) { a, _ in a }) else { say("You’re offline, so that didn’t reach the page."); return false }
+        guard send(what) else { say("You’re offline, so that didn’t reach the page."); return false }
+        ahead.did(kind, n, now)
+        tidy()
         return true
     }
 
@@ -378,10 +578,16 @@ enum PageMath {
     /// Pictures only come while the page is really on this screen.
     private func look() {
         let now = page == nil || !front ? nil : full ? "full" : cardShows ? "card" : nil
-        guard now != looking else { return }
+        let room = full ? self.room : nil
+        // The screen says its size as it opens, a moment from now.
+        if now == "full", room == nil { return }
+        var says = now
+        if now != nil, let room { says = "full \(room.size.width) \(room.size.height) \(room.scale)" }
+        guard says != looking else { return }
         var f: [String: Any] = ["type": "browser.look", "on": now != nil]
         if let now { f["size"] = now }
-        if send(f) { looking = now }
+        if now != nil, let room { f["view"] = ["width": Double(room.size.width), "height": Double(room.size.height), "scale": room.scale] }
+        if send(f) { looking = says }
     }
 
     private func say(_ words: String) {
