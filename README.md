@@ -27,6 +27,14 @@ what Otto knows about your day.
 - Coding jobs Otto hands to an agent on the Mac: a card under the message that
   started each one, and a sheet to answer its question, steer or stop it, and
   merge its pull request
+- Tasks Otto works on by himself, under Tasks in the contact card: write a
+  goal at the top and he starts on it, while you go on texting him. What needs
+  you comes first, then what he works on, what is queued or stopped, what's
+  coming up, and what's done, folded. A task's page has its result or its
+  question, its steps, its links and files, and a conversation of its own. What
+  you write with the Mac out of reach is kept and goes once. A message about a
+  task has a line over it that opens it, and so does its notification. With an
+  Otto from before them, the page is the four lists it was
 - Otto's helpers (the subagents it hands parts of a job to): a row each in
   the typing bubble with what it's doing and for how long. If they're still
   going after Otto replies, a small "3 working" capsule over the composer

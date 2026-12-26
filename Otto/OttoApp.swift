@@ -119,6 +119,8 @@ struct OttoApp: App {
         case "approval": if store.shownApproval == nil, let w = store.waitingApproval { store.reopenApproval(w.id) }
         case "packages": store.openPage = "Packages"
         case "person": store.openPerson = person
+        // Over the thread, whatever page or sheet was open.
+        case "task": uncover(store); store.openTask = person
         case "money": store.openPage = "Money this month"
         default: break
         }
@@ -299,11 +301,16 @@ final class OttoStore {
         d.set(d.object(forKey: "\(synced).\(now)"), forKey: synced)
         try? fm.moveItem(at: aside(now), to: file)
         d.removeObject(forKey: "otto.outbox")   // what still waited to go was for the other Mac
+        try? fm.removeItem(at: dir.appending(path: "tasks-out-otto-server.json"))   // and so was this
     }
 
     let backend: OttoBackend
     /// Coding jobs on the Mac, by id: the cards under Otto's messages read them (Jobs.swift).
     let jobs = JobStore()
+    /// The tasks Otto works on by himself (OwnTasks.swift): their page, the line over a message about one, and what you wrote to them.
+    @ObservationIgnored private(set) lazy var work = OwnTasks(backend: backend, folder: .applicationSupportDirectory, name: backend.name.lowercased().replacing(" ", with: "-"))
+    /// A task to open over the thread, from a notification.
+    var openTask: String?
     private var refreshingJobs = false
     /// While false, Otto's messages also go out as local notifications.
     var foreground = true
@@ -709,6 +716,7 @@ final class OttoStore {
                 seen = backend.connections
                 catchUpDue = .now; catchUpMisses = 0
                 Task { await resendPending() }
+                Task { work.lookAgain(); await work.flush() }
                 Task { await syncApprovals() }   // the connect brings the pending ones; this also drops the ones settled meanwhile
                 Task { await reportHealth("connect") }
                 Task { await Crashes.send() }
@@ -1263,6 +1271,7 @@ final class OttoStore {
         // by its id, and an edit or a tapback taken in before its message would be lost.
         Task { for await items in backend.openTodoLists { openTodos = items } }
         Task { for await list in backend.jobLists { jobs.set(list) } }
+        Task { for await f in backend.taskLists { work.hear(f); await work.flush() } }
         Task { for await list in backend.helperLists { showHelpers(list) } }
         Task { for await list in backend.pinLists { showPins(list) } }
         Task { for await r in backend.ringPhones { showRing(r) } }
@@ -1600,6 +1609,7 @@ final class OttoStore {
             while !backend.isLive, ContinuousClock.now < end, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(200)) }
             await resendPending()
         }
+        await work.flush()
         await syncApprovals(background: true)
         await syncArriving()
         await syncSpending()

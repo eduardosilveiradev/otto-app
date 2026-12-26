@@ -130,6 +130,8 @@ struct Message: Identifiable, Codable, Equatable {
     var used: [String: String]? = nil
     /// Coding jobs this message started, by id: each draws as a card under the bubble (Jobs.swift).
     var jobs: [String]? = nil
+    /// The task it's about, as that stood when it was said: a line over the bubble that opens it (OwnTaskViews.swift).
+    var task: TaskRef? = nil
     /// A call with Otto that ended here: this message is its line in the thread (CallView.swift).
     var call: CallRecord? = nil
     /// A verification code to show in the drawer (OTP.swift). Cleared when the server edits the message after it expires.
@@ -250,6 +252,9 @@ struct Pin: Identifiable {
     let message: Message
 }
 
+/// Which of the tasks Otto works on a message is about, and how it stood then (OwnTasks.swift).
+struct TaskRef: Codable, Hashable, Identifiable { let id: String; let title: String; let state: String? }
+
 struct RemoteFile: Codable, Hashable {
     let id: String
     let name: String
@@ -260,7 +265,7 @@ struct RemoteFile: Codable, Hashable {
 /// A list's rows, off the wire or off the disk, read one by one: a row that doesn't read costs only itself, not the page.
 /// What hangs off a message (a card, a file, its buttons) costs less still: the words stay without it.
 enum RowByRow {
-    private static let extras: Set = ["files", "audio", "voice", "buttons", "scheduled", "recorded", "card", "component", "componentUsed", "used", "held", "jobs", "job", "otp", "call"]
+    private static let extras: Set = ["files", "audio", "voice", "buttons", "scheduled", "recorded", "card", "component", "componentUsed", "used", "held", "jobs", "job", "task", "otp", "call"]
 
     /// One row, without the extras that don't read. Nil when it doesn't read without them either.
     static func one<T: Decodable>(_ data: Data) -> T? {
@@ -472,6 +477,14 @@ protocol OttoBackend: AnyObject {
     func jobs() async -> [CodeJob]?
     /// POST /app/jobs/<verb> {id, text}: the job as it now is, or the server's words for why not.
     func jobAction(_ verb: JobVerb, id: String, text: String?) async -> JobOutcome
+    /// The tasks Otto works on by himself, every open one each time (the socket's "tasks" frame); never sent by an older server.
+    var taskLists: AsyncStream<OwnTasksFrame> { get }
+    /// GET /app/tasks/<id>, POST /app/tasks/<id>/<verb>, or with no id POST /app/tasks: a new one.
+    func task(_ id: String?, _ verb: String?, body: [String: String]?) async -> TaskAnswer
+    /// A file a task made, which the Mac only ever gives as plain text.
+    func taskFile(_ name: String, of id: String) async -> TaskAnswer
+    /// Which task's page is in front of you, or none. Now or never: a new connection is told again.
+    func look(task id: String?)
     /// Otto's helpers, whole each time (the socket's "helpers" frame); never sent by an older server.
     var helperLists: AsyncStream<[Helper]> { get }
     /// A stopped helper has been seen: the Mac lets it go.
@@ -552,6 +565,10 @@ extension OttoBackend {
     func wallet(_ fields: [String: String], id: String) async -> Bool { true }
     var jobLists: AsyncStream<[CodeJob]> { AsyncStream { _ in } }
     func jobs() async -> [CodeJob]? { nil }
+    var taskLists: AsyncStream<OwnTasksFrame> { AsyncStream { _ in } }
+    func task(_ id: String?, _ verb: String?, body: [String: String]?) async -> TaskAnswer { MockDash.task(id, verb, body: body) }
+    func taskFile(_ name: String, of id: String) async -> TaskAnswer { MockDash.taskFile(name) }
+    func look(task id: String?) {}
     var helperLists: AsyncStream<[Helper]> { AsyncStream { _ in } }
     func seen(helper id: String) async {}
     var pinLists: AsyncStream<[Pin]> { AsyncStream { _ in } }

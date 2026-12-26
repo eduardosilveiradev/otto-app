@@ -18,14 +18,16 @@ def method(source, start):
 notifications = pathlib.Path('Otto/Notifications.swift').read_text()
 sync = pathlib.Path('Otto/DesktopSync.swift').read_text().split('    static func tapFrame')[0] + '}'
 # DesktopSync's other model operations are covered by desktop-sync-check.sh.
-sync = re.sub(r'        func apply\(to messages: inout \[Message\]\) \{.*?\n        \}', '', sync, flags=re.S)
+sync = re.sub(r'        @discardableResult func apply\(to messages: inout \[Message\]\) -> Bool \{.*?\n        \}', '', sync, flags=re.S)
 # The doors themselves, behind one that notes which was opened.
 app = pathlib.Path('Otto/OttoApp.swift').read_text()
 doors = app[app.index('@MainActor enum Doors {'):]
 doors = doors[:doors.index('\n}\n') + 3].replace('enum Doors', 'enum RealDoors')
 received = method(notifications, '    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive')
 parts = ['import Foundation', '''
-struct Message { var id = UUID(); var text = "Otto reply"; var words: String { text }; var thread: String?; var wireID = "otto-id"; var level: String? }
+struct Message { var id = UUID(); var text = "Otto reply"; var words: String { text }; var thread: String?; var wireID = "otto-id"; var level: String?; var task: TaskRef? }
+enum Pairing { static func setUp() -> Bool { true } }
+struct TaskRef { let id: String }
 enum LiveBackend { static func date(_ s: String) -> Date? { nil } }
 enum TalkSession { static let active = false; static func isReply(_ m: Message) -> Bool { false } }
 final class UNMutableNotificationContent {
@@ -57,14 +59,14 @@ final class UNUserNotificationCenter: @unchecked Sendable {
 @MainActor final class OttoStore {
     static let shared = OttoStore()
     var landOn: String?, sent: [String] = []
-    var openPage: String?, openPerson: String?, otpDrawer: Message?, shownApproval: ApprovalRequest?, waitingApproval: ApprovalRequest?
+    var openPage: String?, openPerson: String?, openTask: String?, otpDrawer: Message?, shownApproval: ApprovalRequest?, waitingApproval: ApprovalRequest?
     func reopenApproval(_ id: String) {}
     func send(_ text: String, id: UUID) { sent.append(text) }
     func saveNow() {}
     var reaches = true
     func sendAndConfirm(_ id: UUID) async -> Bool { reaches }
 }
-@MainActor enum Doors { static var opened: [String] = []; static func open(_ door: String) { opened.append(door); RealDoors.open(door) } }
+@MainActor enum Doors { static var opened: [String] = []; static func open(_ door: String, person: String? = nil) { opened.append(door); RealDoors.open(door, person: person) } }
 // What can lie over the thread, as far as the doors look: pages, each presented by the one under it.
 @MainActor class UIViewController {
     enum Style { case automatic, popover }
@@ -88,6 +90,7 @@ final class QLPreviewController: UIViewController {}
 @MainActor final class UIApplication { static let shared = UIApplication(); var connectedScenes: [UIScene] = [UIWindowScene()] }
 struct ApprovalRequest { var id = "a1" }
 struct OTPCode {}
+''', re.search(r'    static func isID\(.*', pathlib.Path('Otto/OwnTasks.swift').read_text()).group(0).join(['enum OwnTask {\n', '\n}']), '''
 @MainActor enum LaunchMorph { static func skip() {} }
 @MainActor final class TalkLauncher { static let shared = TalkLauncher(); var open = false }
 @MainActor final class CallLauncher { static let shared = CallLauncher(); var open = false; func start() {} }
@@ -134,7 +137,13 @@ func left(_ info: [AnyHashable: Any]) -> UNNotificationRequest {
     return UNNotificationRequest(identifier: "left", content: c, trigger: nil)
 }
 let own = await tap(banner)
-assert(own.doors == ["chat"] && own.landOn == "otto-id", "Otto's own: its thread, on that message")
+assert(own.doors == ["chat"] && own.landOn == "otto-id" && OttoStore.shared.openTask == nil, "Otto's own: its thread, on that message")
+Notifier.shared.post(Message(task: TaskRef(id: "t0000000a")))
+let about = await tap(center.requests.last!)
+assert(about.doors == ["task"] && about.landOn == "otto-id" && OttoStore.shared.openTask == "t0000000a", "about a task: its page, over the thread")
+OttoStore.shared.openTask = nil
+let odd = await tap(left(["task": "../../jobs"]))
+assert(odd.doors == ["chat"] && OttoStore.shared.openTask == nil, "one that names no task: the thread")
 let reply = await tap(banner, "OTTO_REPLY", typed: " on my way ")
 assert(reply.sent == ["on my way"] && reply.doors.isEmpty, "a Reply goes out")
 assert(center.requests.last!.identifier == "otto-id", "and one that got there says nothing more")
