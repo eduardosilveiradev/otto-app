@@ -45,8 +45,7 @@ struct PairingLink: Equatable {
     /// Saved as the app reads them at launch (LiveBackend.fromDefaults, CallManager). Only ever after a yes,
     /// and after `problem()` has come back nil.
     func save() {
-        let d = UserDefaults.standard
-        d.set(server, forKey: "serverURL"); d.set(token, forKey: "serverToken")
+        Pairing.keep(server: server, token: token)
         saveCallKeys()
     }
     /// Both or neither: half a pair would leave a new key calling an old assistant.
@@ -70,8 +69,53 @@ struct PairingLink: Equatable {
 enum Pairing {
     /// As OttoApp's @AppStorage reads it: never written means set up already if there's a server (an install
     /// from before onboarding existed). bool(forKey:) also takes a launch argument's "YES", which arrives as a string.
+    /// Nor is a phone that was paired once and has lost its pair: it asks for a Mac, it never opens on sample data.
     static func setUp(_ d: UserDefaults = .standard) -> Bool {
-        d.object(forKey: "onboarded") == nil ? d.string(forKey: "serverURL")?.isEmpty == false : d.bool(forKey: "onboarded")
+        (d.object(forKey: "onboarded") == nil ? d.string(forKey: "serverURL")?.isEmpty == false : d.bool(forKey: "onboarded"))
+            && (last(d) == nil || pair(d) != nil)
+    }
+
+    /// The pair as it's kept: `serverURL` (e.g. "https://mac.tailnet.ts.net" or "http://100.x.y.z:4589") and
+    /// `serverToken`. Nil when either is missing.
+    static func pair(_ d: UserDefaults = .standard) -> (server: URL, token: String)? {
+        guard let s = d.string(forKey: "serverURL")?.trimmingCharacters(in: .whitespaces), !s.isEmpty,
+              let url = URL(string: s), url.host != nil,
+              let t = d.string(forKey: "serverToken")?.trimmingCharacters(in: .whitespaces), !t.isEmpty
+        else { return nil }
+        return (url, t)
+    }
+
+    /// The one place a pair is saved: only ever one the Mac has just answered Connected to. True when it's a new one.
+    @discardableResult static func keep(server: String, token: String, in d: UserDefaults = .standard) -> Bool {
+        let same = d.string(forKey: "serverURL") == server && d.string(forKey: "serverToken") == token
+        d.set(server, forKey: "serverURL"); d.set(token, forKey: "serverToken")
+        d.set(server, forKey: "otto.lastServer")
+        d.removeObject(forKey: "otto.signedOut")
+        return !same
+    }
+
+    /// The Mac this phone was last paired with, also once its pair is gone: whose thread is on the phone.
+    static func last(_ d: UserDefaults = .standard) -> URL? { d.string(forKey: "otto.lastServer").flatMap(URL.init(string:)) }
+    /// A phone paired by an older build: from now on it counts as paired once. Not a pair that only came as launch
+    /// arguments (the scripts').
+    static func noteLast() {
+        let d = UserDefaults.standard
+        guard d.string(forKey: "otto.lastServer") == nil, pair(d) != nil, let id = Bundle.main.bundleIdentifier,
+              let s = d.persistentDomain(forName: id)?["serverURL"] as? String, !s.isEmpty else { return }
+        d.set(s, forKey: "otto.lastServer")
+    }
+    /// The Mac turned its token down, and it hasn't been paired since.
+    static var signedOut: Bool { UserDefaults.standard.bool(forKey: "otto.signedOut") }
+
+    /// A server's address as it was typed, whole: without its scheme it's https, or http for a bare IP address, which has no
+    /// certificate to show. Nil when it can't be one.
+    static func address(_ typed: String) -> String? {
+        let t = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return nil }
+        let bareIP = t.prefix { $0 != ":" && $0 != "/" }.allSatisfy { $0.isNumber || $0 == "." }
+        let s = t.contains("://") ? t : (bareIP ? "http://" : "https://") + t
+        guard let url = URL(string: s), ["http", "https"].contains(url.scheme?.lowercased()), let host = url.host(), !host.isEmpty else { return nil }
+        return s
     }
 
     /// Refusals in a row before the pair is forgotten (about seven seconds of retries): the Mac refuses every token
@@ -86,19 +130,24 @@ enum Pairing {
 
     /// Posted once a refused pair is forgotten: OttoApp then opens setup.
     static let forgotten = Notification.Name("otto.pairingForgotten")
+    /// Posted once the app has let go of the Mac (or the sample data) it was on: OttoApp then starts on the new pair.
+    static let renewed = Notification.Name("otto.pairingRenewed")
 
     /// The Mac refused `token`: forget the pair, so the next launch opens setup too. Not when a newer pair has been
     /// saved since (a pairing link's Connect), which the Mac hasn't refused. True when it forgot.
     @discardableResult static func forget(token: String, in d: UserDefaults = .standard) -> Bool {
         guard d.string(forKey: "serverToken")?.trimmingCharacters(in: .whitespaces) == token else { return false }
         d.removeObject(forKey: "serverURL"); d.removeObject(forKey: "serverToken"); d.set(false, forKey: "onboarded")
+        d.set(true, forKey: "otto.signedOut")
         return true
     }
 }
 
 struct OnboardingFlow: View {
     let finish: () -> Void
-    @State private var step = Step.hello
+    /// Paired before: all that's missing is the Mac, so it opens there, and that's all it asks.
+    @State private var again = Pairing.last() != nil
+    @State private var step = Pairing.last() == nil ? Step.hello : .connect
     @State private var forward = true
     /// Reduce Motion: pages cross-fade instead of sliding.
     @Environment(\.accessibilityReduceMotion) private var still
@@ -109,7 +158,7 @@ struct OnboardingFlow: View {
         VStack(spacing: 0) {
             // Held on every step, so the picture stands at the same height on all of them.
             Segments(on: step.rawValue, of: Step.allCases.count - 2).padding(.top, 14).padding(.bottom, 14).padding(.horizontal, 24)
-                .opacity(step == .hello || step == .done ? 0 : 1)
+                .opacity(step == .hello || step == .done || again ? 0 : 1)
                 .animation(.easeOut(duration: 0.2), value: step)
             ZStack {
                 page(step)
@@ -130,7 +179,7 @@ struct OnboardingFlow: View {
         .onAppear {
             // `-onboardingStep 3` opens on that page, for screenshots.
             let n = UserDefaults.standard.integer(forKey: "onboardingStep")
-            if let s = Step(rawValue: n) { step = s }
+            if UserDefaults.standard.object(forKey: "onboardingStep") != nil, let s = Step(rawValue: n) { step = s }
         }
         #endif
     }
@@ -144,7 +193,7 @@ struct OnboardingFlow: View {
     @ViewBuilder private func page(_ s: Step) -> some View {
         switch s {
         case .hello: HelloPage(next: next)
-        case .connect: ConnectPage(next: next)
+        case .connect: ConnectPage(again: again, next: again ? finish : next)
         case .notify: NotifyPage(next: next)
         case .talk: TalkPage(next: next)
         case .share: SharePage(next: next)
@@ -373,9 +422,8 @@ private struct HelloPage: View {
 /// the same otto://pair link pasted, or the two fields typed in. Checked against the server
 /// before it's saved, so a typo shows here rather than as an Otto that never wakes up.
 private struct ConnectPage: View {
+    let again: Bool
     let next: () -> Void
-    @AppStorage("serverURL") private var savedServer = ""
-    @AppStorage("serverToken") private var savedToken = ""
     @State private var server = ""
     @State private var token = ""
     @State private var manual = false
@@ -389,6 +437,12 @@ private struct ConnectPage: View {
     private var canScan: Bool { DataScannerViewController.isSupported }
     private static let noScanner = "The scanner isn’t available right now. Paste the link, or type it in."
 
+    /// Why a phone that was paired is here again.
+    private var why: String {
+        !again ? "" : Pairing.signedOut ? "Your Mac signed this phone out. Pair it again to carry on; your messages are still here. "
+            : "This phone isn’t connected to a Mac. Pair it to carry on; your messages are still here. "
+    }
+
     /// Right under what it's about (the fields, or the command and Paste), not under a link or down by the
     /// buttons. Its line is always held, so the page doesn't re-centre and jump when an error arrives.
     private var problemLine: some View {
@@ -399,8 +453,8 @@ private struct ConnectPage: View {
 
     var body: some View {
         Page(title: "Connect to your Mac",
-             line: manual ? "The server address and the app token from your Mac."
-                          : "In your Otto folder on your Mac, run this, then scan the code it opens.",
+             line: why + (manual ? "The server address and the app token from your Mac."
+                                 : "In your Otto folder on your Mac, run this, then scan the code it opens."),
              share: 0.2) {
             Line(lit: checking)
         } content: {
@@ -462,7 +516,8 @@ private struct ConnectPage: View {
                 // No camera scanner: typing it in is the main way, so it gets the big button.
                 Primary(label: "Type it in") { withAnimation { manual = true; problem = nil } }
             }
-            Secondary(label: "Look around with sample data") { next() }
+            // Not on a phone with a conversation of its own: sample data in its place would read as having lost it.
+            if !again { Secondary(label: "Look around with sample data") { next() } }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIPasteboard.changedNotification)) { _ in canPaste = UIPasteboard.general.hasStrings }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in canPaste = UIPasteboard.general.hasStrings }
@@ -511,8 +566,9 @@ private struct ConnectPage: View {
 
     /// True once the Mac has taken the token and the pair is saved.
     @discardableResult private func connect(_ s: String, _ t: String) async -> Bool {
-        let s = s.trimmingCharacters(in: .whitespaces), t = t.trimmingCharacters(in: .whitespaces)
-        guard let url = URL(string: s), url.host != nil, !t.isEmpty else { problem = "Fill in both."; return false }
+        let t = t.trimmingCharacters(in: .whitespaces)
+        guard !s.trimmingCharacters(in: .whitespaces).isEmpty, !t.isEmpty else { problem = "Fill in both."; return false }
+        guard let s = Pairing.address(s), let url = URL(string: s) else { problem = "That isn’t an address. It looks like https://your-mac.your-tailnet.ts.net."; return false }
         checking = true; problem = nil
         defer { checking = false }
         var req = URLRequest(url: url.appending(path: "app/settings"), timeoutInterval: 10)
@@ -521,7 +577,8 @@ private struct ConnectPage: View {
             let (body, res) = try await URLSession.shared.data(for: req)
             switch (res as? HTTPURLResponse)?.statusCode ?? 0 {
             case 200..<300 where ServerProblem.isOtto(body):
-                savedServer = s; savedToken = t
+                Pairing.keep(server: s, token: t)
+                OttoStore.renew()   // one may be there already: from before this phone was signed out, or a background launch
                 next()
                 return true
             case 401, 403: problem = "The Mac didn’t accept that token."

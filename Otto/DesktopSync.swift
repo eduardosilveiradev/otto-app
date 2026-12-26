@@ -68,6 +68,9 @@ final class DesktopSync: @unchecked Sendable {
         (updates, out) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
     }
 
+    /// Nobody reads it any more (LiveBackend.close).
+    func close() { out.finish() }
+
     /// What to connect with (`?synced=`): the server then sends what came since, not every button ever used. 0, for all of
     /// them, until it has said `synced` to this pairing. A server that doesn't know the question sends all of them anyway.
     func since(pairing token: String) -> Int {

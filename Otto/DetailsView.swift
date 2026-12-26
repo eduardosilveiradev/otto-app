@@ -16,10 +16,12 @@ struct DetailsView: View {
     var act: (CardAction) -> Void = { _ in }
     @Environment(OttoStore.self) private var store
     @Environment(\.dismiss) private var dismiss
-    // Server URL and token persist (LiveBackend.fromDefaults reads them at launch).
-    // Speak-replies and snooze live on the Mac.
-    @AppStorage("serverURL") private var server = ""
-    @AppStorage("serverToken") private var token = ""
+    // The pair as it's being edited. It's kept (Pairing.keep) only once the Mac has answered Connected: a stray character,
+    // or the wrong code scanned, changes nothing. Speak-replies and snooze live on the Mac.
+    @State private var server = UserDefaults.standard.string(forKey: "serverURL") ?? ""
+    @State private var token = UserDefaults.standard.string(forKey: "serverToken") ?? ""
+    /// Another pair than the one the app is on was kept: it moves over as the card closes.
+    @State private var moved = false
     /// What a web call needs (CallManager reads them when one starts). Empty, the phone button dials the number above.
     @AppStorage("vapiPublicKey") private var callKey = ""
     @AppStorage("vapiAssistantId") private var callAssistant = ""
@@ -145,6 +147,8 @@ struct DetailsView: View {
             }
         }
         .tint(.primary)   // the pages it opens too: a tint inside the stack stops at the first one
+        // Once the card has gone back into the header: everything under it starts again, on the new Mac.
+        .onDisappear { if moved { moved = false; Task { try? await Task.sleep(for: .milliseconds(600)); OttoStore.renew() } } }
     }
 
     // MARK: What it opens
@@ -213,9 +217,9 @@ struct DetailsView: View {
     /// Asks the server for this app's settings with the address and token as typed: the same
     /// request onboarding makes before it saves them.
     private func checkServer() async {
-        let s = server.trimmingCharacters(in: .whitespaces), t = token.trimmingCharacters(in: .whitespaces)
-        guard let url = URL(string: s), url.scheme?.hasPrefix("http") == true, url.host != nil else {
-            serverCheck = .failed("Enter the whole address, starting with https://"); return
+        let t = token.trimmingCharacters(in: .whitespaces)
+        guard let s = Pairing.address(server), let url = URL(string: s) else {
+            serverCheck = .failed("That isn’t an address. It looks like https://your-mac.your-tailnet.ts.net."); return
         }
         guard !t.isEmpty else { serverCheck = .failed("Enter the app token from your Mac."); return }
         serverCheck = .checking
@@ -236,9 +240,10 @@ struct DetailsView: View {
         }
         if case .failed(let why) = serverCheck { AccessibilityNotification.Announcement(why).post() }
         else {
+            if Pairing.keep(server: s, token: t) { moved = true }
             AccessibilityNotification.Announcement("Connected").post()
             // What a link said about calls is kept only now: that Mac has taken the link's token. Both or neither.
-            if let link = linked, link.server == s, link.token == t, let key = link.callKey, let assistant = link.callAssistant { callKey = key; callAssistant = assistant }
+            if let link = linked, link.server == server, link.token == t, let key = link.callKey, let assistant = link.callAssistant { callKey = key; callAssistant = assistant }
             linked = nil
         }
     }
@@ -820,6 +825,10 @@ private struct MacPart: View {
                 if let check { checkLine(check) }
             }
             .id("server")
+            // Return checks it too; a pasted token leaves no keyboard to press it on.
+            if check != .checking, (Pairing.address(server) ?? server) != UserDefaults.standard.string(forKey: "serverURL") ?? "" || token != UserDefaults.standard.string(forKey: "serverToken") ?? "" {
+                Button { submitted = UUID() } label: { Text("Connect").fillsRow() }.fontWeight(.semibold)
+            }
             Labeled("Otto’s phone number") {
                 TextField("Otto’s phone number", text: $callNumber, prompt: Text(verbatim: "+1 555 0100")).keyboardType(.phonePad)
             }
@@ -827,7 +836,7 @@ private struct MacPart: View {
                 Button { scanning = true } label: { Text("Scan a pairing code").fillsRow() }.fontWeight(.semibold).opens("scan", in: zoom)
             }
         } header: { aside("Your Mac") } footer: {
-            aside("Over Tailscale. Paste a pairing link into the address to fill both. Quit and reopen the app after changing these.")
+            aside("Over Tailscale. Paste a pairing link into the address to fill both. A change is kept once your Mac has answered, and Otto moves to it when you close this card.")
         }
     }
 

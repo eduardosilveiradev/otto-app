@@ -248,6 +248,15 @@ enum ApprovalCheck {
         pair("newer"); refusals = 0
         for _ in 0..<Pairing.refusalsToForget { fail(401) }
         assert(Pairing.setUp(d), "a pair saved since the refusal is kept")
+        // Paired once, it never opens as if it had no Mac to go back to: with its pair gone, even one marked as set up asks.
+        assert(Pairing.last(d) == nil && Pairing.keep(server: "http://mac.example:4589", token: "tok", in: d), "a new pair")
+        assert(!Pairing.keep(server: "http://mac.example:4589", token: "tok", in: d) && Pairing.setUp(d), "the same pair again changes nothing")
+        d.removeObject(forKey: "serverToken")
+        assert(!Pairing.setUp(d) && Pairing.last(d)?.host() == "mac.example", "a lost pair asks for a Mac")
+        for (typed, whole) in [("mac.example.ts.net", "https://mac.example.ts.net"), (" https://mac.example ", "https://mac.example"), ("100.64.0.1:4589", "http://100.64.0.1:4589"),
+                               ("http://100.64.0.1:4589", "http://100.64.0.1:4589"), ("ftp://mac.example", nil), ("  ", nil)] as [(String, String?)] {
+            assert(Pairing.address(typed) == whole, "\(typed) as an address")
+        }
         d.removePersistentDomain(forName: "otto.pairingCheck")
         // Arriving today: out for delivery today or due on exactly this day; not yesterday's van, a window, a problem or
         // one delivered. Cleared at midnight, and the tracking number never reaches the widget.

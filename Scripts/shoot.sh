@@ -109,6 +109,7 @@ shot onboarding hello 7 "Welcome page" -onboarding $N
 shot onboarding connect 4 "Pair with the Mac (no camera in the simulator, so typing is the main button)" -onboarding -onboardingStep 1 $N
 shot onboarding connect-manual 4 "Typed server address and token" -onboarding -onboardingStep 1 -connectManual $N
 shot onboarding connect-error 4 "Pairing failed: Mac unreachable" -onboarding -onboardingStep 1 -connectManual -connectProblem $N
+shot onboarding connect-again 4 "Signed out on the Mac: why it asks, and no sample data" -onboarding -otto.lastServer http://127.0.0.1:9 -otto.signedOut YES $N
 shot onboarding notify 4 "Notifications step" -onboarding -onboardingStep 2 $N
 shot onboarding talk 4 "Talk / Siri step" -onboarding -onboardingStep 3 $N
 shot onboarding share 4 "Share-sheet step" -onboarding -onboardingStep 4 $N
