@@ -104,6 +104,8 @@ final class ShareModel {
     /// One id per item (the text, or each photo), made once and used by both the outbox and the
     /// direct path, so a retry or a fallback after a partial queue is deduped, not doubled.
     @ObservationIgnored private var itemIDs: [UUID] = []
+    /// How the direct way ended; nil while it's still going.
+    @ObservationIgnored private var went: Bool?
 
     func send() {
         state = .sending
@@ -131,13 +133,26 @@ final class ShareModel {
             }
             return
         }
-        // A running app answers at once; otherwise it sends when it next opens.
+        // A running app answers at once. Otherwise it goes from here, under the same ids, and only if that fails does it
+        // wait for the app to open next.
         var taken = false
         ShareOutbox.observe(ShareOutbox.ack) { taken = true }
         ShareOutbox.post(ShareOutbox.ping)
         Task {
             try? await Task.sleep(for: .seconds(1))
             if taken { await sent(); return }
+            went = nil
+            Task {
+                do throws(ServerProblem) {
+                    try await ShareDirect.send(text: message, jpegs: images.map(\.jpeg), ids: itemIDs)
+                    went = true
+                } catch { went = false }
+            }
+            // A Mac that doesn't answer isn't waited on for long: what's shared is safe in the outbox.
+            let limit = ContinuousClock.now + .seconds(images.isEmpty ? 6 : 20)
+            while went == nil, !taken, ContinuousClock.now < limit { try? await Task.sleep(for: .milliseconds(100)) }
+            if went == true { ShareOutbox.remove(itemIDs) }
+            if went == true || taken { await sent(); return }
             state = .queued
             try? await Task.sleep(for: .seconds(2.5))   // long enough to read the line before the sheet goes
             finish()

@@ -148,6 +148,8 @@ struct DoorLabel: ViewModifier {
 struct ArrivingEntry: TimelineEntry {
     let date: Date
     var parcels: [WidgetData.Arriving.Parcel] = []
+    /// The app has read today's packages. Without that "nothing today" would be a guess.
+    var known = true
 }
 
 /// The app writes today's packages and reloads this; the timeline itself only has to clear them at midnight.
@@ -161,10 +163,10 @@ struct ArrivingProvider: TimelineProvider {
     }
     func getTimeline(in context: Context, completion: @escaping (Timeline<ArrivingEntry>) -> Void) {
         let (now, until) = entry()
-        completion(Timeline(entries: until.map { [now, ArrivingEntry(date: $0)] } ?? [now], policy: .never))
+        completion(Timeline(entries: until.map { [now, ArrivingEntry(date: $0, known: false)] } ?? [now], policy: .never))
     }
     private func entry() -> (ArrivingEntry, Date?) {
-        guard let a = WidgetData.arriving, a.until > .now, !a.parcels.isEmpty else { return (ArrivingEntry(date: .now), nil) }
+        guard let a = WidgetData.arriving, a.until > .now else { return (ArrivingEntry(date: .now, known: false), nil) }
         return (ArrivingEntry(date: .now, parcels: a.parcels), a.until)
     }
 }
@@ -172,7 +174,7 @@ struct ArrivingProvider: TimelineProvider {
 struct OttoArrivingWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "dev.otto.arriving", provider: ArrivingProvider()) { entry in
-            ArrivingDoor(parcels: entry.parcels)
+            ArrivingDoor(parcels: entry.parcels, known: entry.known)
                 .containerBackground(Color.ground, for: .widget)
                 .widgetURL(URL(string: "otto://packages"))
         }
@@ -187,6 +189,9 @@ struct OttoArrivingWidget: Widget {
 /// numbers never: the app doesn't hand them over.
 struct ArrivingDoor: View {
     let parcels: [WidgetData.Arriving.Parcel]
+    let known: Bool
+    /// As the spending widget says it: opening Otto is what reads them.
+    private var none: LocalizedStringKey { known ? "Nothing today" : "Tap to update" }
     @Environment(\.widgetFamily) private var family
 
     var body: some View {
@@ -206,7 +211,7 @@ struct ArrivingDoor: View {
                 Text(parcels.count > 1 ? parcels.map(\.what).joined(separator: ", ") : p.what).font(.subheadline).lineLimit(parcels.count > 1 ? 2 : 1)
                 if parcels.count == 1 { Text(line(p)).font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.75) }
             } else {
-                Text("Nothing today").font(.subheadline).foregroundStyle(.secondary)
+                Text(none).font(.subheadline).foregroundStyle(.secondary)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -226,7 +231,7 @@ struct ArrivingDoor: View {
                 Text(p.out ? line(p) : "Today with \(p.carrier)").font(.footnote).foregroundStyle(Color.quiet).lineLimit(2).minimumScaleFactor(0.85)
             } else if parcels.isEmpty {
                 Text("Packages").font(.title3.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.75)
-                Text("Nothing today").font(.footnote).foregroundStyle(Color.quiet)
+                Text(none).font(.footnote).foregroundStyle(Color.quiet)
             } else {
                 Text(title).font(.headline).lineLimit(1).minimumScaleFactor(0.75)
                 // One line each, then how many more. The carrier is said to VoiceOver; here the item needs the width.

@@ -697,10 +697,10 @@ private struct OttoPart: View {
             CardRow(name: "Devices", title: "Devices", zoom: zoom)
             if rules { CardRow(name: "Rules", title: "Allowed without asking", zoom: zoom) }
             if changes {
-                // The version this copy runs ("2026-12-06:0.17" is 0.17 here; its day is on the page), and a dot until its newest
+                // The version Otto on the Mac runs, and said to be the Mac's: this app may be older ("2026-12-06:0.17" is 0.17 here; its day is on the page), and a dot until its newest
                 // release has been opened once.
                 let newest = changelog?.releases.first?.name
-                CardRow(name: "WhatsNew", title: "What’s new", news: changelog?.currentName?.split(separator: ":").last.map(String.init),
+                CardRow(name: "WhatsNew", title: "What’s new", news: changelog?.currentName?.split(separator: ":").last.map { String(localized: "\(String($0)) on your Mac") },
                         dot: newest != nil && newest != changelogSeen, zoom: zoom)
             }
         } header: { aside("Otto") }

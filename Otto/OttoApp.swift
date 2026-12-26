@@ -59,6 +59,7 @@ struct OttoApp: App {
             }
         }
         #endif
+        Crashes.shared.start()
         Pairing.noteLast()
         _onboarded = State(initialValue: Pairing.setUp())
     }
@@ -710,6 +711,7 @@ final class OttoStore {
                 Task { await resendPending() }
                 Task { await syncApprovals() }   // the connect brings the pending ones; this also drops the ones settled meanwhile
                 Task { await reportHealth("connect") }
+                Task { await Crashes.send() }
             }
             // Not before the launch's own is over: a message can fall between its answer and the connect, so this one still runs.
             if live, animated, let due = catchUpDue, due <= .now { catchUpDue = nil; Task { await catchUp(notify: !foreground) } }

@@ -31,6 +31,9 @@ import SwiftUI
     @ObservationIgnored var onNearTop: () -> Void = {}
     /// Pulled down past the top and let go: search.
     @ObservationIgnored var onPullDown: () -> Void = {}
+    /// A drag that begins with the keyboard up is putting it away, not pulling the thread down past its top.
+    @ObservationIgnored var keyboardUp: () -> Bool = { false }
+    @ObservationIgnored private var dragFromKeyboard = false
     /// A jump has arrived at its row (to light it up).
     @ObservationIgnored var onLanded: (String) -> Void = { _ in }
 
@@ -610,8 +613,10 @@ extension ThreadScroller: UIScrollViewDelegate, UIGestureRecognizerDelegate {
         nearTopCheck()
     }
 
+    func scrollViewWillBeginDragging(_ v: UIScrollView) { dragFromKeyboard = keyboardUp() }
+
     func scrollViewWillEndDragging(_ v: UIScrollView, withVelocity velocity: CGPoint, targetContentOffset: UnsafeMutablePointer<CGPoint>) {
-        if v.contentOffset.y + v.contentInset.top < -50 { onPullDown() }
+        if v.contentOffset.y + v.contentInset.top < -50, !dragFromKeyboard { onPullDown() }
     }
 
     func scrollViewDidEndDragging(_ v: UIScrollView, willDecelerate: Bool) {

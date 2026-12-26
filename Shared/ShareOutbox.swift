@@ -68,6 +68,12 @@ enum ShareOutbox {
         return n
     }
 
+    /// These went another way (ShareDirect): the app needn't send them again. If it has them already, the server knows by their ids.
+    static func remove(_ ids: [UUID]) {
+        guard let dir, let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { return }
+        for f in files where ids.contains(where: { f.lastPathComponent.contains($0.uuidString) }) { try? FileManager.default.removeItem(at: f) }
+    }
+
     // MARK: Darwin notifications — the one channel between two processes that needs no entitlement.
 
     static func post(_ name: String) {
