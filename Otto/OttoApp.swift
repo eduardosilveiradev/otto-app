@@ -1533,6 +1533,12 @@ final class OttoStore {
     func backgroundSync() async {
         UserDefaults.standard.set(Date(), forKey: "lastRefresh")
         await catchUp(notify: true, background: true)
+        // What's still unsent goes too. iOS may have started the app just for this, with the connection still to come.
+        if messages.contains(where: { $0.pending == true }) {
+            let end = ContinuousClock.now + .seconds(8)
+            while !backend.isLive, ContinuousClock.now < end, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(200)) }
+            await resendPending()
+        }
         await syncApprovals(background: true)
         await syncArriving()
         await syncSpending()
@@ -1645,7 +1651,10 @@ final class OttoStore {
             // Otto's tapbacks, only on yours: the one on Otto's is your own, already here, and one you took off stays off.
             if let r = h.reaction, m.from == .me { m.reaction = r }
             if h.from == .me {
-                if m.pending == true || m.failed == true { m.pending = nil; m.failed = nil }
+                if m.pending == true || m.failed == true {
+                    m.pending = nil; m.failed = nil
+                    if !foreground { Notifier.clear([Notifier.unsentID(m.wireID)]) }
+                }
                 // A note from another device, kept as text before history said it was voice: it becomes one.
                 if h.isVoice { m.isVoice = true; if m.audio == nil { m.audio = h.audio } }
                 if m.isVoice && !h.text.isEmpty && h.text != "(voice message)" { m.text = h.text }
@@ -1725,6 +1734,7 @@ final class OttoStore {
         if shared { m.shared = true }
         m.replyTo = takeReply()
         messages.append(m)
+        inLine.insert(m.id)
         Task { await deliver(m.id) }
     }
 
@@ -1743,7 +1753,8 @@ final class OttoStore {
         let end = ContinuousClock.now + timeout
         while ContinuousClock.now < end, !Task.isCancelled {   // cancelled, the sleep returns at once: no spinning
             await deliver(id)
-            if messages.first(where: { $0.id == id })?.pending == nil { return true }
+            guard let m = messages.first(where: { $0.id == id }) else { return false }
+            if m.pending == nil { return m.failed != true }   // failed and not pending: it can't be sent at all
             try? await Task.sleep(for: .milliseconds(300))
         }
         return false
@@ -1773,13 +1784,28 @@ final class OttoStore {
 
     /// Message ids being sent right now, so a reconnect retry can't double-send one.
     private var sending: Set<UUID> = []
+    /// Yours that are on their way or about to be, from the moment they're sent until that try is over.
+    @ObservationIgnored private var inLine: Set<UUID> = []
+
+    /// One of yours goes after those above it that are still on their way: a photo is an upload and a text isn't, so
+    /// "what is this?" got there before the photo it asks about. Ten seconds at most: a slow upload doesn't hold up the rest.
+    private func turn(_ id: UUID) async {
+        guard inLine.count > 1, let i = messages.firstIndex(where: { $0.id == id }) else { return }
+        let before = Set(messages[..<i].map(\.id)).intersection(inLine)
+        let end = ContinuousClock.now + .seconds(10)
+        while !inLine.isDisjoint(with: before), ContinuousClock.now < end, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(50)) }
+    }
 
     /// Hands one of yours to the server; it stays pending (and is retried) until the server has
     /// it. A resend of one that did get through is harmless: the server dedupes on its id.
     private func deliver(_ id: UUID) async {
-        guard !sending.contains(id), let m = messages.first(where: { $0.id == id }), m.pending == true else { return }
-        sending.insert(id)
-        defer { sending.remove(id) }
+        guard !sending.contains(id) else { return }
+        sending.insert(id); inLine.insert(id)
+        defer { sending.remove(id); inLine.remove(id) }
+        await turn(id)
+        guard let m = messages.first(where: { $0.id == id }), m.pending == true else { return }
+        // The server closes the connection on one this long. Sent again at each new one, it kept everything after it from going.
+        if m.tooLong { if let i = messages.firstIndex(where: { $0.id == id }) { messages[i].pending = nil; messages[i].failed = true }; return }
         if m.isVoice { return await deliverVoice(m) }
         // A photo whose JPEG is gone has nothing to send: said, rather than sent as its caption alone.
         if m.photo == true && m.imageData == nil { if let i = messages.firstIndex(where: { $0.id == id }) { messages[i].pending = nil; messages[i].failed = true }; return }
@@ -1791,6 +1817,7 @@ final class OttoStore {
         guard ok, let i = messages.firstIndex(where: { $0.id == id }) else { return }
         messages[i].pending = nil
         messages[i].failed = nil
+        if !foreground { Notifier.clear([Notifier.unsentID(m.wireID)]) }   // it did go after all; in front, they're all gone already
         ottoTyping = true
         ottoStatus = nil   // a new message starts a new reply; the last one's step is stale
     }
@@ -1838,7 +1865,9 @@ final class OttoStore {
     /// ten minutes waits for "Try again": a "send ✓" firing hours later, on a stale draft, is worse than none.
     private func resendPending() async {
         let stale = Date().addingTimeInterval(-600)
-        for m in messages where m.pending == true && !(m.tap != nil && m.date < stale) { await deliver(m.id) }
+        let waiting = messages.filter { $0.pending == true && !sending.contains($0.id) && !($0.tap != nil && $0.date < stale) }.map(\.id)
+        inLine.formUnion(waiting)   // all of them now: one you write while these go waits for them
+        for id in waiting { await deliver(id) }
     }
 
     /// A call with Otto that just ended: one line in the thread, with what was said behind it (CallRecord).
@@ -1936,6 +1965,7 @@ final class OttoStore {
         messages.append(m)
         ottoTyping = true
         // One after another, so a burst arrives in order with the caption on the last photo.
+        inLine.insert(m.id)
         let previous = photoUpload
         photoUpload = Task { await previous?.value; await deliver(m.id) }
     }
@@ -1954,6 +1984,7 @@ final class OttoStore {
         guard (try? FileManager.default.moveItem(at: file, to: VoiceStore.url(m.id))) != nil else { return nil }
         messages.append(m)
         ottoTyping = true
+        inLine.insert(m.id)
         Task { await deliver(m.id) }
         return m.id
     }
@@ -2019,6 +2050,7 @@ final class OttoStore {
         messages = thread
         save(after: .zero)   // at once, but not here: writing a long thread takes long enough to feel under the finger
         ottoTyping = true
+        inLine.insert(m.id)
         Task { await deliver(m.id) }
     }
 

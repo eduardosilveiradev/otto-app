@@ -136,6 +136,19 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     }
     static func approvalID(_ id: String) -> String { "approval-\(id)" }
 
+    /// Your reply from a banner didn't get to the Mac: it waits in the thread, and without this it looked sent. Taken down
+    /// once it goes (OttoStore.deliver).
+    func post(unsent text: String, id: String) async {
+        let content = UNMutableNotificationContent()
+        content.title = "Not sent yet"
+        content.body = "“\(text.count > 120 ? String(text.prefix(119)) + "…" : text)” goes when your Mac is back."
+        content.sound = .default
+        content.threadIdentifier = "otto"
+        try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: Self.unsentID(id), content: content, trigger: nil))
+    }
+    private static let unsent = "unsent-"
+    static func unsentID(_ id: String) -> String { unsent + id }
+
     /// The notification centre's removals wait on the system's notification service for an answer. Off the main
     /// thread, in order: a service that is slow or stuck then delays a badge, not the whole app. (Seen on the
     /// simulator: the main thread parked in removePendingNotificationRequests for good, the thread frozen with it.)
@@ -188,7 +201,8 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         }
         // One of Otto's own messages: its thread, wherever the app was left (a card page).
         if response.actionIdentifier == UNNotificationDefaultActionIdentifier {
-            let id = response.notification.request.identifier   // the message's wire id (post)
+            let named = response.notification.request.identifier   // the message's wire id (post)
+            let id = named.hasPrefix(Self.unsent) ? String(named.dropFirst(Self.unsent.count)) : named
             Task { @MainActor in OttoStore.shared.landOn = id; Doors.open("chat"); done() }
             return
         }
@@ -201,8 +215,9 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
                 OttoStore.shared.send(text, id: id); OttoStore.shared.saveNow()
                 // A launch for a banner's Reply has no loop to send it once the socket is up (as Siri's has none):
                 // it's delivered here, before iOS is told we're done, or left pending for the next time the app runs.
-                _ = await OttoStore.shared.sendAndConfirm(id)
+                let sent = await OttoStore.shared.sendAndConfirm(id)
                 OttoStore.shared.saveNow()
+                if !sent { await self.post(unsent: text, id: id.uuidString) }
                 done()
             }
             return

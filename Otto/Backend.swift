@@ -153,6 +153,12 @@ struct Message: Identifiable, Codable, Equatable {
     /// applied to the message it names and never shown on its own.
     var patch: String? = nil
 
+    /// Yours, and more than the server takes in one frame: 64 KB, as JSON makes it, with its id and the rest beside the words.
+    var tooLong: Bool {
+        guard from == .me, !isVoice, !isPhoto, text.utf8.count > 10_000 else { return false }   // JSON makes no character more than six
+        return (try? JSONSerialization.data(withJSONObject: [text]).count).map { $0 > 63 * 1024 } ?? false
+    }
+
     /// The id both ends use for this message.
     var wireID: String { serverID ?? id.uuidString }
     /// A server id as `wireID` spells it: a UUID's case isn't significant, but string compares are.
