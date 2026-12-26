@@ -642,6 +642,7 @@ final class OttoStore {
         var seen = backend.connections
         var n = 0
         var launchGrace = 5   // ticks, so seconds
+        var path = network.currentPath
         while !Task.isCancelled {
             n += 1
             var live = backend is MockBackend || backend.isLive
@@ -684,6 +685,11 @@ final class OttoStore {
             if ProcessInfo.processInfo.arguments.contains("-noNetwork") { cut = true }   // the line that says so, in the simulator
             #endif
             if cut != noNetwork { noNetwork = cut }
+            // Wi-Fi to mobile data, or a VPN going up: a socket from before still reads as live, for up to 30 s.
+            if network.currentPath != path {
+                path = network.currentPath
+                if !cut, live { Task { await backend.probe() } }
+            }
             try? await Task.sleep(for: .seconds(1))
         }
     }

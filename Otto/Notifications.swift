@@ -271,8 +271,8 @@ enum Keepalive {
     static var enabled: Bool { UserDefaults.standard.object(forKey: "stayAwake") as? Bool ?? true }
 
     static func update(background: Bool) {
-        // A dictation's mic already keeps the app alive, and owns the session.
-        if background && enabled && !CallManager.active && !VoiceRecorder.active && !Dictation.active && !TalkSession.active { start() } else { stop() }
+        // A dictation's mic already keeps the app alive, and owns the session. So does a clip or a call you're hearing.
+        if background && enabled && !Speaker.playsOn && !CallManager.active && !VoiceRecorder.active && !Dictation.active && !TalkSession.active { start() } else { stop() }
     }
 
     private static func start() {
@@ -304,7 +304,12 @@ enum Keepalive {
         player = nil
         if let interruption { NotificationCenter.default.removeObserver(interruption) }
         interruption = nil
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        // Off the main thread, which it can block at each return to the app; and only what's still as it was taken above.
+        NoteMic.queue.async {
+            let s = AVAudioSession.sharedInstance()
+            guard s.category == .playback, s.categoryOptions == [.mixWithOthers] else { return }
+            try? s.setActive(false, options: .notifyOthersOnDeactivation)
+        }
     }
 
     /// One second of 8 kHz mono 16-bit silence.
