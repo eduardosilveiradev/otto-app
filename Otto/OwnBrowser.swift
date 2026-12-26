@@ -27,13 +27,13 @@ struct OwnPage: Equatable {
 /// What comes with a picture: the last thing you did that's in it, how far the page is scrolled, and where the next letter goes.
 struct PageTold: Equatable {
     var after: Int? = nil
-    var scroll: PageScroll? = nil
+    var scroll: PageScrolled? = nil
     /// Never there on a page that shows a password or a code, and then no letter is drawn.
     var caret: PageCaret? = nil
 }
 /// The room for the page on this screen, in points, and how many pixels one of them has.
 struct PageRoom: Equatable { let size: CGSize, scale: Double }
-struct PageScroll: Equatable, Decodable { var x: Double, y: Double, maxX: Double, maxY: Double }
+struct PageScrolled: Equatable, Decodable { var x: Double, y: Double, maxX: Double, maxY: Double }
 
 /// The page's cursor, in the page's own pixels, and how its letters look: `y` is the middle of the line, `right` the end of the
 /// field, and `paper` a colour to paint over the field's hint first.
@@ -69,7 +69,7 @@ struct PageAhead {
     private struct Spot { var x: Double, y: Double
         func far(_ o: Spot) -> Double { ((x - o.x) * (x - o.x) + (y - o.y) * (y - o.y)).squareRoot() }
         /// As much further, and no further than the page goes.
-        func along(_ dx: Double, _ dy: Double, _ s: PageScroll) -> Spot { Spot(x: min(max(0, x + dx), s.maxX), y: min(max(0, y + dy), s.maxY)) }
+        func along(_ dx: Double, _ dy: Double, _ s: PageScrolled) -> Spot { Spot(x: min(max(0, x + dx), s.maxX), y: min(max(0, y + dy), s.maxY)) }
     }
     private struct Turn { let n: Int, at: Spot, dx: Double, dy: Double }
     private struct Letter { let n: Int, at: Double, text: String? }
@@ -83,7 +83,7 @@ struct PageAhead {
     /// The last thing after which nobody knows where the cursor is, and the last that's known to be in a picture.
     private var lost = 0, after = Int.min
     /// The picture on screen: whose, how big, and where the page is in it. And where it was in the last one at rest.
-    private var url: String?, size = CGSize.zero, scroll: PageScroll?, rest: PageScroll?
+    private var url: String?, size = CGSize.zero, scroll: PageScrolled?, rest: PageScrolled?
     private var caret: PageCaret?
     private var turns: [Turn] = [], since: [Turn] = [], letters: [Letter] = []
     /// Where you've scrolled to, and when.
@@ -243,7 +243,7 @@ enum OwnBrowserEvent: Equatable {
         struct C: Decodable { let x: Double, y: Double, right: Double, size: Double, weight: Double?, color: String?, kind: String?, paper: String? }
         struct F: Decodable {
             let type: String, source: String?, done: Bool?
-            let sharp: Bool?, after: Double?, scroll: PageScroll?, caret: C?
+            let sharp: Bool?, after: Double?, scroll: PageScrolled?, caret: C?
             let state: String?, driver: String?, url: String?, icon: String?, image: String?, width: Double?, height: Double?
             let on: Bool?, ends: Double?, question: Q?, why: String?, seconds: Double?
             let id: String?, kind: String?, address: String?, fields: [Row]?, sent: Bool?, still: Bool?
