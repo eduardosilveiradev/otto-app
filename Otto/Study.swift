@@ -186,7 +186,8 @@ struct StudyView: View {
         if !quiz.answered.isEmpty {
             parts.append("quiz \(quiz.answered.filter { set.quiz[$0.key].answer == $0.value }.count)/\(quiz.answered.count)")
         }
-        let weak = cards.missed.map { set.cards[$0].front }
+        // In the set's own order: a Set's changes each launch, and the same result went to Otto again.
+        let weak = cards.missed.sorted().map { set.cards[$0].front }
             + quiz.answered.filter { set.quiz[$0.key].answer != $0.value }.keys.sorted().map { set.quiz[$0].q }
         return ("📚 \(set.title): \(parts.joined(separator: ", "))" + (weak.isEmpty ? "" : "\nto review: " + weak.joined(separator: " · ")))
     }
