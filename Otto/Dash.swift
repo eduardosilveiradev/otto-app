@@ -281,6 +281,7 @@ struct Loaded<T: Decodable, Content: View>: View {
         Group {
             if let value, asked == query {
                 content(value, load)
+                    .environment(\.pageKept, stale)
                     .safeAreaInset(edge: .bottom) {
                         if stale {
                             HStack(spacing: 8) {
@@ -368,6 +369,11 @@ struct Loaded<T: Decodable, Content: View>: View {
         if value != nil, CommandLine.arguments.contains("-staleDash") { stale = true }
         #endif
     }
+}
+
+extension EnvironmentValues {
+    /// What a Loaded page shows is from before: the Mac didn't answer the last time it was asked.
+    @Entry var pageKept = false
 }
 
 extension View {

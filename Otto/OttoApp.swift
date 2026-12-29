@@ -736,8 +736,8 @@ final class OttoStore {
                 approvals.removeAll(where: lapsed)
             }
             syncWidget()
-            // An ack that never came on a socket that still looks fine: try again every 15s.
-            if live && n % 15 == 0 { Task { await resendPending() } }
+            // An ack that never came on a socket that still looks fine, or a task message the Mac was too busy for: try again every 15s.
+            if live && n % 15 == 0 { Task { await resendPending() }; Task { await work.flush() } }
             if live != connected { connected = live }
             // Asleep means out of reach. At launch the socket is still on its way, so Otto gets a few seconds
             // to answer before the face sleeps and the header says so; once it has been up, a drop shows at once.

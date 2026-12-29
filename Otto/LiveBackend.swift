@@ -581,7 +581,7 @@ final class LiveBackend: OttoBackend {
         lock.withLock { defer { socket = nil; live = false }; return socket }?.cancel(with: .goingAway, reason: nil)
         talkSink = nil
         out.finish(); reacted.finish(); status.finish(); todosOut.finish(); openTodosOut.finish(); browserOut.finish(); ownOut.finish()
-        jobsOut.finish(); helpersOut.finish(); pinsOut.finish(); ringOut.finish(); readIDs.finish(); typingOn.finish(); composingOn.finish()
+        jobsOut.finish(); helpersOut.finish(); tasksOut.finish(); pinsOut.finish(); ringOut.finish(); readIDs.finish(); typingOn.finish(); composingOn.finish()
         approvalOut.finish(); voiceOut.finish(); edited.finish(); deleted.finish(); notifyOut.finish()
         desktopSync?.close()
     }
@@ -1015,7 +1015,11 @@ final class LiveBackend: OttoBackend {
             req.httpBody = try? JSONSerialization.data(withJSONObject: body)
         }
         guard let (data, resp) = try? await session.data(for: req), let code = (resp as? HTTPURLResponse)?.statusCode else { return .unreachable }
-        if (200..<300).contains(code) { return .done(data) }
+        if (200..<300).contains(code) {
+            // As in dashData: a change here drops the Tasks page kept from before it, so nothing you've deleted comes back with the Mac out of reach.
+            if body != nil, let file = keptFile("tasks", DashTasks.query.map { URLQueryItem(name: $0.key, value: $0.value) }) { try? FileManager.default.removeItem(at: file) }
+            return .done(data)
+        }
         if code == 404 { return .gone }
         // Not yours to put right, and it may go through later: a token on its way out, a server that's starting or busy.
         if code == 401 || code == 408 || code == 429 || code >= 500 { return .unreachable }

@@ -164,6 +164,7 @@ private struct TasksList: View {
     let reload: () async -> Void
     @Environment(OttoStore.self) private var store
     @Environment(\.scenePhase) private var phase
+    @Environment(\.pageKept) private var kept
     /// Flipped here at once, put back if the Mac doesn't take it.
     @State private var flipped: Set<String> = []
     @State private var job: String?
@@ -209,9 +210,11 @@ private struct TasksList: View {
         // With something missing it isn't "nothing": the line above says what couldn't be read.
         .emptyState(t.own == nil && t.isEmpty && t.missing.isEmpty, "Nothing on the go", "What Otto is doing, what waits for you and what’s coming up show here.")
         .emptyState(t.hidden, "Hidden for now", "Show-off mode is on, so what Otto works on stays off screen.")
-        .onChange(of: t.own, initial: true) { if let own = t.own, !t.hidden { store.work.tell(own) } }
-        .onChange(of: t.suggested, initial: true) { if !t.hidden { store.work.tell(t.suggested, nil) } }
-        .onChange(of: t.scheduled, initial: true) { if !t.hidden { store.work.tell(nil, t.scheduled) } }
+        .onChange(of: t.own, initial: true) { if let own = t.own, !t.hidden { store.work.tell(own, kept: kept) } }
+        .onChange(of: t.suggested, initial: true) { if !t.hidden { store.work.tell(t.suggested, nil, kept: kept) } }
+        .onChange(of: t.scheduled, initial: true) { if !t.hidden { store.work.tell(nil, t.scheduled, kept: kept) } }
+        // The Mac has answered with what was kept, word for word: now it counts.
+        .onChange(of: kept) { if !kept, !t.hidden { if let own = t.own { store.work.tell(own) }; store.work.tell(t.suggested, t.scheduled) } }
         .refreshable { await read() }
         .sheet(isPresented: Binding(get: { job != nil }, set: { if !$0 { job = nil } })) {
             if let id = job { JobSheet(id: id).environment(store).navigationTransition(.zoom(sourceID: id, in: zoom)) }

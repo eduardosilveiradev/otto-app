@@ -274,13 +274,15 @@ final class OwnTasks {
         if let t = f.tasks { tell(t) }
         tell(f.suggested, f.scheduled)
     }
-    /// What there is of the two. One that isn't there says nothing about it.
-    func tell(_ ideas: [Suggestion]?, _ runs: [ScheduledRun]?) {
-        if let ideas, ideas != suggested { suggested = ideas }
-        if let runs, runs != scheduled { scheduled = runs }
+    /// What there is of the two. One that isn't there says nothing about it. `kept`: off a page this phone kept, which is
+    /// older than anything already heard and only stands in for nothing at all.
+    func tell(_ ideas: [Suggestion]?, _ runs: [ScheduledRun]?, kept: Bool = false) {
+        if let ideas, ideas != suggested, !kept || suggested == nil && !hidden { suggested = ideas }
+        if let runs, runs != scheduled, !kept || scheduled == nil && !hidden { scheduled = runs }
     }
-    /// The open ones, as a frame or the page's own read has them.
-    func tell(_ list: [OwnTask]) {
+    /// The open ones, as a frame or the page's own read has them (`kept`: as above).
+    func tell(_ list: [OwnTask], kept: Bool = false) {
+        if kept, hidden || rows != nil { return }
         hidden = false
         let next = OwnParts.newer(rows ?? [], list.filter { $0.kind == "task" })
         if next != rows { rows = next }
@@ -303,7 +305,7 @@ final class OwnTasks {
         switch await backend?.task(id, nil, body: nil) {
         case .done(let data)?: if keep(data) == nil { failed.insert(id) }
         case .gone?: lost(id)
-        default: failed.insert(id)
+        default: if !Task.isCancelled { failed.insert(id) }   // broken off (the page left, its row moved on), it says nothing about the Mac
         }
     }
     /// Its words come as they are: the Mac only ever gives a task's file as text.
@@ -379,7 +381,10 @@ final class OwnTasks {
                 case .done(let data):
                     if let p = keep(data), s.task == nil, rows != nil, row(p.task.id) == nil { rows?.insert(p.task, at: 0) }
                     drop(s.op)
-                case .unreachable: return
+                case .unreachable:
+                    // Asked for again meanwhile (the Mac came back while this try was running out): that one counts.
+                    guard again else { return }
+                    again = false
                 case .gone: if let id = s.task { lost(id) }; fail(s.op, "this task is gone")
                 case .refused(let why): fail(s.op, why)
                 }
