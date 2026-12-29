@@ -39,7 +39,7 @@ final class LiveBackend: @unchecked Sendable {
     /// The phone's network, as the test says it is.
     nonisolated(unsafe) static var paths: [String: LinkPath] = [:]
     static let pathLock = NSLock()
-    func path() -> LinkPath { Self.pathLock.withLock { Self.paths[base.host!] ?? LinkPath(ways: ["en0"], kind: "wifi") } }
+    func path() -> LinkPath { Self.pathLock.withLock { Self.paths[base.host!] ?? LinkPath(ways: ["none0"], kind: "wifi") } }   // a name no machine has, so it can be gone
     func dropJobs() {}
     func flush(_ t: URLSessionWebSocketTask) async {}
     func handle(_ m: URLSessionWebSocketTask.Message) {}
@@ -199,10 +199,14 @@ let cases: [Case] = [
 
 func decisions() {
     let wifi = LinkPath(ways: ["en0"], kind: "wifi"), both = LinkPath(ways: ["en0", "pdp_ip0"], kind: "wifi"), cell = LinkPath(ways: ["pdp_ip0"], kind: "cellular"), swapped = LinkPath(ways: ["pdp_ip0", "en0"], kind: "cellular"), none = LinkPath()
-    func saw(_ on: LinkPath, vpn: Bool = false, _ then: LinkPath...) -> [LinkWatch.Verdict] { var w = LinkWatch(on, tunnel: vpn); return then.map { w.saw($0) } }
+    func saw(_ on: LinkPath, vpn: Bool = false, up: Bool = false, _ then: LinkPath...) -> [LinkWatch.Verdict] { var w = LinkWatch(on, tunnel: vpn); return then.map { w.saw($0, up: { _ in up }) } }
     check(saw(wifi, wifi, both, wifi) == [.fine, .fine, .fine], "the same interface in use: nothing to ask")
     check(saw(wifi, cell) == [.gone] && saw(wifi, vpn: true, cell, cell) == [.ask, .fine], "its interface gone: at once, but through a VPN it's asked, once")
     check(saw(both, swapped, swapped, cell) == [.ask, .fine, .gone], "another in use with its own still there: asked; and then that one goes")
+    check(saw(cell, up: true, wifi, wifi) == [.ask, .fine], "Wi-Fi joined and the only one listed, with mobile data still up: that connection can still work, so it's asked")
+    var late = LinkWatch(wifi, tunnel: false)
+    check([late.saw(cell, up: { _ in true }), late.saw(cell, up: { _ in false })] == [.ask, .gone], "off Wi-Fi with its address a moment behind: gone as soon as that is")
+    check(LinkPath.up("lo") || LinkPath.up("lo0"), "an interface with an address is up"); check(!LinkPath.up("none0"), "one that isn't there is not")
     check(saw(wifi, none, none, wifi, wifi) == [.fine, .fine, .ask, .fine], "no network: nothing to ask; back on the same one, asked")
     check(saw(wifi, none, cell) == [.fine, .gone], "back on another one")
     check(saw(none, wifi, wifi, cell) == [.fine, .fine, .gone], "made before the system had said what it was on")

@@ -63,17 +63,25 @@ struct LinkPath: Equatable {
     var kind = "none"
 
     /// A VPN is up (Tailscale). A connection through one stays whole when the phone goes from Wi-Fi to mobile data under it.
-    static func tunnel() -> Bool {
+    /// By its IPv4 address: iOS has a few utun of its own, which never have one.
+    static func tunnel() -> Bool { interface { name, v4 in v4 && ["utun", "ipsec", "ppp", "tun", "tap"].contains(where: name.hasPrefix) } }
+    /// This interface still has an address, whether or not the system lists it as one to use.
+    static func up(_ name: String) -> Bool { interface { n, _ in n == name } }
+
+    /// Whether any interface with an address of its own (`v4`, or an IPv6 one that isn't only link-local) is the one looked for.
+    private static func interface(_ found: (_ name: String, _ v4: Bool) -> Bool) -> Bool {
         var list: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&list) == 0 else { return true }   // can't say: then nothing is dropped unasked
         defer { freeifaddrs(list) }
         var next = list
         while let i = next?.pointee {
             next = i.ifa_next
-            // iOS has a few utun of its own, which never have an IPv4 address.
-            guard i.ifa_addr?.pointee.sa_family == sa_family_t(AF_INET) else { continue }
-            let name = String(cString: i.ifa_name)
-            if ["utun", "ipsec", "ppp", "tun", "tap"].contains(where: name.hasPrefix) { return true }
+            guard let addr = i.ifa_addr else { continue }
+            let v4 = addr.pointee.sa_family == sa_family_t(AF_INET)
+            let v6 = addr.pointee.sa_family == sa_family_t(AF_INET6) && addr.withMemoryRebound(to: sockaddr_in6.self, capacity: 1) {
+                withUnsafeBytes(of: $0.pointee.sin6_addr) { !($0[0] == 0xfe && $0[1] & 0xc0 == 0x80) }
+            }
+            if v4 || v6, found(String(cString: i.ifa_name), v4) { return true }
         }
         return false
     }
@@ -88,12 +96,14 @@ struct LinkWatch {
 
     init(_ path: LinkPath, tunnel: Bool) { on = path.ways.first; last = on; self.tunnel = tunnel }
 
-    mutating func saw(_ now: LinkPath) -> Verdict {
+    /// `up`: whether an interface still has an address. On joining Wi-Fi the system may list only that, while a connection
+    /// made on mobile data goes on working.
+    mutating func saw(_ now: LinkPath, up: (String) -> Bool = LinkPath.up) -> Verdict {
         // No network: there's nothing to ask over, and one that comes straight back (a lift) can leave the connection whole.
         guard let first = now.ways.first else { last = nil; return .fine }
         defer { last = first }
         guard let on else { self.on = first; return .fine }   // made before the system had said what it was on
-        if !tunnel, !now.ways.contains(on) { return .gone }
+        if !tunnel, !now.ways.contains(on), !up(on) { return .gone }
         return first == last ? .fine : .ask
     }
 }
