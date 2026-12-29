@@ -56,8 +56,6 @@ struct ChatView: View {
         let v = scroller.view
         return max(120, v.bounds.height - v.contentInset.top - v.verticalScrollIndicatorInsets.bottom - v.safeAreaInsets.bottom - 40)
     }
-    /// Asleep for longer than a dropped socket takes to come back (a second or two), so a blip never flashes a line.
-    @State private var unreachable = false
     @Environment(\.openURL) private var openURL
     /// Shared with the composer, which lives in its own hosting controller (see KeyboardDock).
     let ui: ComposerUI
@@ -256,11 +254,6 @@ struct ChatView: View {
         // Started again when the connection comes up: at launch the first try is made before it has, and a failed
         // first poll otherwise waits out a minute before the next.
         .modifier(WatchesCalls(calls: calls))
-        .task(id: store.asleep) {
-            guard store.asleep else { withAnimation(.easeOut(duration: 0.2)) { unreachable = false }; return }
-            do { try await Task.sleep(for: .seconds(3)) } catch { return }
-            withAnimation(.easeOut(duration: 0.2)) { unreachable = true }
-        }
         .task(id: seenDate) {
             guard let date = seenDate, let live = store.backend as? LiveBackend else { return }
             // Under the card, a sheet or a cover it isn't seen until that has gone. Asked again: nothing says so in one place.
@@ -735,14 +728,13 @@ struct ChatView: View {
     /// form of the step, or the step itself cut to the line.
     private var step: String? {
         guard store.typing else { return nil }
-        if !store.connected { return String(localized: "Reconnecting…") }
         if store.stopping { return String(localized: "Stopping…") }
         return store.ottoShort ?? store.ottoStatus
     }
 
-    /// Said under the name once the Mac has been out of reach a few seconds: the sleeping face alone
+    /// Said under the name once the Mac has been out of reach a few seconds (DropShown): the sleeping face alone
     /// reads as resting, and says nothing to VoiceOver. Tapping it opens the card with the server's fields.
-    private var offline: String? { unreachable ? (store.noNetwork ? String(localized: "You’re offline") : String(localized: "Can’t reach your Mac")) : nil }
+    private var offline: String? { store.asleep ? (store.noNetwork ? String(localized: "You’re offline") : String(localized: "Can’t reach your Mac")) : nil }
 
     private var ottoLook: FaceLook { .otto.with(store.ottoFace) }
 

@@ -1,5 +1,7 @@
 import CryptoKit
 import Foundation
+import Network
+import UIKit
 
 /// The real backend: a websocket to otto/server.ts over Tailscale.
 ///
@@ -100,7 +102,10 @@ import Foundation
 ///   POST <server>/app/ask     {"id","text","via":"siri"|"here","place"?} -> {"reply"?:{"id","text","buttons"}}  (Siri; waits for Otto's first reply)
 ///   POST <server>/app/photo?snap=1&id=<uuid>  JPEG body -> the same answer, for the Snap intent
 ///   GET  <server>/app/history/search?q=  {"matches":[rows as above]}, from the whole thread, newest first, 20 at most; 404 on an older server
-///   POST <server>/app/health  JSON {notifications, backgroundRefresh, keepAwake, shareConfigured, lastRefresh?, build, version, ios, reason} -> 204
+///   POST <server>/app/health  JSON {notifications, backgroundRefresh, keepAwake, shareConfigured, lastRefresh?, build, version, ios, reason, drops?} -> 204
+///                   `drops`: the connections that ended since the last report, oldest first, 10 at most (Connection.swift, Drop):
+///                   {"at":"<ISO>","why":"front"|"ring"|"path"|"keepalive"|"connect"|"gone"|"closed"|"lost","up":<seconds>,
+///                   "net":"wifi"|"cellular"|"other"|"none","front":bool,"code"?:<close code, or the system's error>}
 ///   POST <server>/app/crash  JSON {app: "ios", version, build, screen, reason, stack} -> 204: a crash iOS reported (Crashes.swift)
 ///   GET  <server>/app/pins      {"pins":[…]} as the frame; POST /app/pins {"id"} pins a message (404: history has no such id),
 ///                   POST /app/pins/unpin {"id"} unpins it; both answer {"pins"} and send every app the frame
@@ -116,6 +121,8 @@ final class LiveBackend: OttoBackend {
     /// happens on one network can't be seen from the Mac.
     var lastDrop: String? { lock.withLock { drop } }
     private var drop: String?
+    /// The same for the Mac, which only sees that they closed: sent with the next health report.
+    private var drops = DropLog()
     let incoming: AsyncStream<Message>
     let reactions: AsyncStream<(String, String)>
     let statuses: AsyncStream<(String, String?)>
@@ -176,7 +183,9 @@ final class LiveBackend: OttoBackend {
     private let lock = NSLock()
     private var live = false
     private var connects = 0
-    private var socket: URLSessionWebSocketTask?
+    /// The connection in use, once it's up, and its socket.
+    private var link: Link?
+    private var socket: URLSessionWebSocketTask? { link?.task }
     /// Tapbacks not yet acked, oldest first. On disk, so one made just before the app is
     /// killed still goes. (Messages, taps and payments are kept in the thread instead.)
     private var outbox: [String] = UserDefaults.standard.stringArray(forKey: "otto.outbox") ?? [] {
@@ -351,7 +360,7 @@ final class LiveBackend: OttoBackend {
     /// and a replayed "on" would turn it back on after the Mac had turned it off. The answer is the frame that comes back.
     /// From a background launch (Shortcuts, the Action button) the socket may still be on its way, so it's waited for.
     func ringPhone(_ on: Bool) async -> RingOutcome {
-        await probe()   // a socket iOS froze reads as live: settle it first
+        await probe(.ring)   // a socket iOS froze reads as live: settle it first
         let up = { self.lock.withLock { self.live && self.socket?.state == .running } }
         var end = Date.now.addingTimeInterval(10)
         while !up(), Date.now < end { try? await Task.sleep(for: .milliseconds(100)) }
@@ -575,10 +584,30 @@ final class LiveBackend: OttoBackend {
 
     // MARK: Socket
 
+    /// One connection, from its first try to its end. Its vars are behind `lock`.
+    private final class Link: @unchecked Sendable {
+        let task: URLSessionWebSocketTask
+        let pulse = Pulse()
+        /// What it's on, from when it came up, and what a change of network means for it.
+        var net: String?
+        var watch: LinkWatch?
+        /// Why the app let it go, when it was the app.
+        var why: Drop.Why?
+        init(_ task: URLSessionWebSocketTask) { self.task = task }
+    }
+
+    /// The phone's network, for the whole app: whether there's one at all (OttoStore.tick), and what a connection is on.
+    static let network: NWPathMonitor = { let m = NWPathMonitor(); m.start(queue: .global(qos: .utility)); return m }()
+    private static func path() -> LinkPath {
+        let p = network.currentPath
+        guard p.status != .unsatisfied else { return LinkPath() }
+        return LinkPath(ways: p.availableInterfaces.map(\.name), kind: p.usesInterfaceType(.wifi) ? "wifi" : p.usesInterfaceType(.cellular) ? "cellular" : "other")
+    }
+
     /// Another pair takes over (OttoStore.renew): the socket goes, and whoever reads a stream is done.
     func close() {
         loop?.cancel(); showoffEnd?.cancel()
-        lock.withLock { defer { socket = nil; live = false }; return socket }?.cancel(with: .goingAway, reason: nil)
+        lock.withLock { defer { link = nil; live = false }; return socket }?.cancel(with: .goingAway, reason: nil)
         talkSink = nil
         out.finish(); reacted.finish(); status.finish(); todosOut.finish(); openTodosOut.finish(); browserOut.finish(); ownOut.finish()
         jobsOut.finish(); helpersOut.finish(); tasksOut.finish(); pinsOut.finish(); ringOut.finish(); readIDs.finish(); typingOn.finish(); composingOn.finish()
@@ -588,7 +617,7 @@ final class LiveBackend: OttoBackend {
 
     private func run() async {
         guard !lock.withLock({ pair.token.isEmpty }) else { return }
-        var delay: Double = 1
+        var retry = Retry()
         var refusals = 0
         while !Task.isCancelled {
             var url = URLComponents(url: base.appendingPathComponent("app"), resolvingAgainstBaseURL: false)!
@@ -599,41 +628,61 @@ final class LiveBackend: OttoBackend {
             var req = URLRequest(url: url.url!)
             req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
             let task = lock.withLock { wsSession }.webSocketTask(with: req)
+            let link = Link(task)
+            var since: ContinuousClock.Instant?, up: Double?
             task.resume()
             // Receive from the first moment. URLSession only reads control frames while a receive
             // is pending, so a frame the server sends on connect (pending replies, an approval)
             // used to sit unread in front of the pong: the handshake ping timed out (-1001),
             // every reconnect, for as long as the server kept something to send.
             let frames = AsyncThrowingStream<URLSessionWebSocketTask.Message, Error> { c in
-                let reader = Task { do { while true { c.yield(try await task.receive()) } } catch { c.finish(throwing: error) } }
+                let reader = Task { do { while true { let m = try await task.receive(); link.pulse.hear(); c.yield(m) } } catch { c.finish(throwing: error) } }
                 c.onTermination = { _ in reader.cancel() }
             }
             do {
-                try await ping(task)                    // handshake done, token accepted
-                lock.withLock { socket = task; live = true; connects += 1; acksOn = nil; acked = []; appAlerts = []; canStopTurn = false; hearsWords = false }
+                // Handshake done, token accepted. The 10 s are for the whole of it: once the Mac has taken the connection, a
+                // pong that's late on top of a slow handshake gets a second ask like any other.
+                let taken = { @Sendable in (task.response as? HTTPURLResponse)?.statusCode == 101 }
+                switch await link.pulse.ask(within: 10, again: taken, ping: { task.sendPing(pongReceiveHandler: $0) }) {
+                case .alive: break
+                case .broken(let e): throw e
+                case .silent:
+                    if taken() { lock.withLock { link.why = .connect } }
+                    throw URLError(.timedOut)
+                }
+                since = .now
+                let path = Self.path(), tunnel = LinkPath.tunnel()
+                lock.withLock { link.net = path.kind; link.watch = LinkWatch(path, tunnel: tunnel); self.link = link; live = true; connects += 1; acksOn = nil; acked = []; appAlerts = []; canStopTurn = false; hearsWords = false }
                 // A live tile comes again right after connect; a `done` missed while away must not leave one up.
                 browserOut.yield(nil)
                 talkSend(["type": "hello", "logins": true])
                 ownOut.yield(.connected)
-                delay = 1; refusals = 0
+                refusals = 0
                 // Not awaited: the flush waits on acks, which only the loop below reads.
                 Task { [weak self] in await self?.flush(task) }
                 // Proxies (Funnel) cut idle sockets; a ping every 20s keeps it open
                 // and turns a dead one into a receive error, i.e. a prompt reconnect.
                 let keepalive = Task { [weak self] in
-                    while !Task.isCancelled {
+                    while true {
                         try? await Task.sleep(for: .seconds(20))
-                        do { try await self?.ping(task) } catch { task.cancel(with: .goingAway, reason: nil); return }
+                        guard !Task.isCancelled else { return }
+                        await self?.check(link, .keepalive, within: 10)
                     }
                 }
                 defer { keepalive.cancel() }
                 for try await m in frames { handle(m) }
                 throw URLError(.networkConnectionLost)   // the stream ends only when the socket does
             } catch {
+                up = since.map { (ContinuousClock.now - $0) / .seconds(1) }
                 let why = "\(Date.now.formatted(date: .omitted, time: .shortened)): \(error.localizedDescription)"
                     + (task.closeCode != .invalid ? " (close \(task.closeCode.rawValue))" : "")
                 refusals = Pairing.refused(status: (task.response as? HTTPURLResponse)?.statusCode, close: task.closeCode.rawValue) ? refusals + 1 : 0
-                lock.withLock { if socket === task { socket = nil }; live = false; drop = why }
+                let closed = task.closeCode   // before the cancel below puts the app's own there
+                let ours = lock.withLock { () -> Drop.Why? in
+                    if self.link === link { self.link = nil }
+                    live = false; drop = why
+                    return link.why
+                }
                 ownOut.yield(.lost)
                 composingOn.yield(false)   // a span can't outlive the socket: the next connect says where it is
                 // Nor can "ring my phone": the Mac may turn it off while we can't hear, and the next connect says it again.
@@ -644,6 +693,14 @@ final class LiveBackend: OttoBackend {
                     return wsSession
                 }
                 stale.invalidateAndCancel()
+                // A try that never got to the Mac isn't one that ended there.
+                if up != nil || ours != nil {
+                    let front = await MainActor.run { UIApplication.shared.applicationState != .background }
+                    lock.withLock {
+                        drops.add(Drop(at: .now, why: ours ?? (closed == .invalid ? .lost : .closed), up: up ?? 0, net: link.net ?? Self.path().kind, front: front,
+                                       code: ours != nil ? nil : closed == .invalid ? (error as NSError).code : closed.rawValue))
+                    }
+                }
                 // The Mac turned this token down, try after try: back to setup, and no more tries with it. A new pair gets a
                 // backend of its own (OttoStore.renew). Anything else (no network, a Mac asleep or out of reach, a timeout) only waits for the next try.
                 if refusals >= Pairing.refusalsToForget {
@@ -654,33 +711,45 @@ final class LiveBackend: OttoBackend {
                     return
                 }
             }
-            try? await Task.sleep(for: .seconds(delay))
-            // Short cap: the usual drop is iOS suspending the app, and coming back
+            // Short at the longest: the usual drop is iOS suspending the app, and coming back
             // to it should reconnect within seconds, not half a minute.
-            delay = min(delay * 2, 5)
+            let wait = retry.wait(up: up, refused: refusals > 0)
+            if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
         }
     }
 
-    /// Bounded: a handshake caught in a network switch (wifi to cellular) can leave the pong
-    /// handler never called, and an unbounded wait here parks the reconnect loop for good,
-    /// asleep while HTTP (voice, history) still works.
     /// Back in front: a socket iOS froze, or one whose network changed under it, still reads as live until the
-    /// 20 s keep-alive finds out. One quick ping settles it now; a dead one is dropped and the loop reconnects.
-    func probe() async {
-        guard let task = lock.withLock({ socket }) else { return }
-        do { try await ping(task, timeout: 2) } catch { task.cancel(with: .goingAway, reason: nil) }
+    /// 20 s keep-alive finds out. Asked now; a dead one is dropped and the loop reconnects.
+    func probe() async { await probe(.front) }
+    private func probe(_ why: Drop.Why) async {
+        guard let link = lock.withLock({ link }) else { return }
+        await check(link, why, within: 2)
     }
 
-    private func ping(_ task: URLSessionWebSocketTask, timeout: Double = 10) async throws {
-        try await withCheckedThrowingContinuation { (k: CheckedContinuation<Void, Error>) in
-            let done = NSLock()
-            nonisolated(unsafe) var resumed = false
-            let finish: @Sendable (Error?) -> Void = { err in
-                guard done.withLock({ let first = !resumed; resumed = true; return first }) else { return }
-                if let err { k.resume(throwing: err) } else { k.resume() }
-            }
-            task.sendPing { finish($0) }
-            DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { finish(URLError(.timedOut)) }
+    /// Lets a connection go only when it's asked twice and nothing comes (Pulse). Bounded: one caught in a network
+    /// switch (wifi to cellular) can leave the pong handler never called.
+    private func check(_ link: Link, _ why: Drop.Why, within wait: Double) async {
+        let task = link.task
+        switch await link.pulse.ask(within: wait, ping: { task.sendPing(pongReceiveHandler: $0) }) {
+        case .alive: break
+        case .silent: letGo(link, why)
+        case .broken: task.cancel(with: .goingAway, reason: nil)   // it ended by itself: that's the reason kept
+        }
+    }
+    private func letGo(_ link: Link, _ why: Drop.Why) {
+        lock.withLock { if link.why == nil { link.why = why } }
+        link.task.cancel(with: .goingAway, reason: nil)
+    }
+
+    /// Once a second (OttoStore.tick): Wi-Fi to mobile data, say. Judged against the network this connection was made on, not
+    /// the last one seen: a connection already made on the new one has nothing to answer for.
+    func lookAtPath() {
+        let now = Self.path()
+        guard let link = lock.withLock({ link }) else { return }
+        switch lock.withLock({ link.watch?.saw(now) }) {
+        case .gone?: letGo(link, .gone)
+        case .ask?: Task { await check(link, .path, within: 2) }
+        case .fine?, nil: break
         }
     }
 
@@ -842,9 +911,12 @@ final class LiveBackend: OttoBackend {
 
     /// The phone's own state for otto_status. Fire-and-forget: a server without the route
     /// answers 404/405 and post() returns nil, which is the right amount of noise (none).
+    /// The last drops go along, and are kept until one report has got there.
     func postHealth(_ fields: [String: Any]) async {
-        guard let body = try? JSONSerialization.data(withJSONObject: fields) else { return }
-        _ = await post("app/health", body)
+        var fields = fields
+        let gone = lock.withLock { drops.take() }
+        if !gone.isEmpty { fields["drops"] = gone.map(\.wire) }
+        guard let body = try? JSONSerialization.data(withJSONObject: fields), await post("app/health", body) != nil else { return lock.withLock { drops.back(gone) } }
     }
 
     /// True once the Mac has it.

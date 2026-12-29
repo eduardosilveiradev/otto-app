@@ -174,7 +174,7 @@ shot chat step-short 6 "The server's short step in the header" $B -demoThread -t
 shot chat step-long 6 "Worst case: a long step label from an older server, cut at the end in the header" $B -demoThread -thinking -thinkingStatus "Searching the mail for the receipt from the hardware shop last week"
 shot chat step-emoji 6 "Worst case: a step in Japanese with an emoji; the header keeps its height" $B -demoThread -thinking -thinkingStatus "東京の旅行プランを読んでいます 🗺️✈️"
 shot chat step-stopping 6 "A Stop on its way: the header says so" $B -demoThread -thinking -stopping
-shot chat step-reconnecting 6 "Working with the Mac out of reach: Reconnecting… in the header" $B -demoThread -thinking -todos 9 -offline
+shot chat step-reconnecting 6 "Working with the Mac out of reach: the header says that, not the step" $B -demoThread -thinking -todos 9 -offline
 shot chat composing 6 "Otto writing its message: the three dots" $B -demoThread -thinking -composing
 shot chat pins-one 6 "One pinned message: the strip under the header, no count" $B -demoThread -pins one
 shot chat pins-many 6 "The Mac's 20 pins: the newest in the strip, the count beside it" $B -demoThread -pins many
