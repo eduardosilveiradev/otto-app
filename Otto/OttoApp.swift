@@ -277,6 +277,7 @@ final class OttoStore {
     private func close() {
         flush()
         closed = true
+        work.close()
         (backend as? LiveBackend)?.close()
     }
     @ObservationIgnored private var closed = false

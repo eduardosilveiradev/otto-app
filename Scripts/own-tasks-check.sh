@@ -73,8 +73,9 @@ final class Mac: OttoBackend, @unchecked Sendable {
     /// How long the next answer is on its way. Broken off, it's no answer, as with URLSession.
     var slow = 0
     func task(_ id: String?, _ verb: String?, body: [String: String]?) async -> TaskAnswer {
+        let answer = answer
         got.append((id, verb, body ?? [:])); await Task.yield()
-        if slow > 0 { let was = answer, wait = slow; slow = 0; do { try await Task.sleep(for: .milliseconds(wait)) } catch { return .unreachable }; if let was { return was } }
+        if slow > 0 { let wait = slow; slow = 0; do { try await Task.sleep(for: .milliseconds(wait)) } catch { return .unreachable } }
         if let answer { return answer }
         if let op = body?["op"], had.insert(op).inserted { counted += 1 }
         return .done(json(#"{"task":\#(row(#","goal":"g""#, id: id ?? "t0000000b"))}"#))
@@ -124,6 +125,11 @@ s.tell(kept, kept: true); s.tell(both.suggested, runs.scheduled, kept: true); ch
 s.hear(try JSONDecoder().decode(OwnTasksFrame.self, from: json(#"{"tasks":[],"hidden":true}"#))); check(s.hidden && s.rows == nil && s.pages.isEmpty && s.suggested == nil && s.scheduled == nil, "show-off mode")
 s.tell(kept, kept: true); s.tell(both.suggested, runs.scheduled, kept: true); check(s.hidden && s.rows == nil && s.suggested == nil && s.scheduled == nil, "nor in show-off mode")
 s = store(); s.tell(kept, kept: true); s.tell(both.suggested, nil, kept: true); check(s.rows?.count == 1 && s.suggested?.count == 3, "it’s better than nothing")
+// Paired with another Mac while one was on its way: what waited is off the disk, and the answer doesn't put the rest back for the next one.
+mac.answer = nil; mac.slow = 60; s = store(); s.say("for this Mac", to: "t0000000a"); s.say("and this", to: "t0000000a"); try await Task.sleep(for: .milliseconds(20))
+let waits = folder.appending(path: "tasks-out-x.json"); check(store().sent.count == 2, "two wait")
+s.close(); mac.answer = .unreachable; try FileManager.default.removeItem(at: waits); try await Task.sleep(for: .milliseconds(150))
+check(!FileManager.default.fileExists(atPath: waits.path), "nothing of the last Mac's is written for the next")
 try? FileManager.default.removeItem(at: folder)
 print("own tasks ok")
 SWIFT

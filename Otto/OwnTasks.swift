@@ -254,6 +254,7 @@ final class OwnTasks {
     @ObservationIgnored private let file: URL
     @ObservationIgnored private var flushing = false
     @ObservationIgnored private var again = false
+    @ObservationIgnored private var closed = false
 
     /// What you've written waits on disk, beside the thread and named as it is, until the Mac has it.
     init(backend: any OttoBackend, folder: URL, name: String) {
@@ -263,10 +264,11 @@ final class OwnTasks {
     }
     private func put(_ list: [SentToTask]) {
         sent = list
+        if closed { return }
         if list.isEmpty { try? FileManager.default.removeItem(at: file) } else { try? JSONEncoder().encode(list).write(to: file, options: .atomic) }
     }
-    /// Another Mac, or none: nothing of this one's stays.
-    func forget() { put([]); drafts = [:]; rows = nil; suggested = nil; scheduled = nil; pages = [:]; gone = []; failed = []; hidden = false }
+    /// Another pair takes over (OttoStore.close): what's still on its way writes nothing more. The next one reads the file from here.
+    func close() { closed = true }
 
     func hear(_ f: OwnTasksFrame) {
         hidden = f.hidden
