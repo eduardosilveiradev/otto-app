@@ -9,6 +9,7 @@ D=$(mktemp -d)
   echo 'enum ECB { struct Rates { let base: String; let date: String; let rates: [String: Double] } }'
   echo 'enum DashChangelog { static func fixture(_ c: String) -> Data? { nil } }'
   sed -n '/^struct DashHealth/,/^}/p' Otto/Dash.swift
+  sed -n '/^enum TaskAnswer/,/^}/p' Otto/OwnTasks.swift   # what the sample answers about a task
   sed '1d' Otto/MockDash.swift
   echo 'enum Otto { static func day(_ s: String) -> String { s } }'
   sed '1d' Otto/HealthWords.swift
