@@ -548,7 +548,6 @@ final class OttoStore {
     }
     /// This phone has no network at all: then that's what's wrong, not the Mac.
     var noNetwork = false
-    @ObservationIgnored private let network: NWPathMonitor = { let m = NWPathMonitor(); m.start(queue: .global(qos: .utility)); return m }()
     var connected = false
     /// The message a swipe picked to answer; the composer shows it until you send or cancel.
     var replyingTo: Message.ID?
@@ -703,13 +702,12 @@ final class OttoStore {
     private func tick() async {
         var seen = backend.connections
         var n = 0
-        var launchGrace = 5   // ticks, so seconds
-        var path = network.currentPath
+        var shown = DropShown()
         while !Task.isCancelled, !closed {
             n += 1
             var live = backend is MockBackend || backend.isLive
             #if DEBUG
-            if ProcessInfo.processInfo.arguments.contains("-offline") { live = false; launchGrace = 0 }   // the disconnected UI, in the simulator
+            if ProcessInfo.processInfo.arguments.contains("-offline") { live = false; shown.launch = 0 }   // the disconnected UI, in the simulator
             #endif
             // A reconnect is when replies sent into a socket iOS had frozen go missing; catch up.
             // Counted, not sampled: the drop usually lasts under a second and a 1s tick misses it.
@@ -740,20 +738,16 @@ final class OttoStore {
             // An ack that never came on a socket that still looks fine, or a task message the Mac was too busy for: try again every 15s.
             if live && n % 15 == 0 { Task { await resendPending() }; Task { await work.flush() } }
             if live != connected { connected = live }
-            // Asleep means out of reach. At launch the socket is still on its way, so Otto gets a few seconds
-            // to answer before the face sleeps and the header says so; once it has been up, a drop shows at once.
-            let out = !live && (seen > 0 || n > launchGrace)
-            if out != asleep { asleep = out }
-            var cut = network.currentPath.status == .unsatisfied
+            var cut = LiveBackend.network.currentPath.status == .unsatisfied
             #if DEBUG
             if ProcessInfo.processInfo.arguments.contains("-noNetwork") { cut = true }   // the line that says so, in the simulator
             #endif
             if cut != noNetwork { noNetwork = cut }
-            // Wi-Fi to mobile data, or a VPN going up: a socket from before still reads as live, for up to 30 s.
-            if network.currentPath != path {
-                path = network.currentPath
-                if !cut, live { Task { await backend.probe() } }
-            }
+            // Asleep means out of reach. At launch the socket is still on its way, and most drops are over in a moment, so
+            // Otto gets a few seconds before the face sleeps and the header says so. No network at all is said at once.
+            let out = shown.second(live: live, network: !cut, ever: seen > 0)
+            if out != asleep { asleep = out }
+            (backend as? LiveBackend)?.lookAtPath()
             try? await Task.sleep(for: .seconds(1))
         }
     }
@@ -1641,7 +1635,7 @@ final class OttoStore {
     /// the fact that the server has it after all.
     /// Back in front: a socket iOS froze in the background looks alive but dropped what was sent into it
     /// (a tapback, an edit, a reply), and no reconnect means no catch-up. One history read fills it in.
-    func resync(probe: Bool = true) { Task { if probe { await backend.probe() }; await catchUp(notify: false) }; Task { await syncApprovals() }; Task { await syncArriving(); await syncSpending() }; Task { await rereadPins() }; Task { await refreshBrief() } }
+    func resync(probe: Bool = true) { if probe { Task { await backend.probe() } }; Task { await catchUp(notify: false) }; Task { await syncApprovals() }; Task { await syncArriving(); await syncSpending() }; Task { await rereadPins() }; Task { await refreshBrief() } }
 
     /// Otto deleted these (a live "delete" frame, or history on reconnect): out of the thread and the
     /// saved copy, with what pointed at them. An id that isn't here changes nothing.
