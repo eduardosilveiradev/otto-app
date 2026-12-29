@@ -185,7 +185,7 @@ struct DetailsView: View {
         let (month, list, open, now) = await (m, p, l, t)
         withAnimation(.easeOut(duration: 0.2)) {
             spent = month; parcels = list; loops = open; tasks = now
-            if let own = now?.own { store.work.tell(own) }
+            if let now, !now.hidden, let own = now.own { store.work.tell(own) }   // in show-off mode what it heard stays off screen
             if now != nil { hasTasks = true } else if store.backend.dashFailure("tasks") == 404 { hasTasks = false }
         }
     }

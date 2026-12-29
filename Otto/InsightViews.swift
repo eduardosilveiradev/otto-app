@@ -174,12 +174,15 @@ struct LoopPage: View {
 
 // MARK: - Money
 
-/// Spend from receipts and bank mail, by month and category. Totals stay per currency; the one
-/// combined figure is marked approximate and names its ECB rates.
+/// Spend from receipts and bank mail, by month and category, in the home currency where the Mac converts it: a figure with
+/// some of that in it is marked approximate, and the exact totals per currency stay under the main one. From a Mac that
+/// doesn't, in the most used currency, with one combined figure marked approximate that names its ECB rates.
 struct MoneyScreen: View {
     @State private var month: String?
     @State private var currency: String?
     @State private var category: String?
+    /// The home currency, once this Mac has converted into it: the way back from a single currency (see the menu).
+    @State private var home: String?
 
     /// On one month ("2026-11"), as the spending widget opens it; the card's row opens it on all time.
     init(month: String? = nil) { _month = State(initialValue: month) }
@@ -192,7 +195,7 @@ struct MoneyScreen: View {
 
     var body: some View {
         Loaded(path: "money", query: query) { (m: DashMoney, reload) in
-            MoneyList(m: m, reload: reload, month: $month, currency: $currency, category: $category)
+            MoneyList(m: m, reload: reload, month: $month, currency: $currency, category: $category, home: $home)
         }
         .pageTitle("Money")
     }
@@ -204,12 +207,18 @@ private struct MoneyList: View {
     @Binding var month: String?
     @Binding var currency: String?
     @Binding var category: String?
+    @Binding var home: String?
     @Environment(OttoStore.self) private var store
     @State private var rates: ECB.Rates?
 
     var body: some View {
-        // byCategory is in the requested currency, else the most used one.
-        let cur = currency ?? m.byCurrency.first?.currency ?? "EUR"
+        let shown = m.shown(in: currency)
+        let cur = shown.currency
+        // Everything in the home currency. Off when one was picked, or the Mac doesn't convert.
+        let combined = currency == nil ? m.combined : nil
+        // The main currency is the most used one, first in byCurrency; it can change with the month. None to convert here
+        // when the Mac has done it.
+        let codes = m.combined == nil ? m.byCurrency.map(\.currency) : []
         PageScroll {
             VStack(alignment: .leading, spacing: 18) {
                 HStack(spacing: 8) {
@@ -218,20 +227,25 @@ private struct MoneyList: View {
                         ForEach(m.byMonth.map(\.month).sorted(by: >), id: \.self) { mo in Button(monthName(mo)) { month = mo } }
                     } label: { MenuCapsule(text: month.map(monthName) ?? String(localized: "All months")) }
                     Menu {
+                        if let home { Button("All in \(home)") { currency = nil } }
                         ForEach(m.byCurrency, id: \.self) { c in Button("\(c.currency), \(c.count) charges") { currency = c.currency } }
-                    } label: { MenuCapsule(text: cur) }
+                    } label: { MenuCapsule(text: combined == nil ? cur : String(localized: "All in \(cur)")) }
                     if let category { Chip(text: Self.cased(category), on: true) { self.category = nil }.accessibilityHint("Shows every category") }
                 }
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(money(m.byCurrency.first { $0.currency == cur }?.total ?? 0, cur))
+                    Text(shown.total.figure(cur))
                         .font(size: 56, weight: .semibold, relativeTo: .largeTitle).tracking(-1.8)   // proportional: a tabular 1 leaves a gap at this size
                         .lineLimit(1).minimumScaleFactor(0.5).allowsTightening(true)
+                        .accessibilityLabel(shown.total.said(cur))
                     let others = m.byCurrency.filter { $0.currency != cur }
                     if !others.isEmpty {
-                        Text("Plus " + others.map { money($0.total, $0.currency) }.joined(separator: ", "))
+                        // Beside a converted total, every one of them as it was spent.
+                        let exact = (combined == nil ? others : m.byCurrency).map { money($0.total, $0.currency) }.joined(separator: ", ")
+                        Text(combined == nil ? "Plus " + exact : "Exactly " + exact)
                             .font(size: 17, relativeTo: .body).foregroundStyle(Color.quietInk)
                     }
-                    if let r = rates, m.byCurrency.count > 1, m.byCurrency.first?.currency == r.base,
+                    if let combined { under(combined) }
+                    if let r = rates, codes.count > 1, codes.first == r.base,
                        let all = ECB.combined(m.byCurrency, in: r) {
                         let on = dashDate(r.date)?.formatted(.dateTime.day().month(.abbreviated)) ?? r.date
                         Text("About \(money(all, r.base)) total, using ECB rates from \(on)")
@@ -239,13 +253,14 @@ private struct MoneyList: View {
                             .accessibilityLabel("About \(money(all, r.base)) in all, at European Central Bank rates of \(on)")
                     }
                 }
-                let series = m.byMonth.compactMap { mo in mo.totals.first { $0.currency == cur }.map { (month: mo.month, total: $0.total) } }
-                    .sorted { $0.month < $1.month }.suffix(12)
-                if series.count > 1 { months(Array(series), cur) }
+                if shown.months.count > 1 {
+                    months(shown.months, cur)
+                    if !shown.barsMissing.isEmpty { note("Some months are " + DashMoney.without(shown.barsMissing)) }
+                }
             }
 
-            if !m.byCategory.isEmpty {
-                Part("Where it went") { categories(cur) }
+            if !shown.categories.isEmpty {
+                Part("Where it went") { categories(shown.categories, cur) }
             }
 
             if m.records.isEmpty { Text("No charges.").foregroundStyle(Color.quietInk) } else {
@@ -260,9 +275,8 @@ private struct MoneyList: View {
             }
         }
         .refreshable { await reload() }
-        // The main currency is the most used one, first in byCurrency; it can change with the month.
-        .task(id: m.byCurrency.map(\.currency)) {
-            let codes = m.byCurrency.map(\.currency)
+        .onChange(of: m.combined?.currency, initial: true) { _, c in if let c { home = c } }
+        .task(id: codes) {
             guard codes.count > 1 else { return }
             rates = store.backend is MockBackend ? MockDash.rates : await ECB.rates(codes[0], Array(codes.dropFirst()))
         }
@@ -274,25 +288,36 @@ private struct MoneyList: View {
 
     private static func cased(_ s: String) -> String { s.prefix(1).uppercased() + s.dropFirst() }   // sentence case, "Eating out"
 
+    /// Under a converted total: the day of its rates, and the currencies it leaves out.
+    @ViewBuilder private func under(_ c: DashMoney.Combined) -> some View {
+        if c.total.approximate, let date = c.rateDate {
+            let on = dashDate(date)?.formatted(.dateTime.day().month(.abbreviated)) ?? date
+            note("Converted at rates from \(on)")
+        }
+        if !c.total.missing.isEmpty { note(Self.cased(DashMoney.without(c.total.missing)) + ", as there’s no exchange rate") }
+    }
+
+    private func note(_ text: String) -> some View { Text(text).font(.subheadline).foregroundStyle(Color.quietInk) }
+
     /// A bar a month, and the way to pick one: the month you're on wears the ink, and a second tap goes back to all of them.
-    private func months(_ series: [(month: String, total: Double)], _ cur: String) -> some View {
+    private func months(_ series: [DashMoney.Sum], _ cur: String) -> some View {
         let top = series.map(\.total).max() ?? 0
         return HStack(alignment: .bottom, spacing: 8) {
-            ForEach(series, id: \.month) { s in
-                let on = month == nil || s.month == month
-                Button { month = month == s.month ? nil : s.month } label: {
+            ForEach(series, id: \.name) { s in
+                let on = month == nil || s.name == month
+                Button { month = month == s.name ? nil : s.name } label: {
                     VStack(spacing: 8) {
                         RoundedRectangle(cornerRadius: 8, style: .continuous).fill(on ? Color.primary : Color.raised)
                             .frame(maxWidth: 48)
                             .frame(height: max(6, top > 0 ? 120 * s.total / top : 6))
-                        Text(monthName(s.month).prefix(3)).font(size: 13, relativeTo: .footnote).foregroundStyle(on ? .primary : Color.quietInk)
+                        Text(monthName(s.name).prefix(3)).font(size: 13, relativeTo: .footnote).foregroundStyle(on ? .primary : Color.quietInk)
                             .lineLimit(1).minimumScaleFactor(0.7)
                     }
                     .frame(maxWidth: .infinity, minHeight: 148, alignment: .bottom).contentShape(.rect)
                 }
                 .buttonStyle(.press)
-                .accessibilityLabel(monthName(s.month)).accessibilityValue(money(s.total, cur))
-                .accessibilityAddTraits(month == s.month ? .isSelected : [])
+                .accessibilityLabel(monthName(s.name)).accessibilityValue(s.said(cur))
+                .accessibilityAddTraits(month == s.name ? .isSelected : [])
             }
         }
         .dynamicTypeSize(...DynamicTypeSize.xLarge)   // twelve months share the width
@@ -302,36 +327,39 @@ private struct MoneyList: View {
 
     /// One bar of the whole, a piece a category, and under it each by name. Greys, largest darkest, in the same order as the
     /// names, so a piece is found by where it is as well as by its tone.
-    private func categories(_ cur: String) -> some View {
-        let all = m.byCategory.map(\.total).reduce(0, +)
+    private func categories(_ list: [DashMoney.Sum], _ cur: String) -> some View {
+        let all = list.map(\.total).reduce(0, +)
         func ink(_ i: Int) -> Color { Color.primary.opacity(max(0.14, 0.92 * pow(0.62, Double(i)))) }
         return VStack(alignment: .leading, spacing: 6) {
             GeometryReader { g in
                 HStack(spacing: 3) {
-                    ForEach(Array(m.byCategory.enumerated()), id: \.element) { i, c in
+                    ForEach(Array(list.enumerated()), id: \.element) { i, c in
                         RoundedRectangle(cornerRadius: 5, style: .continuous).fill(ink(i))
-                            .frame(width: max(5, (g.size.width - 3 * CGFloat(m.byCategory.count - 1)) * (all > 0 ? c.total / all : 0)))
+                            .frame(width: max(5, (g.size.width - 3 * CGFloat(list.count - 1)) * (all > 0 ? c.total / all : 0)))
                     }
                 }
                 .frame(width: g.size.width, alignment: .leading)
             }
             .frame(height: 36).clipShape(.rect(cornerRadius: 12, style: .continuous)).padding(.bottom, 8)
             .accessibilityHidden(true)
-            ForEach(Array(m.byCategory.enumerated()), id: \.element) { i, c in
-                Button { category = category == c.category ? nil : c.category } label: {
+            ForEach(Array(list.enumerated()), id: \.element) { i, c in
+                Button { category = category == c.name ? nil : c.name } label: {
                     HStack(spacing: 12) {
                         RoundedRectangle(cornerRadius: 4, style: .continuous).fill(ink(i)).frame(width: 14, height: 14)
-                        Text(Self.cased(c.category))
-                        if category == c.category { Image(systemName: "checkmark").font(.footnote.weight(.semibold)) }
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(Self.cased(c.name))
+                            if !c.missing.isEmpty { note(Self.cased(DashMoney.without(c.missing))).accessibilityHidden(true) }   // said with the figure
+                        }
+                        if category == c.name { Image(systemName: "checkmark").font(.footnote.weight(.semibold)) }
                         Spacer(minLength: 8)
-                        Text(money(c.total, cur)).monospacedDigit().lineLimit(1).layoutPriority(1)
+                        Text(c.figure(cur)).monospacedDigit().lineLimit(1).layoutPriority(1).accessibilityLabel(c.said(cur))
                     }
-                    .foregroundStyle(category == nil || category == c.category ? .primary : Color.quietInk)
+                    .foregroundStyle(category == nil || category == c.name ? .primary : Color.quietInk)
                     .frame(minHeight: 44).contentShape(.rect)
                 }
                 .buttonStyle(.press)
                 .accessibilityHint("Shows only its charges")
-                .accessibilityAddTraits(category == c.category ? .isSelected : [])
+                .accessibilityAddTraits(category == c.name ? .isSelected : [])
             }
         }
     }

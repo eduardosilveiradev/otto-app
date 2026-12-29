@@ -4,6 +4,11 @@
 # goes once, in order, and waits on disk while the Mac is out of reach. Runs the app's own file against a stand-in Mac.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# Paired with another Mac, whoever reads what the old one sent is done: close() finishes every stream it makes.
+ends=$(sed -n '/^    func close() {/,/^    }/p' Otto/LiveBackend.swift)
+for o in $(sed -n 's/.*, \([A-Za-z]*\)) = AsyncStream.makeStream()/\1/p' Otto/LiveBackend.swift); do
+  case "$ends" in *" $o.finish()"*) ;; *) echo "FAILED: close() leaves $o open"; exit 1 ;; esac
+done
 T=$(mktemp -d)
 { echo 'import Foundation'
   echo '@preconcurrency protocol OttoBackend: AnyObject { func task(_ id: String?, _ verb: String?, body: [String: String]?) async -> TaskAnswer; func taskFile(_ name: String, of id: String) async -> TaskAnswer; func look(task id: String?); func ask(_ list: String, _ id: String, _ verb: String?) async -> TaskAnswer }'
@@ -65,8 +70,12 @@ check(OwnParts.newer([try one(1, "ready", #","rev":5"#)], [try one(1, "working",
 // What you write, and a Mac that comes and goes.
 final class Mac: OttoBackend, @unchecked Sendable {
     var got: [(id: String?, verb: String?, body: [String: String])] = [], answer: TaskAnswer? = .unreachable, looks: [String?] = [], had: Set<String> = [], counted = 0
+    /// How long the next answer is on its way. Broken off, it's no answer, as with URLSession.
+    var slow = 0
     func task(_ id: String?, _ verb: String?, body: [String: String]?) async -> TaskAnswer {
+        let answer = answer
         got.append((id, verb, body ?? [:])); await Task.yield()
+        if slow > 0 { let wait = slow; slow = 0; do { try await Task.sleep(for: .milliseconds(wait)) } catch { return .unreachable } }
         if let answer { return answer }
         if let op = body?["op"], had.insert(op).inserted { counted += 1 }
         return .done(json(#"{"task":\#(row(#","goal":"g""#, id: id ?? "t0000000b"))}"#))
@@ -90,6 +99,13 @@ mac.got = []; mac.answer = nil
 async let a: Void = s.flush(); async let b: Void = s.flush(); _ = await (a, b)
 check(mac.got.map { $0.body["text"] ?? $0.body["goal"] } == ["one", "two", "a goal"] && mac.got.map(\.verb) == ["message", "message", nil] && mac.counted == 3 && s.sent.isEmpty, "each goes once, in the order you wrote them: \(mac.got)")
 check(s.row("t0000000b") != nil && store().sent.isEmpty, "the new one is on the list, and nothing is left to send")
+// The Mac is back while the last try is still running out: that one isn't the end of it.
+mac.answer = .unreachable; mac.slow = 60; s.say("late", to: "t0000000a"); try await Task.sleep(for: .milliseconds(20)); mac.answer = nil; await s.flush(); try await Task.sleep(for: .milliseconds(150))
+check(s.sent.isEmpty, "what was asked for during a try that failed is tried again: \(s.sent.map(\.text))")
+// A read broken off (the page left, or its row moved on) says nothing about the Mac.
+mac.slow = 500; let left = Task { await s.read("t0000000a") }; try await Task.sleep(for: .milliseconds(20)); left.cancel(); await left.value
+check(s.failed.isEmpty, "a read that was broken off isn’t a Mac out of reach")
+mac.answer = .unreachable; await s.read("t0000000a"); check(s.failed == ["t0000000a"], "no answer is"); mac.answer = nil; await s.read("t0000000a"); check(s.failed.isEmpty, "until it answers")
 mac.answer = .refused("it’s too long"); s.say("three", to: "t0000000a"); await s.flush(); try await Task.sleep(for: .milliseconds(50))
 check(s.sent.first?.no == "it’s too long", "why it can’t go"); mac.answer = nil; s.retry(s.sent[0].op); try await Task.sleep(for: .milliseconds(50)); check(s.sent.isEmpty, "and once more")
 mac.answer = .gone; await s.read("t0000000b"); check(s.gone == ["t0000000b"] && s.row("t0000000b") == nil, "gone is gone")
@@ -103,7 +119,17 @@ mac.says = .gone; got = await s.idea("s0000000c", "dismiss"); check(got.why == n
 mac.says = .done(json(#"{"scheduled":\#(round("a1", #","paused":true"#))}"#)); var no = await s.schedule("a1", "pause"); check(no == nil && s.scheduled?[0].paused == true, "paused")
 mac.says = .refused("it is at work already"); no = await s.schedule("a3", "run"); check(no == "it is at work already", "why not, in the Mac’s words")
 check(mac.asked == ["suggested/s0000000a/start", "suggested/s0000000a/start", "suggested/s0000000b/dismiss", "suggested/s0000000c/dismiss", "scheduled/a1/pause", "scheduled/a3/run"], "what was asked: \(mac.asked)")
+// The page as it was kept, shown with the Mac out of reach: older than what the socket said, and never on screen in show-off mode.
+let kept = [try read(task("", id: "t0000000d"))], ideas = s.suggested, runs2 = s.scheduled
+s.tell(kept, kept: true); s.tell(both.suggested, runs.scheduled, kept: true); check(s.row("t0000000d") == nil && s.row("t0000000c") != nil && s.suggested == ideas && s.scheduled == runs2, "a kept page takes nothing back")
 s.hear(try JSONDecoder().decode(OwnTasksFrame.self, from: json(#"{"tasks":[],"hidden":true}"#))); check(s.hidden && s.rows == nil && s.pages.isEmpty && s.suggested == nil && s.scheduled == nil, "show-off mode")
+s.tell(kept, kept: true); s.tell(both.suggested, runs.scheduled, kept: true); check(s.hidden && s.rows == nil && s.suggested == nil && s.scheduled == nil, "nor in show-off mode")
+s = store(); s.tell(kept, kept: true); s.tell(both.suggested, nil, kept: true); check(s.rows?.count == 1 && s.suggested?.count == 3, "it’s better than nothing")
+// Paired with another Mac while one was on its way: what waited is off the disk, and the answer doesn't put the rest back for the next one.
+mac.answer = nil; mac.slow = 60; s = store(); s.say("for this Mac", to: "t0000000a"); s.say("and this", to: "t0000000a"); try await Task.sleep(for: .milliseconds(20))
+let waits = folder.appending(path: "tasks-out-x.json"); check(store().sent.count == 2, "two wait")
+s.close(); mac.answer = .unreachable; try FileManager.default.removeItem(at: waits); try await Task.sleep(for: .milliseconds(150))
+check(!FileManager.default.fileExists(atPath: waits.path), "nothing of the last Mac's is written for the next")
 try? FileManager.default.removeItem(at: folder)
 print("own tasks ok")
 SWIFT

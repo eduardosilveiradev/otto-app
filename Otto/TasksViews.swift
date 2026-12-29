@@ -164,6 +164,7 @@ private struct TasksList: View {
     let reload: () async -> Void
     @Environment(OttoStore.self) private var store
     @Environment(\.scenePhase) private var phase
+    @Environment(\.pageKept) private var kept
     /// Flipped here at once, put back if the Mac doesn't take it.
     @State private var flipped: Set<String> = []
     @State private var job: String?
@@ -178,6 +179,8 @@ private struct TasksList: View {
     @State private var tab = TasksTab.all
     /// The task a suggestion has just become.
     @State private var started: String?
+    /// Why one couldn't be marked as done from here, by its id.
+    @State private var refused: [String: String] = [:]
 
     /// What tells that the list has changed: the Mac sends no frame for it.
     private struct Pulse: Equatable { var approvals: [String], jobs: [String], helpers: [String], todos: [TodoItem], form: String?, own: Int?, ideas: Int?, runs: [ScheduledRun]?, front: Bool, connected: Bool }
@@ -192,7 +195,9 @@ private struct TasksList: View {
     /// The socket's word on the two is newer than the page's.
     private var ideas: [Suggestion]? { t.suggested.map { store.work.suggested ?? $0 } }
     private var runs: [ScheduledRun]? { t.scheduled.map { store.work.scheduled ?? $0 } }
-    private var tabs: [TasksTab] { t.hidden ? [] : TasksTab.allCases.filter { $0 == .all || ($0 == .suggested ? ideas != nil : runs != nil) } }
+    /// The socket says it the moment show-off mode comes on, which is before this page has been read again.
+    private var hidden: Bool { t.hidden || store.work.hidden }
+    private var tabs: [TasksTab] { hidden ? [] : TasksTab.allCases.filter { $0 == .all || ($0 == .suggested ? ideas != nil : runs != nil) } }
 
     var body: some View {
         List {
@@ -205,13 +210,15 @@ private struct TasksList: View {
         .pageList()
         .modifier(PickTab(tabs: tabs, tab: $tab))
         .navigationDestination(item: $started) { OwnTaskScreen(id: $0) }
-        .modifier(FindTasks(on: t.own != nil && !t.hidden && (tab == .all || !tabs.contains(tab)), find: $find, sort: $sort))
+        .modifier(FindTasks(on: t.own != nil && !hidden && (tab == .all || !tabs.contains(tab)), find: $find, sort: $sort))
         // With something missing it isn't "nothing": the line above says what couldn't be read.
         .emptyState(t.own == nil && t.isEmpty && t.missing.isEmpty, "Nothing on the go", "What Otto is doing, what waits for you and what’s coming up show here.")
-        .emptyState(t.hidden, "Hidden for now", "Show-off mode is on, so what Otto works on stays off screen.")
-        .onChange(of: t.own, initial: true) { if let own = t.own, !t.hidden { store.work.tell(own) } }
-        .onChange(of: t.suggested, initial: true) { if !t.hidden { store.work.tell(t.suggested, nil) } }
-        .onChange(of: t.scheduled, initial: true) { if !t.hidden { store.work.tell(nil, t.scheduled) } }
+        .emptyState(hidden, "Hidden for now", "Show-off mode is on, so what Otto works on stays off screen.")
+        .onChange(of: t.own, initial: true) { if let own = t.own, !t.hidden { store.work.tell(own, kept: kept) } }
+        .onChange(of: t.suggested, initial: true) { if !t.hidden { store.work.tell(t.suggested, nil, kept: kept) } }
+        .onChange(of: t.scheduled, initial: true) { if !t.hidden { store.work.tell(nil, t.scheduled, kept: kept) } }
+        // Answered, by a Mac that says again what was kept here, or that nothing is hidden any more: that counts too.
+        .onChange(of: [kept, t.hidden]) { if !kept, !t.hidden { if let own = t.own { store.work.tell(own) }; store.work.tell(t.suggested, t.scheduled) } }
         .refreshable { await read() }
         .sheet(isPresented: Binding(get: { job != nil }, set: { if !$0 { job = nil } })) {
             if let id = job { JobSheet(id: id).environment(store).navigationTransition(.zoom(sourceID: id, in: zoom)) }
@@ -301,11 +308,23 @@ private struct TasksList: View {
             if let id = r.job {
                 Button { job = id } label: { OwnTaskRow(task: r) }.buttonStyle(.press).matchedTransitionSource(id: id, in: zoom)
             } else {
-                NavigationLink { OwnTaskScreen(id: r.id, order: list.filter { $0.job == nil }.map(\.id)) } label: { OwnTaskRow(task: r) }
+                NavigationLink { OwnTaskScreen(id: r.id, order: list.filter { $0.job == nil }.map(\.id)) } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        OwnTaskRow(task: r)
+                        if let why = refused[r.id] { Text("Couldn’t do that: \(why)").font(.footnote).foregroundStyle(Color.redInk) }
+                    }
+                }
             }
         }
         .swipeActions {
-            if r.job == nil, r.state == "ready" || r.state == "stopped" { Button("Done") { Task { if await store.work.act(r.id, "resolve") == nil { await read() } } }.tint(.green) }
+            if r.job == nil, r.state == "ready" || r.state == "stopped" { Button("Done") { resolve(r.id) }.tint(.green) }
+        }
+    }
+
+    private func resolve(_ id: String) {
+        refused[id] = nil
+        Task {
+            if let why = await store.work.act(id, "resolve") { refused[id] = why; AccessibilityNotification.Announcement(why).post() } else { await read() }
         }
     }
 

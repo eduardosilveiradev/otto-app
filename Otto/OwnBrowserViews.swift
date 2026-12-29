@@ -370,7 +370,7 @@ private struct PageQuestions: ViewModifier {
                 Button("Cancel", role: .cancel) { own.answer(q, yes: false) }
             }
         } message: { q in Text(verbatim: q.kind == .leave ? "What you’ve done on it may not be saved." : q.text) }
-        .onChange(of: dialog?.id) { line = dialog?.value ?? "" }
+        .onChange(of: dialog?.id, initial: true) { line = dialog?.value ?? "" }   // also one that was asked with the full screen closed
         // Put away without a choice, it's a no. Gone from the page, there is nothing left to answer.
         .sheet(item: Binding(get: { choice }, set: { if $0 == nil, let q = choice { own.answer(q, yes: false) } })) { q in
             ChoiceSheet(question: q, host: own.page?.host ?? "") { own.answer(q, yes: true, pick: $0) }

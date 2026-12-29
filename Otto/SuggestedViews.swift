@@ -190,7 +190,7 @@ struct ScheduledScreen: View {
         switch await store.backend.ask("scheduled", id, nil) {
         case .done(let data): if let p = ScheduledPage.read(data) { page = p; failed = false } else { failed = true }
         case .gone: gone = true
-        default: failed = true
+        default: if !Task.isCancelled { failed = true }   // broken off by a newer read or by leaving, it says nothing about the Mac
         }
     }
     private func act(_ verb: String) {
