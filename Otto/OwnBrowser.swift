@@ -430,7 +430,7 @@ enum PageMath {
             if unheard.control { release(); say("Control ended while you were offline."); said(nil) }
             if unheard.form { drop(form: nil) }
             unheard.control = false; unheard.form = false
-        case .lost: offline = true; ahead.clear(); showEarly()
+        case .lost: offline = true; timers["page"]?.cancel(); ahead.clear(); showEarly()   // what didn't come isn't closed: the next connection says
         case .page(var p):
             unheard.page = false
             let new = await Self.picture(p.image)
@@ -462,6 +462,7 @@ enum PageMath {
             ask.hear(q)
         case .ended(let why, let seconds):
             if let seconds {
+                unheard.control = false   // said here, so not once more at `settled`
                 if seconds > 0 { said(seconds) }
                 if hold == .on { release(); say(OwnBrowserWords.over(why)) }
             } else if hold == .asking { release(); say(OwnBrowserWords.over(why)) }

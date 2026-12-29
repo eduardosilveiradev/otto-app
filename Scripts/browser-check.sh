@@ -3,8 +3,8 @@
 # ts, a JPEG data URL or null, and {"done":true}. A picture that won't decode keeps the caption;
 # anything else is no browser frame at all. Then the frames of Otto's own browser (docs/app-api.md there: "Otto's own
 # browser", "Taking control", "Logins and codes"), the words made of them, where a finger lands on the page, and what shows of
-# what you do before the server has it: never a letter of a password or a code.
-# Runs BrowserFrame from Backend.swift and the plain types of OwnBrowser.swift as a script.
+# what you do before the server has it: never a letter of a password or a code. And what it makes of a connection that drops.
+# Runs BrowserFrame from Backend.swift and OwnBrowser.swift's types as a script.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 T=$(mktemp -d)/check.swift
@@ -15,6 +15,10 @@ T=$(mktemp -d)/check.swift
   for t in 'struct PageTold:' 'struct PageScrolled:' 'struct PageCaret:' 'struct PageAhead ' 'struct OwnPage:' 'struct PageQuestion:' 'struct PageAsk:' 'struct LoginForm:' 'enum OwnBrowserEvent:' 'enum OwnBrowserWords ' 'enum PageMath '; do
     sed -n "/^$t/,/^}/p" Otto/OwnBrowser.swift
   done
+  # Its observation is only for drawing it, and so are its pictures. A page that doesn't come back is given up on sooner here.
+  sed -n '/^struct PageRoom:/p; /^@MainActor @Observable final class OwnBrowser /,/^}/p' Otto/OwnBrowser.swift | sed 's/^@MainActor @Observable/@MainActor/; s/@ObservationIgnored //; s/after(10, "page")/after(0.1, "page")/'
+  echo 'final class UIImage: @unchecked Sendable { init?(data: Data) {}; func byPreparingForDisplay() async -> UIImage? { self } }'
+  echo 'enum AccessibilityNotification { struct Announcement { init(_ s: String) {}; func post() {} } }'
   cat <<'SWIFT'
 func f(_ s: String) -> BrowserFrame? { BrowserFrame(json: Data(s.utf8)) }
 // a tiny JPEG's first bytes, as the server would send them
@@ -148,6 +152,32 @@ for act in [PageAhead.Act.other, .type("a\nb"), .type("\t")] {
 shows(0, after: does(.other), mark); does(.type("z")); now += 1600; assert(!ahead.tidy(now)); does(.type("z")); assert(ahead.view.text.isEmpty, "a letter that never came back: nobody knows where the cursor is")
 shows(0, after: does(.other), mark); does(.type("z")); ahead.clear(); assert(ahead.view == PageAhead.View() && ahead.next(0) > n)
 print("ahead of the server ok")
+
+// The connection drops while you have control.
+Task { @MainActor in
+    @MainActor func check(_ ok: Bool, _ what: String) { if !ok { print("FAILED: \(what)"); exit(1) } }
+    var lines: [Int?] = []
+    let shown = OwnPage(url: "https://a.example", icon: nil, image: jpeg, width: 390, height: 700)
+    @MainActor func inControl() async -> OwnBrowser {
+        lines = []
+        let b = OwnBrowser(send: { _ in true }, said: { lines.append($0) })
+        for e in [OwnBrowserEvent.connected, .page(shown), .settled] { await b.hear(e) }
+        b.take(); await b.hear(.control(ends: nil, question: nil))
+        check(b.hold == .on && lines.isEmpty, "in control")
+        await b.hear(.lost); await b.hear(.connected)
+        return b
+    }
+    var b = await inControl(); await b.hear(.settled); await b.hear(.settled)
+    check(b.hold == .none && lines == [nil], "it ended while the phone was away: said once")
+    b = await inControl(); await b.hear(.ended(why: "away", seconds: 120)); await b.hear(.settled)
+    check(b.hold == .none && lines == [120], "it says so itself on the way back: not a second time \(lines)")
+    b = await inControl(); await b.hear(.lost); try? await Task.sleep(for: .milliseconds(300))
+    check(b.page != nil && b.offline, "dropped again before the page came: it's the connection that's gone, not the page")
+    await b.hear(.connected); try? await Task.sleep(for: .milliseconds(300)); check(b.page == nil, "back for good, and still no page")
+    print("own browser's connection ok")
+    exit(0)
+}
+dispatchMain()
 SWIFT
 } > "$T"
 swift "$T"
