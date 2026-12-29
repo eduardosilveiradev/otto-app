@@ -59,8 +59,8 @@ pathlib.Path(sys.argv[1]).write_text(own + '\n')
 PY
 cat >> "$T/check.swift" <<'SWIFT'
 /// The far end of one connection, and how slow it is: when it takes the connection, when the first pong and the later ones
-/// come (nil: never), a frame every `chat` seconds, and when it closes.
-struct Far { var upgrade = 0.0, status = 101, first: Double? = 0, pong: Double? = 0, chat: Double? = nil, closes: (after: Double, code: Int)? = nil }
+/// come (nil: never), a frame every `chat` seconds, whether a later ping finds it broken before the receive does, and when it closes.
+struct Far { var upgrade = 0.0, status = 101, first: Double? = 0, pong: Double? = 0, chat: Double? = nil, breaks = false, closes: (after: Double, code: Int)? = nil }
 
 /// As much of the system's socket as the app's code touches. A cancel ends the receive, as the system's does.
 final class URLSessionWebSocketTask: @unchecked Sendable {
@@ -90,6 +90,7 @@ final class URLSessionWebSocketTask: @unchecked Sendable {
     func sendPing(pongReceiveHandler done: @escaping @Sendable ((any Error)?) -> Void) {
         let (n, e) = lock.withLock { pings += 1; return (pings, over) }
         if let e { return done(e) }
+        if far.breaks, n > 1 { return done(URLError(.networkConnectionLost)) }
         guard let late = n == 1 ? far.first : far.pong else { return }
         after(max(0, far.upgrade - Date.now.timeIntervalSince(began)) + late) { [self] in done(lock.withLock { over }) }
     }
@@ -155,6 +156,11 @@ let cases: [Case] = [
         b.takes = true; await b.postHealth(["reason": "connect"]); await b.postHealth(["reason": "refresh"])
         let sent = b.told.map { ($0["drops"] as? [[String: Any]])?.map { $0["why"] as? String ?? "" } }
         check(sent == [["front"], ["front"], nil] && b.told.allSatisfy { $0["reason"] != nil }, "sent until taken: \(sent)")
+    },
+    // The ping finds it broken before the receive does: gone at once, and that's not told as the Mac's close.
+    Case(name: "broken", fars: [Far(breaks: true), Far()]) { b, m in
+        await wait(1); await b.probe(); await wait(1)
+        check(near(m.links[0].end?.up, 1) && m.links.count == 2 && b.lock.withLock { b.drops.kept }.map(\.why) == [.lost], "broken: \(b.drops.kept)")
     },
     // The keep-alive's one late answer (12 s, past its 10) isn't the end of it either.
     Case(name: "keepalive", fars: [Far(pong: 12)]) { b, m in

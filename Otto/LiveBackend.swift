@@ -733,7 +733,8 @@ final class LiveBackend: OttoBackend {
         switch await link.pulse.ask(within: wait, ping: { task.sendPing(pongReceiveHandler: $0) }) {
         case .alive: break
         case .silent: letGo(link, why)
-        case .broken: task.cancel(with: .goingAway, reason: nil)   // it ended by itself: that's the reason kept
+        case .broken:   // it ended by itself: by the Mac's close if there was one, which the loop reads, and never as if this one were it
+            if task.closeCode == .invalid { letGo(link, .lost) } else { task.cancel(with: .goingAway, reason: nil) }
         }
     }
     private func letGo(_ link: Link, _ why: Drop.Why) {
