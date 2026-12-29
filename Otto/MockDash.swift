@@ -221,7 +221,10 @@ enum MockDash {
           {"id":"r5","merchant":"Delta","amount":412.00,"currency":"USD","date":"2026-10-30","category":"Travel","method":"Card"}],
          "byCurrency":[{"currency":"EUR","total":1477.30,"count":42},{"currency":"USD","total":412.00,"count":1}],
          "byMonth":[{"month":"2026-11","totals":[{"currency":"EUR","total":193.20,"count":4}]},{"month":"2026-10","totals":[{"currency":"EUR","total":1284.10,"count":38},{"currency":"USD","total":412.00,"count":1}]}],
-         "byCategory":[{"category":"Bills","total":112.00,"count":1},{"category":"Groceries","total":46.80,"count":1},{"category":"Travel","total":29.90,"count":1},{"category":"Eating out","total":4.50,"count":1}]}
+         "byCategory":[{"category":"Bills","total":112.00,"count":1},{"category":"Groceries","total":46.80,"count":1},{"category":"Travel","total":29.90,"count":1},{"category":"Eating out","total":4.50,"count":1}],
+         "combined":{"currency":"EUR","total":1849.11,"count":43,"approximate":true,"missing":[],"rateDate":"2026-11-12",
+          "byMonth":[{"month":"2026-11","total":193.20,"count":4,"approximate":false,"missing":[]},{"month":"2026-10","total":1655.91,"count":39,"approximate":true,"missing":[]}],
+          "byCategory":[{"category":"Travel","total":401.71,"count":2,"approximate":true,"missing":[]},{"category":"Bills","total":112.00,"count":1,"approximate":false,"missing":[]},{"category":"Groceries","total":46.80,"count":1,"approximate":false,"missing":[]},{"category":"Eating out","total":4.50,"count":1,"approximate":false,"missing":[]}]}}
         """,
         "trips": """
         {"trips":[{"id":"t1","start":"2026-11-06","end":"2026-11-10","segments":[

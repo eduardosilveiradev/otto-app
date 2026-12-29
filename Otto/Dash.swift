@@ -3,7 +3,8 @@ import SwiftUI
 // The web dashboard's views, on the phone. Everything comes from the Mac's
 // dashboard API (/app/dash/*, wire contract in otto/dash-types.ts) with the
 // app's own token; nothing here is computed on the phone, except the money
-// screen's combined total, from public ECB rates (see ECB below).
+// screen's combined total from a Mac that doesn't send one, from public ECB
+// rates (see ECB below).
 
 // MARK: - Wire types (the parts the app shows)
 
@@ -61,6 +62,72 @@ struct DashMoney: Decodable {
     struct Month: Decodable { let month: String; let totals: [Total] }
     struct Category: Decodable, Hashable { let category: String; let total: Double; let count: Int }
     let records: [Row]; let byCurrency: [Total]; let byMonth: [Month]; let byCategory: [Category]
+    /// Everything in the home currency, converted on the Mac. Nil from one that doesn't send it, or sends it in a way this
+    /// build can't read: that costs only itself, not the page.
+    let combined: Combined?
+
+    /// One figure on the page: a total, a month's or a category's. Approximate when some of it was converted; `missing`
+    /// are the currencies it leaves out, for want of a rate.
+    struct Sum: Decodable, Hashable {
+        let name: String; let total: Double; let approximate: Bool; let missing: [String]
+        private enum Key: String, CodingKey { case month, category, total, approximate, missing }
+        init(name: String = "", total: Double) { self.name = name; self.total = total; approximate = false; missing = [] }
+        init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: Key.self)
+            name = try c.decodeIfPresent(String.self, forKey: .month) ?? c.decodeIfPresent(String.self, forKey: .category) ?? ""
+            total = try c.decode(Double.self, forKey: .total)
+            approximate = (try? c.decode(Bool.self, forKey: .approximate)) ?? false
+            missing = (try? c.decode([String].self, forKey: .missing)) ?? []
+        }
+        func figure(_ currency: String) -> String { (approximate ? "≈ " : "") + money(total, currency) }
+        /// The same for VoiceOver, which reads the sign as "almost equal to".
+        func said(_ currency: String) -> String {
+            (approximate ? "About " : "") + money(total, currency) + (missing.isEmpty ? "" : ", " + DashMoney.without(missing))
+        }
+    }
+    /// "without BRL and USD": what a figure leaves out.
+    static func without(_ codes: [String]) -> String { "without " + codes.formatted(.list(type: .and)) }
+
+    struct Combined: Decodable {
+        let currency: String; let total: Sum; let rateDate: String?
+        /// Newest first, and largest first.
+        let byMonth: [Sum]; let byCategory: [Sum]
+        private enum Key: String, CodingKey { case currency, rateDate, byMonth, byCategory }
+        init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: Key.self)
+            func rows(_ k: Key) -> [Sum] { ((try? c.decode([Lenient<Sum>].self, forKey: k)) ?? []).compactMap(\.value).filter { !$0.name.isEmpty } }
+            currency = try c.decode(String.self, forKey: .currency)
+            total = try Sum(from: decoder)
+            rateDate = try? c.decode(String.self, forKey: .rateDate)
+            byMonth = rows(.byMonth); byCategory = rows(.byCategory)
+        }
+    }
+
+    private enum Key: String, CodingKey { case records, byCurrency, byMonth, byCategory, combined }
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: Key.self)
+        records = try c.decode([Row].self, forKey: .records); byCurrency = try c.decode([Total].self, forKey: .byCurrency)
+        byMonth = try c.decode([Month].self, forKey: .byMonth); byCategory = try c.decode([Category].self, forKey: .byCategory)
+        combined = try? c.decode(Combined.self, forKey: .combined)
+    }
+
+    /// What the main number, the month bars (oldest first) and "Where it went" show, all in one currency.
+    struct Shown {
+        let currency: String; let total: Sum; let months: [Sum]; let categories: [Sum]
+        /// What some bar leaves out that the main number doesn't, and so isn't named under that.
+        var barsMissing: [String] { Set(months.flatMap(\.missing)).subtracting(total.missing).sorted() }
+    }
+
+    /// In `picked`, that currency alone. With none picked, everything in the home currency; without `combined`, the most
+    /// used one, which byCategory is in then.
+    func shown(in picked: String?) -> Shown {
+        func bars(_ all: [Sum]) -> [Sum] { all.sorted { $0.name < $1.name }.suffix(12) }
+        if picked == nil, let c = combined { return Shown(currency: c.currency, total: c.total, months: bars(c.byMonth), categories: c.byCategory) }
+        let cur = picked ?? byCurrency.first?.currency ?? "EUR"
+        return Shown(currency: cur, total: Sum(total: byCurrency.first { $0.currency == cur }?.total ?? 0),
+                     months: bars(byMonth.compactMap { mo in mo.totals.first { $0.currency == cur }.map { Sum(name: mo.month, total: $0.total) } }),
+                     categories: byCategory.map { Sum(name: $0.category, total: $0.total) })
+    }
 }
 
 /// Outside DashMoney's body: Scripts/money-check.sh lifts that struct into a script without WidgetData.
@@ -382,8 +449,8 @@ func wallClock(_ local: String) -> String {
 
 func money(_ amount: Double, _ currency: String) -> String { amount.formatted(.currency(code: currency)) }
 
-/// ECB reference rates from frankfurter.dev, for the money screen's combined total. Only currency
-/// codes go out: no amounts, no token.
+/// ECB reference rates from frankfurter.dev, for the money screen's combined total when the Mac sends none. Only
+/// currency codes go out: no amounts, no token.
 enum ECB {
     /// Units of each currency per 1 `base`, as published on `date` (the last ECB working day).
     struct Rates: Decodable, Equatable { let base: String; let date: String; let rates: [String: Double] }
