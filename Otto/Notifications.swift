@@ -172,6 +172,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     }
 
     private static let unreadKey = "unreadCount"
+    static var unread: Int { UserDefaults.standard.integer(forKey: unreadKey) }
     /// Opening the app reads the thread: every notification of Otto's goes from Notification
     /// Center and the icon's count goes to zero, like Messages.
     static func clearAll() {
@@ -232,11 +233,17 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         done()
     }
 
-    /// The chat is already on screen when the app is in front; no banner needed. A reminder still shows:
-    /// with the Mac off, nothing lands in the chat for it.
+    /// In front with the thread on screen, no banner is needed. Over the contact card, a sheet or a cover it shows. So does
+    /// a reminder anywhere: with the Mac off, nothing lands in the chat for it.
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                 withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {
-        done(notification.request.content.userInfo["reminder"] != nil ? [.banner, .sound] : [])
+        let reminder = notification.request.content.userInfo["reminder"] != nil
+        Task { @MainActor in
+            guard Doors.cover != nil else { return done(reminder ? [.banner, .sound] : []) }
+            // Its sound would land in a microphone that is open.
+            let recording = TalkSession.active || CallManager.active || VoiceRecorder.active || Dictation.active
+            done(recording ? [.banner, .list] : [.banner, .list, .sound])
+        }
     }
 }
 

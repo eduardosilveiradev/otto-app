@@ -62,7 +62,7 @@ what Otto knows about your day.
   when the Mac revokes this phone's token, and when the app is paired with
   another Mac or none
 - Web calls to Otto through [Vapi](https://vapi.ai), if you have it set up
-- Local notifications while the app is in the background
+- Local notifications while the app is in the background, or in front with the contact card, a sheet or a call over the chat
 - Talk mode: hands-free voice with Otto. You talk, a pause ends your turn,
   Otto answers out loud, and talking over it cuts it off. Each turn streams to
   the Mac as you talk, so your words show as it hears them and Otto's voice

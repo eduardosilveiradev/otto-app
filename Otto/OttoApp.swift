@@ -313,8 +313,10 @@ final class OttoStore {
     /// A task to open over the thread, from a notification.
     var openTask: String?
     private var refreshingJobs = false
-    /// While false, Otto's messages also go out as local notifications.
     var foreground = true
+    /// The thread itself is on screen: the app in front, and no contact card, sheet or cover over it. While it isn't,
+    /// Otto's messages also go out as local notifications.
+    var threadShowing: Bool { foreground && Doors.cover == nil }
     var messages: [Message] = [] { didSet { save() } }
     var brief: Brief?
     var snooze: Snooze?
@@ -721,10 +723,11 @@ final class OttoStore {
                 Task { await Crashes.send() }
             }
             // Not before the launch's own is over: a message can fall between its answer and the connect, so this one still runs.
-            if live, animated, let due = catchUpDue, due <= .now { catchUpDue = nil; Task { await catchUp(notify: !foreground) } }
+            if live, animated, let due = catchUpDue, due <= .now { catchUpDue = nil; Task { await catchUp(notify: !threadShowing) } }
             expireVoiceWaits()
             dropDeadLinks()
             markUndelivered()
+            if Notifier.unread > 0, threadShowing { Notifier.clearAll() }   // came in over the card or a sheet, and that has gone
             ApprovalPresenter.shared.sync(self)   // again each second: a sheet that couldn't go up mid-transition goes up now
             // An approval past its time is gone on the Mac too: off the screen, unless it's showing its receipt.
             let lapsed = { (a: ApprovalRequest) in !self.keptApprovals.contains(a.id) && (LiveBackend.date(a.expires).map { $0 < .now } ?? false) }
@@ -1358,7 +1361,7 @@ final class OttoStore {
         }
         Task {
             // A focused desktop let go: one banner for what it held. Those messages are already in the thread.
-            for await (id, text) in backend.notifies where !foreground {
+            for await (id, text) in backend.notifies where !threadShowing {
                 guard backend.desktopSync?.snapshot.read.contains(id) != true else { continue }
                 Notifier.shared.post(text, thread: "otto", id: id)
             }
@@ -1435,14 +1438,15 @@ final class OttoStore {
                 continue
             }
             add(m)
-            if !foreground && m.from == .otto && m.quiet != true && backend.desktopSync?.snapshot.read.contains(m.wireID) != true { Notifier.shared.post(m) }
+            if !threadShowing && m.from == .otto && m.quiet != true && backend.desktopSync?.snapshot.read.contains(m.wireID) != true { Notifier.shared.post(m) }
         }
     }
 
     /// A message from the live loop, into the thread.
     private func add(_ m: Message) {
-        // VoiceOver: a reply that lands while the app is in front is read out, as Messages reads a new message.
-        if foreground, animated, m.from == .otto, !m.text.isEmpty, UIAccessibility.isVoiceOverRunning {
+        // VoiceOver: a reply that lands while the app is in front is read out, as Messages reads a new message. One that
+        // comes as a banner over the card or a sheet is iOS's to read.
+        if foreground, animated, threadShowing || m.quiet == true, m.from == .otto, !m.text.isEmpty, UIAccessibility.isVoiceOverRunning {
             AccessibilityNotification.Announcement("Otto: \(m.heard.prefix(300))").post()
         }
         messages.append(m)
@@ -1623,7 +1627,7 @@ final class OttoStore {
         guard voiceReconcile == nil, messages.contains(where: { $0.from == .me && $0.isVoice && $0.pending == true }) else { return }
         voiceReconcile = Task {
             defer { voiceReconcile = nil }
-            await catchUp(notify: !foreground)
+            await catchUp(notify: !threadShowing)
         }
     }
     @ObservationIgnored private var voiceReconcile: Task<Void, Never>?
@@ -2076,7 +2080,7 @@ final class OttoStore {
         guard let text else {
             // A receipt/history may already have proved delivery while HTTP was still waiting.
             if messages[i].pending == true { messages[i].failed = true }
-            await catchUp(notify: !foreground)
+            await catchUp(notify: !threadShowing)
             return
         }
         // A deduped response can have no transcript; keep one recovered from history.
