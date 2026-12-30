@@ -83,6 +83,7 @@ struct NotifierStub { nonisolated(unsafe) static var posted: [String] = []; func
     var changes = 0
     var messages: [Message] = [] { didSet { changes += 1 } }
     var foreground = true
+    var threadShowing: Bool { foreground }
     var animated = true
     var catchUpDue: Date?
     var catchUpMisses = 0

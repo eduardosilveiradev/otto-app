@@ -3,6 +3,7 @@
 # And where a tapped one goes: Otto's thread on that message; one left from a pip or group thread, Otto's thread and
 # nothing sent, whatever was typed into its Reply. And what that door closes on the way: the contact card and any sheet
 # or cover over the thread, but not a talk, a call, an approval, or the code or boarding pass being read.
+# In front, a banner shows only while something is over the thread, and without its sound while a microphone is open.
 # Runs the real methods from Notifications.swift and DesktopSync.swift, and the doors in Otto/OttoApp.swift.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -23,12 +24,17 @@ sync = re.sub(r'        @discardableResult func apply\(to messages: inout \[Mess
 app = pathlib.Path('Otto/OttoApp.swift').read_text()
 doors = app[app.index('@MainActor enum Doors {'):]
 doors = doors[:doors.index('\n}\n') + 3].replace('enum Doors', 'enum RealDoors')
+shown = method(notifications, '    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent')
+showing = re.search(r'^    var threadShowing: Bool .*$', app, re.M).group(0)
 received = method(notifications, '    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive')
 parts = ['import Foundation', '''
 struct Message { var id = UUID(); var text = "Otto reply"; var words: String { text }; var thread: String?; var wireID = "otto-id"; var level: String?; var task: TaskRef? }
 enum Pairing { static func setUp() -> Bool { true } }
 struct TaskRef { let id: String }
 enum LiveBackend { static func date(_ s: String) -> Date? { nil } }
+enum CallManager { nonisolated(unsafe) static var active = false }
+enum VoiceRecorder { static let active = false }
+struct UNNotificationPresentationOptions: OptionSet { let rawValue: Int; static let banner = Self(rawValue: 1), list = Self(rawValue: 2), sound = Self(rawValue: 4) }
 enum TalkSession { static let active = false; static func isReply(_ m: Message) -> Bool { false } }
 final class UNMutableNotificationContent {
     var title = "", body = "", categoryIdentifier = "", threadIdentifier = ""
@@ -58,6 +64,8 @@ final class UNUserNotificationCenter: @unchecked Sendable {
 }
 @MainActor final class OttoStore {
     static let shared = OttoStore()
+    var foreground = true
+''' + showing + '''
     var landOn: String?, sent: [String] = []
     var openPage: String?, openPerson: String?, openTask: String?, otpDrawer: Message?, shownApproval: ApprovalRequest?, waitingApproval: ApprovalRequest?
     func reopenApproval(_ id: String) {}
@@ -66,7 +74,7 @@ final class UNUserNotificationCenter: @unchecked Sendable {
     var reaches = true
     func sendAndConfirm(_ id: UUID) async -> Bool { reaches }
 }
-@MainActor enum Doors { static var opened: [String] = []; static func open(_ door: String, person: String? = nil) { opened.append(door); RealDoors.open(door, person: person) } }
+@MainActor enum Doors { static var cover: UIViewController? { RealDoors.cover }; static var opened: [String] = []; static func open(_ door: String, person: String? = nil) { opened.append(door); RealDoors.open(door, person: person) } }
 // What can lie over the thread, as far as the doors look: pages, each presented by the one under it.
 @MainActor class UIViewController {
     enum Style { case automatic, popover }
@@ -94,7 +102,7 @@ struct OTPCode {}
 @MainActor enum LaunchMorph { static func skip() {} }
 @MainActor final class TalkLauncher { static let shared = TalkLauncher(); var open = false }
 @MainActor final class CallLauncher { static let shared = CallLauncher(); var open = false; func start() {} }
-@MainActor final class Dictation { static let shared = Dictation(); var showListening = false }
+@MainActor final class Dictation { static let active = false; static let shared = Dictation(); var showListening = false }
 @MainActor final class ApprovalPresenter { static let shared = ApprovalPresenter(); var covering = false }
 @MainActor final class GateWatch { static let shared = GateWatch(); var open = false }
 @MainActor enum OTPDrawer { static var up: OTPCode? }
@@ -105,7 +113,7 @@ final class Notifier: @unchecked Sendable {
     static let removals = DispatchQueue(label: "check")
 ''', method(notifications, '    func post(_ m: Message)'), method(notifications, '    func post(_ body: String'),
          method(notifications, '    func post(unsent text: String'), re.search(r'^    private static let unsent = .*\n    static func unsentID.*$', notifications, re.M).group(0),
-         method(notifications, '    static func clear('), received, '}', '''
+         method(notifications, '    static func clear('), received, shown, '}', '''
 let key = "notifications-sync-" + UUID().uuidString
 let sync = DesktopSync(key: key)
 defer {
@@ -176,6 +184,10 @@ let store = OttoStore.shared, thread = (UIApplication.shared.connectedScenes[0] 
     Doors.open(door)
     return UIViewController.closed
 }
+/// What iOS is told to do with one that comes in while the app is in front.
+@MainActor func inFront(_ info: [AnyHashable: Any] = [:]) async -> UNNotificationPresentationOptions {
+    await withCheckedContinuation { c in Notifier.shared.userNotificationCenter(center, willPresent: UNNotification(request: left(info))) { c.resume(returning: $0) } }
+}
 let card = UIViewController("card"), sheet = UIViewController("sheet"), alert = UIAlertController("alert")
 assert(closed().isEmpty && RealDoors.cover == nil)
 assert(closed(card) == ["card"] && RealDoors.cover == nil, "a tapped message: the card closes")
@@ -211,6 +223,25 @@ GateWatch.shared.open = true
 assert(closed(sheet, landOn: nil).isEmpty, "the flight's Live Activity doesn't close the boarding pass")
 assert(closed(sheet, card) == ["card", "sheet"], "a tapped message does")
 GateWatch.shared.open = false
+
+thread.presentedViewController = nil
+assert(store.threadShowing)
+var how = await inFront(); assert(how == [], "the thread is on screen: no banner")
+how = await inFront(["reminder": "r1"]); assert(how == [.banner, .sound], "a reminder shows all the same")
+for over in [card, sheet, UIViewController("call")] {
+    thread.presentedViewController = over
+    assert(!store.threadShowing)
+    how = await inFront(); assert(how == [.banner, .list, .sound], "over the \\(over.name): a banner")
+}
+CallManager.active = true
+how = await inFront(); assert(how == [.banner, .list], "without its sound in a call")
+CallManager.active = false
+for around in [alert, UIViewController("hint", .popover)] {
+    thread.presentedViewController = around
+    how = await inFront(); assert(store.threadShowing && how == [], "the thread shows around an alert or a popover")
+}
+thread.presentedViewController = nil
+store.foreground = false; assert(!store.threadShowing, "in the background it isn't on screen"); store.foreground = true
 print("notification checks passed")
 ''']
 pathlib.Path(sys.argv[1]).write_text('\n'.join(parts))

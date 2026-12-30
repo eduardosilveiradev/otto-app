@@ -47,6 +47,7 @@ struct Sync { var snapshot = Read() }
     var messages: [Message] = []
     var ottoComposing = false { didSet { if ottoComposing != oldValue { seen.append(ottoComposing ? "dots" : "no dots") } } }
     var ottoTyping = false { didSet { if oldValue, !ottoTyping { seen.append("typing off") } } }
+    var threadShowing: Bool { foreground }
     var foreground = true, animated = true, serverTyping = false, typingOffHeld = false, serverComposing = false
     var dotsSince = ContinuousClock.now
     var dotsLater: Task<Void, Never>?, typingOffLater: Task<Void, Never>?
