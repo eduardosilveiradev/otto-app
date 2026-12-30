@@ -1386,6 +1386,11 @@ final class OttoStore {
         }
         Task {
             for await (id, emoji) in backend.reactions {
+                // Yours, taken off on another device: no answer of Otto's, so the dots stay.
+                if emoji.isEmpty {
+                    if let i = messages.firstIndex(where: { $0.wireID == id && $0.from == .otto }) { messages[i].reaction = nil }
+                    continue
+                }
                 // A tapback can be Otto's whole answer, so it ends the typing dots too.
                 if !serverTyping { ottoTyping = false }
                 if let i = messages.firstIndex(where: { $0.wireID == id }) {
@@ -1773,7 +1778,7 @@ final class OttoStore {
         if applyDesktop(to: &thread) { changed = true }
         if changed { messages = thread } else if whole, syncCursor.map({ $0 > synced }) == true { save() }
         // A new phone's first messages aren't news.
-        if notify, synced > .distantPast { for m in fresh where m.from == .otto && m.quiet != true && backend.desktopSync?.snapshot.read.contains(m.wireID) != true { Notifier.shared.post(m) } }
+        if notify, synced > .distantPast { for m in fresh where m.from == .otto && m.quiet != true && m.pushed != true && backend.desktopSync?.snapshot.read.contains(m.wireID) != true { Notifier.shared.post(m) } }
     }
 
     /// When the tick next catches up, while the socket is up: a connect asks for it at once, and a read that didn't come
@@ -2150,10 +2155,9 @@ final class OttoStore {
         guard let i = messages.firstIndex(where: { $0.id == id }) else { return }
         let same = messages[i].reaction == emoji
         messages[i].reaction = same ? nil : emoji
-        // ponytail: removal is local only; the server has no "unreact" to pass on (catchUp leaves it off).
         // The id now, not inside the task: a catch-up insert before it runs would shift the index.
         let wire = messages[i].wireID
-        if !same { Task { await backend.react(to: wire, emoji: emoji) } }
+        Task { if same { await backend.unreact(wire) } else { await backend.react(to: wire, emoji: emoji) } }
     }
 
     /// The last read of the brief got no answer: there may be a day the phone doesn't know of.

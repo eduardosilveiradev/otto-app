@@ -10,6 +10,7 @@ import UIKit
 ///     app -> otto  {"type":"message","id":"<uuid>","text":"...","reply_to":"<id>"?}
 ///                  {"type":"tap","id":"<source wire ID>","op":"<uuid>","data":"<button data>","label":"..."}
 ///                  {"type":"react","op":"<uuid>","id":"<id>","emoji":"❤️"}
+///                  {"type":"unreact","op":"<uuid>","id":"<id>"}   the emoji you had on it came off
 ///                  {"type":"stop","op":"<uuid>"}   end the turn Otto is on; only to a server whose hello says "stop":true
 ///                  {"type":"approval","op":"<uuid>","id":"<id>","decision":"approve"|"decline","scope":"task"|"always"?}
 ///                   `scope` only when the approval frame offered it ("scopes") and you picked it; absent means this once
@@ -25,6 +26,7 @@ import UIKit
 ///                   text and the card (Components.swift; a kind this build doesn't know shows the text), and "held":true with
 ///                   "reason":"talking"|"away"|"busy": kept back until you were free. History rows carry both too
 ///                  {"type":"react","id":"<id>","emoji":"👍"}
+///                  {"type":"unreact","id":"<id>","from":"user"}   you took yours off on another device
 ///                  {"type":"edit","id":"<id>","text":"...","component"?:{…},"buttons"?:[…]}   Otto rewrote a message it sent (also takes
 ///                   off its `otp`, and its component unless a new one comes along: a service that's back changes the row it was down in)
 ///                  a history row may carry "componentUsed":["rule:<id>","pr:<repo>#<n>"]: rows of its component already answered; a
@@ -307,7 +309,7 @@ final class LiveBackend: OttoBackend {
                       isVoice: r.voice != nil || r.voicePending == true, serverID: r.id, replyTo: r.reply_to, files: r.files, audio: r.voice,
                       thread: r.thread, level: r.level, src: r.src, why: r.why, scheduled: r.scheduled, recorded: r.recorded, card: r.card,
                       component: r.component, held: Held(r.held, reason: r.reason),
-                      jobs: r.jobs ?? r.job.map { [$0] }, task: r.task, quiet: r.quiet)
+                      jobs: r.jobs ?? r.job.map { [$0] }, task: r.task, quiet: r.quiet, pushed: r.pushed)
         m.reaction = r.reaction
         // Rows of its component answered on another device: which, not how.
         for key in r.componentUsed ?? [] { if let row = m.component?.row(named: key) { m.spend(row, "") } }
@@ -471,6 +473,19 @@ final class LiveBackend: OttoBackend {
 
     func react(to id: String, emoji: String) async {
         await write(["type": "react", "id": id, "emoji": emoji])
+    }
+
+    /// Behind the `react` it takes back, which may still be waiting in the outbox.
+    func unreact(_ id: String) async {
+        await write(["type": "unreact", "id": id])
+    }
+
+    /// A tapback of this phone's own on `id` is still on its way to the Mac: newer than anything another device did.
+    private func reacting(to id: String) -> Bool {
+        lock.withLock { outbox }.contains {
+            guard let f = $0.data(using: .utf8).flatMap({ try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }) else { return false }
+            return f["type"] as? String == "react" && f["id"] as? String == id
+        }
     }
 
     /// True once the server has it: a write into a socket iOS froze also "succeeds", so a
@@ -815,6 +830,7 @@ final class LiveBackend: OttoBackend {
         }
         guard let f: WireMessage = RowByRow.one(data) else { return }
         if f.type == "react", let id = f.id, let emoji = f.emoji { reacted.yield((id, emoji)); return }
+        if f.type == "unreact", let id = f.id { if !reacting(to: id) { reacted.yield((id, "")) }; return }
         if f.type == "edit", let id = f.id, let text = f.text { edited.yield(Rewrite(id: id, text: text, component: f.component, buttons: f.buttons?.map(\.button))); return }
         if f.type == "delete", let id = f.id { deleted.yield(id); return }
         if f.type == "status", let text = f.text { status.yield((text, f.short)); return }
@@ -1165,7 +1181,7 @@ final class LiveBackend: OttoBackend {
         let files: [RemoteFile]?; let voice: RemoteFile?; let voicePending: Bool?; let reply_to: String?; let buttons: [WireButton]?
         let thread: String?; let level: String?; let src: String?; let why: String?; let scheduled: [DashTrigger]?; let recorded: [RecordedCard]?; let card: Card?
         let component: Component?; let componentUsed: [String]?; let held: JSON?; let reason: String?
-        let shared: Bool?; let reaction: String?; let read: Bool?; let quiet: Bool?
+        let shared: Bool?; let reaction: String?; let read: Bool?; let quiet: Bool?; let pushed: Bool?
         let jobs: [String]?; let job: String?; let task: TaskRef?
     }
     private struct WireBrief: Decodable {

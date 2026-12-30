@@ -225,6 +225,13 @@ cat >> "$T/check.swift" <<'SWIFT'
         store.messages = [note]
         await store.react(note.wireID, "👍")
         assert(store.messages[0].pending == nil && store.messages[0].reaction == "👍")
+        // Yours on Otto's, taken off on another device: it goes, the dots stay, and Otto's on yours isn't touched.
+        var draft = Message(from: .otto, text: "draft", serverID: "o1"); draft.reaction = "👍"
+        store.messages[0].reaction = "👀"
+        store.messages.append(draft); store.ottoTyping = true
+        await store.react("o1", ""); await store.react(note.wireID, "")
+        assert(store.messages.map(\.reaction) == ["👀", nil] && store.ottoTyping)
+        store.ottoTyping = false
         for signal in ["typing", "todos"] {
             store.messages = [note]
             if signal == "typing" { await store.typing(true) }
@@ -521,6 +528,12 @@ cat >> "$T/check.swift" <<'SWIFT'
         new.backend.rows = rows(100...121)
         await new.catchUp(notify: true)
         assert(new.messages.count == 121 && NotifierStub.posted == ["r121"])
+        // One the Mac's own push already rang for goes in without a second banner.
+        let rang = try! JSONSerialization.data(withJSONObject: [["dir": "out", "text": "rang", "ts": Date.now.addingTimeInterval(60).ISO8601Format(), "id": "r122", "pushed": true],
+                                                                ["dir": "out", "text": "not yet", "ts": Date.now.addingTimeInterval(61).ISO8601Format(), "id": "r123"]])
+        new.backend.answers = [await HistoryDecoder(rang).history(background: false, limit: 50, since: nil)]
+        await new.catchUp(notify: true)
+        assert(new.messages.count == 123 && NotifierStub.posted == ["r121", "r123"])
     }
 
     /// Whatever an update brings, the thread changes once, and not at all when it brings nothing new.
