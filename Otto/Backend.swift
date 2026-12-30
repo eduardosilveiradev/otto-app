@@ -138,6 +138,8 @@ struct Message: Identifiable, Codable, Equatable {
     var otp: OTPCode? = nil
     /// A desktop was focused when it went out (server's desktop-focus quiet): in the thread, but no banner.
     var quiet: Bool? = nil
+    /// The Mac's own push already rang this phone for it, so catching up on it posts no banner.
+    var pushed: Bool? = nil
     /// Yours, a button tap: the data that goes up (the bubble shows the label). Pending until the server has it.
     var tap: String? = nil
     /// Source wire ID, saved with a pending tap so every retry names the same button set.
@@ -371,6 +373,7 @@ protocol OttoBackend: AnyObject {
     /// Messages Otto sends, whenever it sends them (replies and proactive).
     var incoming: AsyncStream<Message> { get }
     /// Otto's tapbacks: (wireID of the message, emoji).
+    /// A message's id and the emoji on it now; empty when yours was taken off on another device.
     var reactions: AsyncStream<(String, String)> { get }
     /// What Otto is doing right now ("Reading ChatView.swift"), while a reply is on its way.
     /// `short` is the same step in at most four words, for the header; nil from an older server.
@@ -443,6 +446,8 @@ protocol OttoBackend: AnyObject {
     /// Same contract as `send`, for a button tap under its bubble's id.
     func tap(_ button: ActionButton, id: String, source: String?) async -> Bool
     func react(to id: String, emoji: String) async
+    /// Your emoji came off this message, whichever it was. A server too old to know this takes it and does nothing.
+    func unreact(_ id: String) async
     /// Same contract as `send`.
     func sendPhoto(_ jpeg: Data, caption: String, id: String, replyTo: String?, shared: Bool) async -> Bool
     /// Same contract as `send`: a Wallet payment (amount, merchant, card) for money tracking.
@@ -660,6 +665,7 @@ final class MockBackend: OttoBackend {
     #endif
 
     func react(to id: String, emoji: String) async {}
+    func unreact(_ id: String) async {}
     func file(_ id: String) async -> Data? {
         #if DEBUG
         if id == "demo-study" { return try? JSONEncoder().encode(StudySet.demo) }
