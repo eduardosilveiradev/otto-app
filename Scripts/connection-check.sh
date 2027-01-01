@@ -33,7 +33,7 @@ final class LiveBackend: @unchecked Sendable {
     let base: URL, token = "t", desktopSync: Sync? = nil, lock = NSLock()
     var pair: (base: URL, token: String) { (base, token) }
     let browserOut = Out<Int?>(), ownOut = Out<Own>(), composingOn = Out<Bool>(), ringOut = Out<Int?>(), pinsOut = Out<[Int]>()
-    var ring: Int?, wsSession = URLSession(configuration: .default), live = false, connects = 0, drop: String?, drops = DropLog(), link: Link?
+    var ring: Int?, wsSession = URLSession(configuration: .default), live = false, connects = 0, isAway = false, drop: String?, drops = DropLog(), link: Link?
     var acksOn: Bool?, acked: Set<String> = [], appAlerts: Set<String> = [], canStopTurn = false, hearsWords = false
     init(_ name: String) { base = URL(string: "http://" + name)! }
     /// The phone's network, as the test says it is.

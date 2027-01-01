@@ -185,6 +185,8 @@ final class LiveBackend: OttoBackend {
     private let lock = NSLock()
     private var live = false
     private var connects = 0
+    /// The app is in the background (`away(_:)`).
+    private var isAway = false
     /// The connection in use, once it's up, and its socket.
     private var link: Link?
     private var socket: URLSessionWebSocketTask? { link?.task }
@@ -640,6 +642,8 @@ final class LiveBackend: OttoBackend {
             // Text first, its voice after; and of the used buttons and read marks, those since it last had them all.
             url.queryItems = [URLQueryItem(name: "voiceLater", value: "1"),
                               URLQueryItem(name: "synced", value: String(desktopSync?.since(pairing: token) ?? 0))]
+            // From the background: without the live frames (`away(_:)`), which were most of what a connect brings.
+            if lock.withLock({ isAway }) { url.queryItems?.append(URLQueryItem(name: "away", value: "1")) }
             var req = URLRequest(url: url.url!)
             req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
             let task = lock.withLock { wsSession }.webSocketTask(with: req)
@@ -671,6 +675,7 @@ final class LiveBackend: OttoBackend {
                 // A live tile comes again right after connect; a `done` missed while away must not leave one up.
                 browserOut.yield(nil)
                 talkSend(["type": "hello", "logins": true])
+                talkSend(["type": "away", "on": lock.withLock { isAway }])   // it may have changed since the URL was made
                 ownOut.yield(.connected)
                 refusals = 0
                 // Not awaited: the flush waits on acks, which only the loop below reads.
@@ -731,6 +736,14 @@ final class LiveBackend: OttoBackend {
             let wait = retry.wait(up: up, refused: refusals > 0)
             if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
         }
+    }
+
+    /// The app went to the background, or is back in front. Meanwhile the Mac keeps the steps, the jobs and the browser's
+    /// pictures to itself and sends the newest of each after: nobody is looking, and a night of them was ~170 MB. Messages
+    /// come all the same. A Mac that doesn't know the frame ignores it.
+    func away(_ on: Bool) {
+        lock.withLock { isAway = on }
+        talkSend(["type": "away", "on": on])
     }
 
     /// Back in front: a socket iOS froze, or one whose network changed under it, still reads as live until the
