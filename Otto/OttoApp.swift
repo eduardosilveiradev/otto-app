@@ -224,6 +224,7 @@ private struct MainRoot: View {
             .task { Task { await store.start() } }
             .onChange(of: phase, initial: true) { _, p in
                 store.foreground = p == .active
+                if p != .inactive { store.backend.away(p == .background) }   // before the resync below: that asks for what waited
                 // The socket is only pinged after a real stay in the background, where iOS may have frozen it. A
                 // Face ID prompt also takes the app out of .active and back: a 2 s ping there shared the socket with
                 // the approval's own ack, and on a slow link could cut a healthy connection mid-answer.

@@ -417,6 +417,8 @@ protocol OttoBackend: AnyObject {
     func alerted(approval id: String) async
     /// Back in front: find out now whether the connection is still there.
     func probe() async
+    /// In the background (or back from it): what only matters on screen needn't come meanwhile.
+    func away(_ on: Bool)
     /// The Mac can end the turn Otto is on when asked (its hello says so), and the asking.
     var canStop: Bool { get }
     func stopTurn() async -> Bool
@@ -567,6 +569,7 @@ extension OttoBackend {
     func dashKept(_ path: String, query: [URLQueryItem]) -> (data: Data, at: Date)? { nil }
     func dropKept() {}
     func probe() async {}
+    func away(_ on: Bool) {}
     func holdBrowser(_ hold: Bool) async -> Bool { !isLive }   // sample data: there's no page to hold, so it just plays along
     func browserInput(_ input: BrowserInput) async -> Bool { !isLive }
     func wallet(_ fields: [String: String], id: String) async -> Bool { true }
